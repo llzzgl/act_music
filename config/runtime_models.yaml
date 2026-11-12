@@ -1,0 +1,54 @@
+# Product-runtime feature engines. Distinct from the development-agent model
+# manifest in agent_models.yaml: this file describes what the shipped product
+# uses, not which LLM writes code.
+#
+# Phase 1 implements only the rule-based music engine and the FluidSynth
+# renderer. Features that are not built yet are marked enabled: false so the
+# configuration never claims a capability the code does not have.
+
+runtime:
+  music_analysis:
+    engine: rule_based
+    mode: rule_based
+    enabled: true
+
+  chord_analysis:
+    engine: rule_based
+    enabled: true
+
+  piano_arrangement:
+    engine: rule_based
+    sections: rule_based
+    enabled: true
+
+  midi_generation:
+    engine: pretty_midi
+    enabled: true
+
+  audio_rendering:
+    engine: fluidsynth_cli
+    sample_rate: 44100
+    enabled: true
+
+  # Planned for later phases, not implemented in phase 1.
+  score_recognition:
+    engine: audiveris
+    enabled: false
+
+  jianpu_recognition:
+    engine: opencv_ocr_rules
+    enabled: false
+
+  browser_playback:
+    engine: tonejs
+    enabled: false
+
+  music_generation_model:
+    enabled: false
+    provider: null
+    model: null
+
+  speech_recognition:
+    enabled: false
+    provider: null
+    model: null

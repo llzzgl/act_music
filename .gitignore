@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Virtual environments
+.venv/
+backend/.venv/
+
+# Test / tool caches
+.pytest_cache/
+.pytest_tmp/
+pytest-cache-files-*/
+.tmp/
+
+# Environment secrets
+.env
+
+# Generated artifacts (regenerate with the CLI; storage keeps only placeholders)
+storage/uploads/*
+storage/musicxml/*
+storage/midi/*
+storage/audio/*
+storage/test-artifacts/
+storage/reports/
+!storage/uploads/.gitkeep
+!storage/musicxml/.gitkeep
+!storage/midi/.gitkeep
+!storage/audio/.gitkeep
+
+# Downloaded tool binaries
+tools/downloads/
+tools/fluidsynth/
+
+# SoundFont binaries are large; keep the directory documented in README instead
+assets/soundfonts/*
+!assets/soundfonts/.gitkeep
+
+.dsh-project-memory/

@@ -1,0 +1,52 @@
+# Development-agent model assignment (project-wide manifest).
+#
+# This file is a declaration, not something the Python code reads. Replace the
+# placeholders with the real provider/model IDs of the platform that runs the
+# agents. Never hard-code these model names inside business code.
+
+models:
+  MODEL_REASONING:
+    provider: REPLACE_WITH_PROVIDER
+    model_id: REPLACE_WITH_MODEL_ID
+    description: High-capability reasoning, architecture and code-review model
+
+  MODEL_CODING:
+    provider: REPLACE_WITH_PROVIDER
+    model_id: REPLACE_WITH_MODEL_ID
+    description: Programming and algorithm-development model
+
+  MODEL_VISION_CODING:
+    provider: REPLACE_WITH_PROVIDER
+    model_id: REPLACE_WITH_MODEL_ID
+    description: Vision understanding plus programming model
+
+agents:
+  project_manager:
+    model_alias: MODEL_REASONING
+    reasoning_level: high
+    tools: [file_read, file_write, terminal, test_runner]
+
+  music_engine:
+    model_alias: MODEL_CODING
+    reasoning_level: high
+    tools: [file_read, file_write, terminal, python]
+
+  score_recognition:
+    model_alias: MODEL_VISION_CODING
+    reasoning_level: medium
+    tools: [file_read, file_write, terminal, image_inspection]
+
+  audio_processing:
+    model_alias: MODEL_CODING
+    reasoning_level: medium
+    tools: [file_read, file_write, terminal, audio_test]
+
+  frontend:
+    model_alias: MODEL_CODING
+    reasoning_level: medium
+    tools: [file_read, file_write, terminal, frontend_test]
+
+  testing:
+    model_alias: MODEL_REASONING
+    reasoning_level: high
+    tools: [file_read, terminal, test_runner]
