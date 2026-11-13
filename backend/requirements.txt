@@ -19,6 +19,6 @@ httpx==0.28.1
 
 # music21 pulls chardet, joblib, jsonpickle, matplotlib, more-itertools,
 # requests, webcolors and their dependencies automatically.
-# Optional Python binding; the renderer uses the fluidsynth CLI instead because
-# the native library must be discoverable at runtime.
+# Optional Python binding; the renderer uses the fluidsynth CLI instead.
+# Verified importable once the FluidSynth bin directory is on PATH.
 # pyfluidsynth==1.4.0

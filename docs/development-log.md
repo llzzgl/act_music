@@ -119,6 +119,8 @@
   `conda install --force-reinstall numpy=2.4.6 contourpy` 后恢复。
 - 删除阶段一遗留的 `backend\.venv`（273 MB，Python 3.12），避免与 conda 环境混用，
   也避免 `compileall` 把 3.12 语法带进 3.11 检查。
+- 补充 `pyfluidsynth==1.4.0`（可选）：把 FluidSynth 的 `bin` 目录加入 `PATH` 后，
+  导入、加载 SoundFont、`get_samples()` 均验证通过；渲染仍使用 CLI。
 
 ### 代码 / 配置
 

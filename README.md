@@ -76,8 +76,9 @@ FluidSynth 的可执行文件和 SoundFont 不随仓库提供，需要本机安�
 - SoundFont 放到 `assets/soundfonts/*.sf2|*.sf3`，或设置 `SOUNDFONT_PATH`。
 - 验证：`fluidsynth --version` 应输出 2.x，且包含 `Audio to file rendering: yes`。
 
-`pyfluidsynth` 即使安装成功也不代表原生库可用；本项目直接调用 `fluidsynth` 命令行，
-不依赖 Python 绑定（导入失败也不影响渲染）。
+`pyfluidsynth` 是可选的 Python 绑定：把 FluidSynth 的 `bin` 目录加入 `PATH` 后可以
+正常 `import fluidsynth` 并加载 SoundFont（已验证导入、加载 SoundFont 与合成输出）。但本项目
+的音频渲染仍直接调用 `fluidsynth` 命令行，不依赖该绑定，避免 DLL 搜索路径问题。
 
 ### 用 conda 创建 Python 环境
 

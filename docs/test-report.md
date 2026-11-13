@@ -147,6 +147,8 @@ MIDI 为 type 1、480 PPQ、80 BPM；WAV 比 MIDI 长 2.887 秒，是 SoundFont 
 6. **沙箱内 pip 仍不可用**：pip 的临时解包目录被权限策略拒绝，依赖通过
    `tools/bootstrap_wheels.py` 安装；在正常（非沙箱）机器上 `environment.yml` /
    `pip install -r backend/requirements.txt` 可正常使用。
-7. **pyfluidsynth 不可用**：原生库加载失败，继续使用 FluidSynth CLI。
+7. **pyfluidsynth 仅在 DLL 可见时可用**：把 FluidSynth 的 `bin` 目录加入 `PATH` 后，
+   `import fluidsynth`、加载 SoundFont、`get_samples()` 均已验证通过；音频渲染仍走
+   CLI，避免运行时依赖 DLL 搜索路径。
 8. **未做人工试听**：音频质量通过 PCM 数据、MIDI 回读与时长校验确认，尚未在播放器中
    人工验收音质。
