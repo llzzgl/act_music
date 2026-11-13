@@ -99,3 +99,49 @@
 - 和弦推断仅大调自然音阶三和弦，未实现转位与人工校正接口。
 - 多速度 MIDI 依赖 pretty_midi 私有字段，升级时需回归。
 
+## 2026-11-13 —— 用 conda 管理 Python 环境（Miniforge）
+
+### 环境
+
+- 用户安装 Miniforge（`D:\miniforge3`，conda 26.9.4，仅 conda-forge 频道）。
+- conda 默认写 `D:\miniforge3\envs`、`%USERPROFILE%` 和 `%TEMP%`，均被本机沙箱拒绝；
+  因此 conda 调用统一设置 `HOME/USERPROFILE=.conda\home`、`LOCALAPPDATA=.conda\localappdata`、
+  `CONDA_PKGS_DIRS=.conda\pkgs`、`TMP/TEMP=.conda\tmp`，环境建在前缀路径
+  `.conda\envs\midi`（仓库内，已 gitignore）。
+- 环境：Python 3.11.18。conda-forge 的 music21 只有 9.9.2、pretty_midi 只有 0.2.9，
+  且没有 soundfile，因此这四个包改由 `tools/bootstrap_wheels.py` 从 PyPI 安装：
+  music21 10.5.2、pretty_midi 0.2.11.post0、mido 1.3.3、soundfile 0.14.0。
+- 本机 pip 仍因临时目录权限失败（`PermissionError ... .whl.metadata`），继续使用
+  bootstrap 脚本；脚本新增固定版本号与 ABI 选择（只选 cp311 / win_amd64 / none-any），
+  避免再次把 cp312 的 numpy 装进 3.11 环境。
+- 修复一次 conda 缓存损坏：旧的 bootstrap 曾用 cp312 numpy 覆盖 conda 包，导致
+  `SafetyError ... numpy/version.pyi`；改用新 `CONDA_PKGS_DIRS` 并
+  `conda install --force-reinstall numpy=2.4.6 contourpy` 后恢复。
+- 删除阶段一遗留的 `backend\.venv`（273 MB，Python 3.12），避免与 conda 环境混用，
+  也避免 `compileall` 把 3.12 语法带进 3.11 检查。
+
+### 代码 / 配置
+
+- 新增 `environment.yml`（conda-forge + pip 段），用于在正常机器上
+  `conda env create -f environment.yml`。
+- `backend/requirements.txt` 更新为 Python 3.11 验证版本：numpy 2.4.6、scipy 1.17.1、
+  music21 10.5.2、pretty_midi 0.2.11.post0、mido 1.3.3、soundfile 0.14.0、
+  PyYAML 6.0.3、pytest 9.2.0、ruff 0.17.5、httpx 0.28.1。
+- 新增 `ruff.toml`（py311、line-length 100），修复 31 个 lint 告警后为 0。
+- `.gitignore` 增加 `.conda/`。
+
+### 测试
+
+- conda 环境全量复跑：`116 passed`。
+- `python -m compileall -q backend`：通过（删除旧 venv 后）。
+- `ruff check backend tools`：0 findings。
+- CLI 三种伴奏型重新渲染，数值与阶段一一致（WAV 50.887 s、peak 0.890、
+  RMS 0.0843 / 0.1520 / 0.0935）；MusicXML 集成 arpeggio 仍为 22.89 s、RMS 0.1356。
+
+### 遗留
+
+- 沙箱内 conda 仍只能使用仓库内前缀环境；正常机器按 `environment.yml` 建 `midi` 环境即可。
+- 后续阶段的 Web/OMR 依赖（fastapi、uvicorn、python-multipart、pydantic-settings、
+  opencv-python-headless、pyfluidsynth）尚未安装，留到对应阶段再补。
+
+

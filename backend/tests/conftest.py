@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import shutil
 import uuid
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -56,7 +57,7 @@ def assert_no_overlap(notes: list[MusicNote]) -> None:
     for note in sorted(notes, key=lambda n: (n.pitch, n.start_beat)):
         by_pitch.setdefault(note.pitch, []).append(note)
     for pitch, same_pitch in by_pitch.items():
-        for first, second in zip(same_pitch, same_pitch[1:]):
+        for first, second in pairwise(same_pitch):
             assert second.start_beat >= first.end_beat - 1e-9, (
                 f"pitch {pitch} retriggered at {second.start_beat} "
                 f"before {first.end_beat}"

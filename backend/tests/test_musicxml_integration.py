@@ -8,8 +8,8 @@ import pytest
 
 from backend.music.chord_analysis import UnsupportedHarmonyError
 from backend.music.midi_generator import inspect_midi, write_midi
-from backend.music.pipeline import build_score_from_musicxml, generate_from_musicxml
 from backend.music.musicxml_parser import parse_musicxml
+from backend.music.pipeline import build_score_from_musicxml, generate_from_musicxml
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "musicxml"
 

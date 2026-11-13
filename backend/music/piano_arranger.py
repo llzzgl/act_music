@@ -18,7 +18,7 @@ close the outro.
 
 from __future__ import annotations
 
-from typing import Sequence
+from collections.abc import Sequence
 
 from backend.models.song_score import (
     VOICE_LEFT,
@@ -38,7 +38,7 @@ _ARTICULATION = 0.9
 
 
 def _clamp_velocity(value: float) -> int:
-    return max(1, min(127, int(round(value))))
+    return max(1, min(127, round(value)))
 
 
 def _rh_velocity(config: ArrangementConfig, scale: float) -> int:
@@ -90,7 +90,7 @@ def _arpeggio(chord: Chord, config: ArrangementConfig, scale: float) -> list[Mus
     bar = chord.duration
     slot = bar / 8.0
     root = chord_pitches(chord.root_pc, chord.quality, config.right_hand_octave)[0]
-    # Root, third, fifth, octave — the classic one-octave broken chord.
+    # Root, third, fifth, octave —the classic one-octave broken chord.
     from backend.music.theory import CHORD_INTERVALS
 
     intervals = CHORD_INTERVALS[chord.quality]

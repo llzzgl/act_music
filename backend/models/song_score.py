@@ -20,9 +20,11 @@ The model was redesigned in phase 2 around a **single absolute timeline**
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from enum import Enum
-from typing import Any, Iterable, Sequence
+from itertools import pairwise
+from typing import Any
 
 EPS = 1e-6
 
@@ -62,7 +64,7 @@ class TieState(str, Enum):
     STOP = "stop"
 
     @classmethod
-    def parse(cls, value: "TieState | str | None") -> "TieState":
+    def parse(cls, value: TieState | str | None) -> TieState:
         if value is None:
             return cls.NONE
         if isinstance(value, cls):
@@ -231,7 +233,7 @@ class Measure:
     duration: float
     notes: tuple[MusicNote, ...] = ()
     source_measure_number: int | None = None
-    time_signature: "TimeSignature | None" = None
+    time_signature: TimeSignature | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "start_beat", float(self.start_beat))
@@ -529,7 +531,7 @@ class SongScore:
                 f"({self.tempo_map[0].bpm}) disagree"
             )
         beats = [mark.beat for mark in self.tempo_map]
-        if any(b <= a for a, b in zip(beats, beats[1:])):
+        if any(b <= a for a, b in pairwise(beats)):
             raise ValueError("tempo_map must be strictly increasing")
 
         if not self.measures:
@@ -581,10 +583,19 @@ class SongScore:
 
         global_notes = self.all_notes
         measure_notes: list[MusicNote] = [note for m in self.measures for note in m.notes]
-        note_key = lambda n: (
-            n.voice, n.pitch, round(n.start_beat, 6), round(n.duration, 6),
-            n.part_id, n.staff_id, n.voice_id, n.tie.value,
-        )
+
+        def note_key(n: MusicNote) -> tuple[object, ...]:
+            return (
+                n.voice,
+                n.pitch,
+                round(n.start_beat, 6),
+                round(n.duration, 6),
+                n.part_id,
+                n.staff_id,
+                n.voice_id,
+                n.tie.value,
+            )
+
         if sorted(map(note_key, measure_notes)) != sorted(map(note_key, global_notes)):
             raise ValueError("measures and the global note list describe different notes")
 
@@ -607,7 +618,7 @@ class SongScore:
                 for note in ordered:
                     by_pitch.setdefault(note.pitch, []).append(note)
                 for pitch_notes in by_pitch.values():
-                    for first, second in zip(pitch_notes, pitch_notes[1:]):
+                    for first, second in pairwise(pitch_notes):
                         if second.start_beat < first.end_beat - EPS:
                             raise ValueError(
                                 f"track {track.name!r}: pitch {first.pitch} is "
@@ -641,7 +652,7 @@ class SongScore:
         beats = [event.beat for event in events]
         if abs(beats[0]) > EPS:
             raise ValueError(f"the first {label} event must start at beat 0")
-        if any(b <= a for a, b in zip(beats, beats[1:])):
+        if any(b <= a for a, b in pairwise(beats)):
             raise ValueError(f"{label} events must be strictly increasing")
         if beats[-1] > self.total_beats + EPS:
             raise ValueError(

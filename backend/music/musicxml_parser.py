@@ -12,18 +12,19 @@ relative to their containing stream (Measure, Voice, Part, ...), so calling
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Sequence
 
 import music21
 from music21 import chord as m21chord
-from music21 import converter, freezeThaw, stream
+from music21 import converter, freezeThaw, meter, stream, tempo
 from music21 import key as m21key
-from music21 import meter, tempo
 
 from backend.models.song_score import (
     EPS,
+    VOICE_LEFT,
+    VOICE_RIGHT,
     ArrangementConfig,
     KeySignatureEvent,
     Measure,
@@ -36,8 +37,6 @@ from backend.models.song_score import (
     TieState,
     TimeSignature,
     TimeSignatureEvent,
-    VOICE_LEFT,
-    VOICE_RIGHT,
     with_measure_notes,
 )
 from backend.music.theory import PITCH_CLASS_NAMES
@@ -88,7 +87,7 @@ def parse_musicxml(
     _configure_music21_cache()
     try:
         parsed = converter.parse(str(source))
-    except Exception as exc:  # music21 raises several exception types
+    except Exception as exc:  # noqa: BLE001 - music21 raises several exception types
         return MusicXMLParseResult(
             errors=(f"music21 could not parse {source.name}: {exc}",)
         )

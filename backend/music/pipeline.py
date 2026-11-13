@@ -6,7 +6,7 @@ what the CLI exposes as a single command.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -34,7 +34,11 @@ from backend.models.song_score import (
     notes_by_measure,
     parse_progression,
 )
-from backend.music.chord_analysis import MINOR_KEY_MESSAGE, UnsupportedHarmonyError, infer_chords
+from backend.music.chord_analysis import (
+    MINOR_KEY_MESSAGE,
+    UnsupportedHarmonyError,
+    infer_chords,
+)
 from backend.music.midi_generator import write_midi
 from backend.music.piano_arranger import arrange_progression, split_by_hand
 from backend.music.section_generator import build_intro, build_outro
@@ -58,7 +62,7 @@ class PocConfig:
     pattern: str = "arpeggio"
     key: str = "C"
     tempo: float = 80.0
-    time_signature: TimeSignature = TimeSignature(4, 4)
+    time_signature: TimeSignature = field(default_factory=lambda: TimeSignature(4, 4))
     progression: tuple[str, ...] = DEFAULT_PROGRESSION
     intro_bars: int = 4
     body_bars: int = 8

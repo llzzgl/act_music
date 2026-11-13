@@ -15,32 +15,41 @@ def probe(path: Path) -> None:
     print("=" * 70)
     print(path.name)
     score = converter.parse(path)
-    print("parts:", len(score.parts), "measures:", len(score.recurse().getElementsByClass(stream.Measure)))
+    measures = score.recurse().getElementsByClass(stream.Measure)
+    print("parts:", len(score.parts), "measures:", len(measures))
     for ks in score.recurse().getElementsByClass(key.KeySignature):
-        print("  keysig fifths=%r mode=%r asKey=%s/%s offset=%s"
-              % (ks.sharps, getattr(ks, "mode", None), ks.asKey().tonic.name, ks.asKey().mode,
-                 ks.getOffsetInHierarchy(score)))
+        as_key = ks.asKey()
+        print(
+            f"  keysig fifths={ks.sharps!r} mode={getattr(ks, 'mode', None)!r} "
+            f"asKey={as_key.tonic.name}/{as_key.mode} "
+            f"offset={ks.getOffsetInHierarchy(score)}"
+        )
     for ts in score.recurse().getElementsByClass(meter.TimeSignature):
-        print("  timesig %s offset=%s" % (ts.ratioString, ts.getOffsetInHierarchy(score)))
+        print(f"  timesig {ts.ratioString} offset={ts.getOffsetInHierarchy(score)}")
     for mm in score.recurse().getElementsByClass(tempo.MetronomeMark):
-        print("  tempo %r offset=%s" % (mm.number, mm.getOffsetInHierarchy(score)))
-    for m in score.recurse().getElementsByClass(stream.Measure):
-        print("  measure %r offset=%s dur=%s ts=%s" % (
-            m.number, m.getOffsetInHierarchy(score), m.duration.quarterLength, m.timeSignature))
+        print(f"  tempo {mm.number!r} offset={mm.getOffsetInHierarchy(score)}")
+    for m in measures:
+        print(
+            f"  measure {m.number!r} offset={m.getOffsetInHierarchy(score)} "
+            f"dur={m.duration.quarterLength} ts={m.timeSignature}"
+        )
     for n in score.recurse().notesAndRests:
         if n.isRest:
-            print("  REST offset=%s ql=%s staff=%r" % (
-                n.getOffsetInHierarchy(score), n.duration.quarterLength,
-                getattr(n, "staff", None)))
+            print(
+                f"  REST offset={n.getOffsetInHierarchy(score)} "
+                f"ql={n.duration.quarterLength} staff={getattr(n, 'staff', None)!r}"
+            )
             continue
         if hasattr(n, "pitches"):
             pitches = [p.nameWithOctave for p in n.pitches]
         else:
             pitches = [n.nameWithOctave]
-        print("  NOTE %s offset=%s ql=%s voice=%r staff=%r tie=%s" % (
-            ",".join(pitches), round(n.getOffsetInHierarchy(score), 6), n.duration.quarterLength,
-            getattr(n, "voice", None), getattr(n, "staff", None),
-            getattr(getattr(n, "tie", None), "type", None)))
+        print(
+            f"  NOTE {','.join(pitches)} offset={round(n.getOffsetInHierarchy(score), 6)} "
+            f"ql={n.duration.quarterLength} voice={getattr(n, 'voice', None)!r} "
+            f"staff={getattr(n, 'staff', None)!r} "
+            f"tie={getattr(getattr(n, 'tie', None), 'type', None)}"
+        )
 
 
 for fixture in sorted(FIXTURES.glob("*.musicxml")):

@@ -55,14 +55,17 @@ MIDI/
 
 ## 环境要求
 
-| 组件 | 本机已验证版本 | 说明 |
+| 组件 | 已验证版本 | 说明 |
 | --- | --- | --- |
-| Python | 3.12.14 | 项目规范推荐 3.11，当前代码在 3.12 上验证通过 |
+| Python | 3.11.18 | 由 conda 环境 `midi` 管理 |
+| NumPy | 2.4.6 | WAV 采样检查与归一化 |
+| SciPy | 1.17.1 | 后续信号处理预留 |
+| music21 | 10.5.2 | MusicXML 解析与音乐理论对象 |
 | pretty_midi | 0.2.11.post0 | MIDI 写入 / 读取 |
 | mido | 1.3.3 | 测试中做独立 MIDI 解析校验 |
-| music21 | 10.5.2 | MusicXML 解析与音乐理论对象 |
-| NumPy | 2.5.4 | WAV 采样检查与归一化 |
+| soundfile | 0.14.0 | 音频文件读写（libsndfile 1.2.2） |
 | pytest | 9.2.0 | 自动化测试 |
+| ruff | 0.17.5 | 静态检查 |
 | FluidSynth | 2.6.2（Windows x64） | **原生程序**，不是 pip 包 |
 | SoundFont | FluidR3Mono_GM.sf3（MIT） | 见 `assets/soundfonts/` |
 
@@ -76,42 +79,69 @@ FluidSynth 的可执行文件和 SoundFont 不随仓库提供，需要本机安�
 `pyfluidsynth` 即使安装成功也不代表原生库可用；本项目直接调用 `fluidsynth` 命令行，
 不依赖 Python 绑定（导入失败也不影响渲染）。
 
-### Python 依赖安装
+### 用 conda 创建 Python 环境
+
+Miniforge / conda 位于 `D:\miniforge3`（默认未加入 PATH）。从仓库根目录创建 `midi` 环境：
 
 ```powershell
-backend\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
+conda env create -f environment.yml
+conda activate midi
+python -m pytest
 ```
 
-本机沙箱内 pip 的临时目录写入被文件权限策略拦截，因此仓库附带
-`tools\bootstrap_wheels.py`，从 PyPI 直接解压 wheel 到目标 site-packages：
+`environment.yml` 固定 Python 3.11 和已验证的版本。music21、pretty_midi、mido、
+soundfile 在 conda-forge 上没有可用版本（music21 只有 9.9.2，且没有 soundfile），
+因此通过 `pip` 段落安装进入 conda 环境。
+
+### 本机沙箱内的等价做法
+
+当前开发沙箱禁止 conda 写 `D:\miniforge3\envs` 和用户目录，因此把环境建在仓库内的
+前缀路径 `.conda\envs\midi`（已被 `.gitignore` 忽略）。每次运行前设置临时目录：
 
 ```powershell
-backend\.venv\Scripts\python.exe tools\bootstrap_wheels.py `
-    backend\.venv\Lib\site-packages pretty_midi mido pytest pyyaml music21
+$py = "D:\LLMProject\MIDI\.conda\envs\midi\python.exe"
+$env:TMP = "D:\LLMProject\MIDI\.conda\tmp"
+$env:TEMP = "D:\LLMProject\MIDI\.conda\tmp"
+$env:MPLCONFIGDIR = "D:\LLMProject\MIDI\.conda\mplconfig"
 ```
+
+该沙箱中 pip 写入临时目录会被权限策略拒绝，此时用 `tools\bootstrap_wheels.py`
+从 PyPI 直接解压 wheel 到目标 site-packages：
+
+```powershell
+python tools\bootstrap_wheels.py `
+    .conda\envs\midi\Lib\site-packages music21==10.5.2 pretty_midi==0.2.11.post0 mido==1.3.3 soundfile==0.14.0
+```
+
+脚本只选择与当前解释器 ABI 匹配的 wheel（不会把 cp312 的 numpy 装进 cp311 环境），
+并跳过已安装的依赖；`conda` 与脚本不要同时安装同一个包，否则可能破坏 conda 的
+硬链接包缓存。
 
 ## 快速开始
 
 一条命令生成全部三种伴奏的 MIDI 并渲染 WAV：
 
 ```powershell
-backend\.venv\Scripts\python.exe -m backend.cli.main
+python -m backend.cli.main
 ```
+
+以下命令默认已激活 `midi` 环境（`conda activate midi`）。在未激活的沙箱中，
+把 `python` 换成上面定义的 `& $py`。
 
 常用变体：
 
 ```powershell
 # 只生成一种伴奏型
-backend\.venv\Scripts\python.exe -m backend.cli.main --pattern arpeggio
+python -m backend.cli.main --pattern arpeggio
 
 # 改速度 / 改调 / 换和弦进行
-backend\.venv\Scripts\python.exe -m backend.cli.main --tempo 96 --key G --progression "G,Am,C,D"
+python -m backend.cli.main --tempo 96 --key G --progression "G,Am,C,D"
 
 # 只输出 MIDI，不调用 FluidSynth
-backend\.venv\Scripts\python.exe -m backend.cli.main --no-render
+python -m backend.cli.main --no-render
 
 # 机器可读报告
-backend\.venv\Scripts\python.exe -m backend.cli.main --json
+python -m backend.cli.main --json
 ```
 
 输出位置：`storage/midi/<song_id>.mid`、`storage/audio/<song_id>.wav`。
@@ -120,12 +150,12 @@ backend\.venv\Scripts\python.exe -m backend.cli.main --json
 
 ```powershell
 # 解析 MusicXML，自动推断和弦，加 4 小节前奏 / 4 小节尾奏后生成 MIDI + WAV
-backend\.venv\Scripts\python.exe -m backend.cli.main `
+python -m backend.cli.main `
     --musicxml backend\tests\fixtures\musicxml\c_major_basic.musicxml --pattern arpeggio
 
 # 只生成 MIDI，或一次生成三种伴奏型
-backend\.venv\Scripts\python.exe -m backend.cli.main --musicxml .\score.musicxml --no-render
-backend\.venv\Scripts\python.exe -m backend.cli.main --musicxml .\score.musicxml --pattern all --json
+python -m backend.cli.main --musicxml .\score.musicxml --no-render
+python -m backend.cli.main --musicxml .\score.musicxml --pattern all --json
 ```
 
 解析与编曲职责分离：
@@ -139,7 +169,7 @@ backend\.venv\Scripts\python.exe -m backend.cli.main --musicxml .\score.musicxml
 运行测试：
 
 ```powershell
-backend\.venv\Scripts\python.exe -m pytest
+python -m pytest
 ```
 
 ## 生成结果（2026-11-12 实测）

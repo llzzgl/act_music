@@ -1,0 +1,31 @@
+# AI-Piano runtime environment (conda / Miniforge)
+# Create with:  conda env create -f environment.yml
+# Activate:     conda activate midi
+#
+# Verified on Windows 11 with Miniforge (conda 26.9.4, conda-forge only).
+# music21 / pretty_midi / mido / soundfile have no suitable conda-forge
+# builds (music21 is 9.9.2 there, soundfile is absent), so they are installed
+# from PyPI into the same environment by the pip section.
+name: midi
+
+channels:
+  - conda-forge
+
+dependencies:
+  - python=3.11
+  - numpy=2.4.6
+  - scipy=1.17.1
+  - pytest=9.2.0
+  - pyyaml=6.0.3
+  - ruff=0.17.5
+  - httpx=0.28.1
+  - pip
+  - pip:
+      - music21==10.5.2
+      - pretty_midi==0.2.11.post0
+      - mido==1.3.3
+      - soundfile==0.14.0
+
+# Native dependencies are NOT managed by conda here:
+#   - FluidSynth 2.6.2 (fluidsynth.exe) must be on PATH or FLUIDSYNTH_PATH.
+#   - A piano SoundFont (*.sf2 / *.sf3) must be in assets/soundfonts/ or SOUNDFONT_PATH.

@@ -15,8 +15,9 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any
 
 from backend.audio.audio_renderer import AudioRenderError, WavInfo, inspect_wav
 from backend.music.midi_generator import inspect_midi
@@ -223,9 +224,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("  sections: " + ", ".join(
             f"{s['name']} bars {s['start_bar']}-{s['end_bar']}" for s in score["sections"]
         ))
-        print(f"  chords  : " + " ".join(score["chords"]))
+        print("  chords  : " + " ".join(score["chords"]))
         print(
-            f"  notes   : " + ", ".join(
+            "  notes   : " + ", ".join(
                 f"{name}={count}" for name, count in score["notes_per_track"].items()
             )
         )

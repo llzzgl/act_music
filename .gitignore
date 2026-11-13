@@ -6,6 +6,8 @@ __pycache__/
 # Virtual environments
 .venv/
 backend/.venv/
+# Conda prefix environment used inside the sandbox (see environment.yml)
+.conda/
 
 # Test / tool caches
 .pytest_cache/

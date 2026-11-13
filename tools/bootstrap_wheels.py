@@ -5,13 +5,14 @@ script resolves pure-python / win_amd64 wheels from the PyPI JSON API, downloads
 them, and extracts them straight into the target site-packages directory.
 
 Usage:
-    python tools/bootstrap_wheels.py <site-packages-dir> <package> [<package> ...]
+    python tools/bootstrap_wheels.py <site-packages-dir> <package[==version]> [<package> ...]
 """
 
 from __future__ import annotations
 
+import importlib.metadata
+import importlib.util
 import json
-import os
 import re
 import sys
 import urllib.request
@@ -32,16 +33,24 @@ def _normalize(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
+def _abi_tag() -> str:
+    """CPython ABI tag of the interpreter running this script, e.g. cp311."""
+    return f"cp{sys.version_info.major}{sys.version_info.minor}"
+
+
 def _pick_wheel(release_files: list[dict]) -> dict | None:
-    """Prefer cp312 win_amd64, then py3-none-any, then any compatible wheel."""
+    """Pick a wheel compatible with the running CPython (never another ABI)."""
+    abi = _abi_tag()
     wheels = [f for f in release_files if f["filename"].endswith(".whl")]
     if not wheels:
         return None
     order = [
-        lambda f: "cp312-cp312-win_amd64" in f["filename"],
+        lambda f: f"{abi}-{abi}-win_amd64" in f["filename"],
+        lambda f: "py2.py3-none-win_amd64" in f["filename"],
         lambda f: "py3-none-any" in f["filename"],
         lambda f: "py2.py3-none-any" in f["filename"],
-        lambda f: "win_amd64" in f["filename"],
+        lambda f: f"{abi}-abi3-win_amd64" in f["filename"],
+        lambda f: f"{abi}-none-win_amd64" in f["filename"],
     ]
     for pred in order:
         for f in wheels:
@@ -62,20 +71,40 @@ def _req_names(requires_dist: list[str] | None) -> list[str]:
     return names
 
 
+def _is_installed(name: str) -> bool:
+    """True when the running interpreter already provides this distribution/module."""
+    try:
+        importlib.metadata.version(name)
+        return True
+    except importlib.metadata.PackageNotFoundError:
+        pass
+    return importlib.util.find_spec(name.replace("-", "_")) is not None
+
+
+def _split_spec(raw: str) -> tuple[str, str | None]:
+    raw = raw.strip()
+    if "==" in raw:
+        name, version = raw.split("==", 1)
+        return _normalize(name), version.strip()
+    return _normalize(raw), None
+
+
 def install(target: Path, wanted: list[str]) -> None:
     target.mkdir(parents=True, exist_ok=True)
-    queue = [_normalize(p) for p in wanted]
+    queue = [_split_spec(p) for p in wanted]
     done: set[str] = set()
 
     while queue:
-        name = queue.pop(0)
+        name, pinned = queue.pop(0)
         if name in done:
             continue
         done.add(name)
 
         meta = _get_json(PYPI_JSON.format(name=name))
-        version = meta["info"]["version"]
+        version = pinned or meta["info"]["version"]
         files = meta["releases"].get(version, [])
+        if pinned and not files:
+            raise RuntimeError(f"{name}=={pinned} has no release files on PyPI")
         wheel = _pick_wheel(files)
         if wheel is None:
             raise RuntimeError(f"no compatible wheel for {name}=={version}")
@@ -92,8 +121,8 @@ def install(target: Path, wanted: list[str]) -> None:
                 zf.extract(member, target)
 
         for dep in _req_names(meta["info"].get("requires_dist")):
-            if dep not in done:
-                queue.append(dep)
+            if dep not in done and not _is_installed(dep):
+                queue.append((dep, None))
 
 
 def main() -> int:

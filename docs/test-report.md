@@ -1,16 +1,17 @@
 # 测试报告（阶段一 PoC + 阶段二 MusicXML）
 
 - 阶段一执行日期：2026-11-12；阶段二执行日期：2026-11-13
-- 执行环境：Windows x64；Python 3.12.14（`backend\.venv`）
-- 依赖版本：pretty_midi 0.2.11.post0、mido 1.3.3、numpy 2.5.4、pytest 9.2.0、
-  PyYAML 6.0.3、music21 10.5.2
+- 执行环境：Windows x64；Python 3.11.18（conda 环境 `.conda\envs\midi`，
+  由 `environment.yml` 管理；2026-11-13 在该环境完整复跑）
+- 依赖版本：pretty_midi 0.2.11.post0、mido 1.3.3、numpy 2.4.6、scipy 1.17.1、
+  soundfile 0.14.0、pytest 9.2.0、PyYAML 6.0.3、music21 10.5.2、ruff 0.17.5
 - 音频环境：FluidSynth 2.6.2（`tools\fluidsynth\...\bin\fluidsynth.exe`）、
   FluidR3Mono_GM.sf3（23,712,790 字节，MIT）
 
 ## 1. 自动化测试（阶段二，2026-11-13）
 
 ```powershell
-backend\.venv\Scripts\python.exe -m pytest
+python -m pytest
 ```
 
 实际输出（最后一次执行）：
@@ -43,11 +44,13 @@ backend\.venv\Scripts\python.exe -m pytest
 ## 2. 静态检查
 
 ```powershell
-backend\.venv\Scripts\python.exe -m compileall -q backend
+python -m compileall -q backend
+ruff check backend tools
 ```
 
-结果：通过（无语法/导入期错误）。`ruff` 未执行：沙箱内 pip 不可用，且未额外安装
-ruff（不影响本轮验收，但列为未完成项）。
+结果：`compileall` 通过（已移除旧的 `backend\.venv`，它曾把 Python 3.12 的
+numpy 类型语法带进 3.11 的编译范围）。`ruff` 0.17.5 全部通过（0 findings；
+配置见根目录 `ruff.toml`）。
 
 ## 3. MusicXML 解析验证（人工校验 fixtures）
 
@@ -71,7 +74,7 @@ fixtures 位于 `backend/tests/fixtures/musicxml/`，每份只验证一种或几
 ## 4. MusicXML → 伴奏 → MIDI/WAV 集成
 
 ```powershell
-backend\.venv\Scripts\python.exe -m backend.cli.main `
+python -m backend.cli.main `
     --musicxml backend\tests\fixtures\musicxml\c_major_basic.musicxml --pattern all --no-render
 ```
 
@@ -86,7 +89,7 @@ backend\.venv\Scripts\python.exe -m backend.cli.main `
 渲染验证（arpeggio，含 FluidSynth）：
 
 ```powershell
-backend\.venv\Scripts\python.exe -m backend.cli.main `
+python -m backend.cli.main `
     --musicxml backend\tests\fixtures\musicxml\c_major_basic.musicxml --pattern arpeggio
 ```
 
@@ -102,7 +105,7 @@ backend\.venv\Scripts\python.exe -m backend.cli.main `
 ## 5. 阶段一生成结果（保留）
 
 ```powershell
-backend\.venv\Scripts\python.exe -m backend.cli.main --json
+python -m backend.cli.main --json
 ```
 
 | 伴奏型 | 右手音符 | 左手音符 | MIDI 时长 | WAV 时长 | WAV 峰值 | WAV RMS | 削波比例 |
@@ -141,8 +144,9 @@ MIDI 为 type 1、480 PPQ、80 BPM；WAV 比 MIDI 长 2.887 秒，是 SoundFont 
 4. **WAV 尾部混响约 2–3 秒**：刻意保留；若需要精确对齐，后续增加可配置裁剪。
 5. **pytest 临时目录受限**：继续使用 `storage/test-artifacts/`；沙箱遗留的
    `.pytest_tmp`、`.tmp`、`pytest-cache-files-*` 无法删除，已在 `.gitignore` 排除。
-6. **pip 与 ruff 不可用**：依赖通过 `tools/bootstrap_wheels.py` 安装；静态检查只有
-   `compileall`。
+6. **沙箱内 pip 仍不可用**：pip 的临时解包目录被权限策略拒绝，依赖通过
+   `tools/bootstrap_wheels.py` 安装；在正常（非沙箱）机器上 `environment.yml` /
+   `pip install -r backend/requirements.txt` 可正常使用。
 7. **pyfluidsynth 不可用**：原生库加载失败，继续使用 FluidSynth CLI。
 8. **未做人工试听**：音频质量通过 PCM 数据、MIDI 回读与时长校验确认，尚未在播放器中
    人工验收音质。

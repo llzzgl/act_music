@@ -35,10 +35,10 @@ def write_midi(score: SongScore, path: str | Path) -> Path:
     # of the tempo in force.
     tick_scales: list[tuple[int, float]] = [(0, 60.0 / (float(score.tempo) * DEFAULT_RESOLUTION))]
     for mark in score.tempo_map[1:]:
-        tick = int(round(mark.beat * DEFAULT_RESOLUTION))
+        tick = round(mark.beat * DEFAULT_RESOLUTION)
         tick_scales.append((tick, 60.0 / (float(mark.bpm) * DEFAULT_RESOLUTION)))
     midi._tick_scales = sorted(tick_scales, key=lambda item: item[0])
-    midi._update_tick_to_time(int(round(score.total_beats * DEFAULT_RESOLUTION)) + 2)
+    midi._update_tick_to_time(round(score.total_beats * DEFAULT_RESOLUTION) + 2)
 
     if score.time_signature_events:
         midi.time_signature_changes = [
@@ -115,7 +115,7 @@ def inspect_midi(path: str | Path) -> dict[str, Any]:
     tempo_times, tempi = midi.get_tempo_changes()
     tempo_changes = [
         {"time": round(float(time), 3), "bpm": round(float(bpm), 3)}
-        for time, bpm in zip(tempo_times, tempi)
+        for time, bpm in zip(tempo_times, tempi, strict=True)
     ]
 
     return {

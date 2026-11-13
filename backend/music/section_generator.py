@@ -9,7 +9,7 @@ is sustained by the arranger.
 
 from __future__ import annotations
 
-from typing import Sequence
+from collections.abc import Sequence
 
 from backend.models.song_score import Chord
 from backend.music.theory import ChordSpec, diatonic_chord
