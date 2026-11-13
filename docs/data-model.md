@@ -1,8 +1,11 @@
-# 统一音乐数据模型 `SongScore`
+# 统一音乐数据模型 `SongScore`（v2）
 
-第一阶段所有模块都只使用 `backend/models/song_score.py` 中的数据结构。任何涉及音高、
-绝对拍位、时值、小节编号、声部、和弦位置和段落范围的修改，都必须先改这个文件并
-同步调整测试与文档。
+所有模块只使用 `backend/models/song_score.py` 中的数据结构。任何涉及音高、绝对拍位、
+时值、小节编号、声部、Tie、调号 / 拍号 / 速度事件的修改，都必须先改这个文件，并同步
+调整测试与文档。
+
+第二阶段把模型从「以小节为中心」调整为「以整首歌曲的绝对时间轴为中心」：音符是全局
+事件，小节只是时间轴上的查询窗口。
 
 ## 1. 全局约定
 
@@ -11,45 +14,76 @@
 | 音高 | MIDI pitch number，0–127，C4 = 60 |
 | 时间单位 | 四分音符（quarter note）；4/4 拍一小节 = 4.0 |
 | `start_beat` | 从全曲起点算起的绝对拍位 |
-| `duration` | 时值，单位四分音符 |
-| 小节编号 | 从 1 开始，必须连续 |
+| `duration` | 时值，单位四分音符；可以跨越小节线 |
+| 小节编号 | 内部编号从 1 开始且连续；原始编号另存 `source_measure_number` |
 | 段落边界 | `start_bar` / `end_bar` 均为包含式 |
-| 声部 | 0 = 右手，1 = 左手（`VOICE_RIGHT` / `VOICE_LEFT`） |
-| 速度 | `tempo`（BPM）+ `tempo_map`（预留变速） |
+| 声部 | `voice` 0 = 右手，1 = 左手（`VOICE_RIGHT` / `VOICE_LEFT`） |
+| 归属 | 每个音符带 `part_id` / `staff_id` / `voice_id` |
+| 速度 | `tempo`（BPM）+ `tempo_map`（绝对拍位上的变化点） |
+| 误差 | 浮点比较统一使用 `EPS = 1e-6` |
 
 ## 2. 结构
 
 ```
 SongScore
 ├── song_id, title
-├── key                    调性名（如 "C major"）
+├── key                    调性名（如 "C major" / "A minor"）
 ├── tempo                  BPM
 ├── time_signature         TimeSignature(numerator, denominator)
 ├── tempo_map              tuple[TempoMark(beat, bpm)]
-├── measures               tuple[Measure(measure_number, start_beat, duration, notes)]
-├── sections               tuple[Section(name, start_bar, end_bar)]
-├── chords                 tuple[Chord(symbol, root_pc, quality, start_beat, duration, bass_pc)]
-├── tracks                 tuple[Track(index, name, program, hand, notes)]
-├── arrangement            ArrangementConfig(pattern, 段落小节数, 音区, 力度, program)
-└── metadata               dict[str, Any]（前奏/主歌/尾奏和弦等生成信息）
+├── key_signature_events   tuple[KeySignatureEvent(beat, tonic, mode, fifths)]
+├── time_signature_events  tuple[TimeSignatureEvent(beat, time_signature)]
+├── measures               tuple[Measure]      # 时间轴窗口，不拥有音符
+├── sections               tuple[Section]
+├── chords                 tuple[Chord]
+├── tracks                 tuple[Track]        # 伴奏/演奏视图
+├── notes                  tuple[MusicNote]    # 全曲音符（解析结果）
+├── rests                  tuple[Rest]
+├── parts                  tuple[Part]
+├── arrangement            ArrangementConfig
+└── metadata               dict[str, Any]
 ```
 
-`SongScore.measures` 与 `SongScore.tracks` 引用同一批不可变 `MusicNote`
-对象：`measures` 是「按小节查看」的视图，`tracks` 是「按手/轨道查看」的视图。
-`validate()` 会校验两种视图描述的音符完全一致，任何一个视图被篡改都会报错。
+`measures` 中的 `notes` 是「在该小节**起始**的音符」；一个音符可以持续到后面的小节，
+但它只出现在起始小节里。`SongScore.notes` 是权威的全曲列表，`tracks` 是右手 / 左手
+演奏视图，三者必须描述同一批音符，`validate()` 会校验。
 
-## 3. 各数据类
+## 3. 数据类
+
+### TieState
+
+```python
+class TieState(str, Enum):
+    NONE = "none"
+    START = "start"
+    CONTINUE = "continue"
+    STOP = "stop"
+
+    @classmethod
+    def parse(cls, value: TieState | str) -> TieState: ...
+```
 
 ### MusicNote（frozen）
 
 ```python
 MusicNote(pitch: int, start_beat: float, duration: float,
-          velocity: int = 80, voice: int = VOICE_RIGHT)
+          velocity: int = 80, voice: int = VOICE_RIGHT,
+          part_id: str = "P1", staff_id: int = 1, voice_id: int = 1,
+          tie: TieState = TieState.NONE)
 ```
 
 - 校验：`0 <= pitch <= 127`、`start_beat >= 0`、`duration > 0`、`1 <= velocity <= 127`、
-  `voice ∈ {0, 1}`。
+  `voice ∈ {0, 1}`、`staff_id >= 1`、`voice_id >= 1`；`tie` 接受字符串并转成 `TieState`。
 - 派生属性：`end_beat`、`hand`。
+
+### Rest
+
+```python
+Rest(start_beat: float, duration: float,
+     part_id: str = "P1", staff_id: int = 1, voice_id: int = 1)
+```
+
+休止符不进入 `notes` / `tracks`，只用于保留乐谱节奏信息。
 
 ### Chord
 
@@ -58,28 +92,28 @@ Chord(symbol: str, root_pc: int, quality: str,
       start_beat: float, duration: float, bass_pc: int | None = None)
 ```
 
-- `quality` 必须是 `QUALITY_SYMBOLS` 的键：`maj / min / dim / aug / dom7 / maj7 / min7`。
-- `bass_pc` 用于转位低音；为空时使用根音。
-- `symbol` 是展示名（如 `Am`），由 `theory.chord_symbol` 生成。
+`quality ∈ {maj, min, dim, aug, dom7, maj7, min7}`；`bass_pc` 用于转位低音。
+
+### Part
+
+```python
+Part(part_id: str, name: str, staff_ids: tuple[int, ...] = (1,))
+```
+
+钢琴大谱表解析为一个 `Part("P1", "Piano", (1, 2))`，而不是两个互不相关的声部。
 
 ### Measure
 
 ```python
 Measure(measure_number: int, start_beat: float, duration: float,
-        notes: tuple[MusicNote, ...] = ())
+        notes: tuple[MusicNote, ...] = (),
+        source_measure_number: int | None = None,
+        time_signature: TimeSignature | None = None)
 ```
 
-`measure_number >= 1`；`notes` 是**在该小节内起始**的音符（跨小节音符由
-`notes_by_measure` 拒绝，第一阶段不允许跨小节延音）。
-
-### Section
-
-```python
-Section(name: str, start_bar: int, end_bar: int)
-```
-
-`start_bar >= 1` 且 `end_bar >= start_bar`；`validate()` 要求段落从第 1 小节开始、
-无空档、恰好覆盖全曲。
+- `measure_number` 是内部连续编号；`source_measure_number` 保留原始乐谱编号（弱起可为 0）。
+- 小节的 `duration` 可以短于拍号长度（弱起），但不能超过；`validate()` 按
+  `start_beat == 上一小节 end_beat` 校验连续性。
 
 ### TempoMark / TimeSignature
 
@@ -90,14 +124,25 @@ TimeSignature(numerator: int, denominator: int)   # denominator ∈ {1,2,4,8,16}
 
 `TimeSignature.bar_beats = numerator * 4 / denominator`（4/4 → 4.0，6/8 → 3.0）。
 
+### KeySignatureEvent / TimeSignatureEvent
+
+```python
+KeySignatureEvent(beat: float, tonic: int, mode: str = "major", fifths: int = 0)
+TimeSignatureEvent(beat: float, time_signature: TimeSignature)
+```
+
+- `tonic` 是音级 0–11；`mode ∈ {"major", "minor"}`。
+- 事件不晚于歌曲结束，按拍位严格递增；第一个事件必须在 0 拍。
+
 ### Track
 
 ```python
-Track(index: int, name: str, program: int, hand: Hand, notes: tuple[MusicNote, ...])
+Track(index: int, name: str, program: int, hand: Hand,
+      notes: tuple[MusicNote, ...])
 ```
 
-`notes` 中每个音符的 `voice` 必须等于 `hand.voice`；`program` 为 General MIDI
-音色编号（0 = Acoustic Grand Piano）。
+`notes` 中每个音符的 `voice` 必须等于 `hand.voice`；`program` 为 General MIDI 音色
+（0 = Acoustic Grand Piano）。
 
 ### ArrangementConfig
 
@@ -107,45 +152,81 @@ ArrangementConfig(pattern: str, intro_bars=4, body_bars=8, outro_bars=4,
                   final_bass_octave=2, velocity=80, program=0)
 ```
 
-- `pattern ∈ {"block", "arpeggio", "bass_chord"}`。
+- 伴奏型 `pattern ∈ {"block", "arpeggio", "bass_chord"}`；解析器输出的未编曲乐谱使用
+  `"none"`，编曲函数会拒绝它。
 - 三个段落小节数可以有一个为 0，但不能全为 0。
 
 ### SongScore
 
 ```python
 SongScore(song_id, title, key, tempo, time_signature, tempo_map,
-          measures, sections, chords, tracks, arrangement, metadata={})
+          measures, sections, chords, tracks, arrangement, metadata={},
+          notes=(), rests=(), parts=(),
+          key_signature_events=(), time_signature_events=())
 ```
 
-派生属性：
+派生属性 / 方法：
 
-- `total_bars` = 小节数。
-- `total_beats` = 最后一小节 `start_beat + duration`。
-- `notes` = 所有轨道音符的扁平列表。
-- `bar_beats` = 拍号换算后的小节拍数。
-- `beat_to_seconds(beat)`：按 `tempo_map` 分段积分，得到秒数。
+- `total_bars` = 小节数；`total_beats` = 最后一小节结束拍位；`bar_beats`。
+- `all_notes`：`notes` 非空时用 `notes`，否则用各轨道音符拼接（阶段一兼容）。
+- `key_event`：第一个调号事件或 `None`。
+- `beat_to_seconds(beat)`：按 `tempo_map` 分段积分。
 - `duration_seconds`：全曲理论时长。
+- `performance_notes()`：合并 Tie 链，返回真正需要发声的音符。
+- `validate()`：见下一节。
 
 ## 4. `validate()` 校验内容
 
-1. `tempo > 0`，`tempo_map` 非空、首个标记在 0 拍且 BPM 与 `tempo` 一致、
-   拍位严格递增。
-2. 至少一个小节；小节编号从 1 连续，`start_beat` 与 `duration` 符合拍号。
+1. `tempo > 0`；`tempo_map` 非空、首个标记在 0 拍且 BPM 与 `tempo` 一致、拍位严格递增。
+2. 至少一个小节；内部编号从 1 连续；`start_beat` 紧接上一小节结束；设置拍号时
+   `duration` 不得超过该拍号长度；`source_measure_number >= 0`。
 3. 段落连续覆盖全曲（允许无段落）。
-4. `measures` 与 `tracks` 描述的音符集合完全一致。
-5. 各轨道声部互不重复。
-6. 同一轨道内同音高不得在上一音结束前重新触发（防止 MIDI 粘连）。
-7. 和弦结束位置不得超出全曲。
+4. `measures` 中音符的多重集与 `notes` 完全一致（比较 voice / pitch / start / duration /
+   part / staff / voice_id / tie）；每个音符起始拍不得越过全曲结束。
+5. `tracks` 非空时，轨道音符与 `notes` 完全一致，且各轨道声部互不重复；同一轨道内
+   同音高不得在上一音结束前重新触发。
+6. 和弦、休止符不得超出全曲；调号 / 拍号事件从 0 拍开始且严格递增；`part_id` 唯一。
 
-## 5. 辅助函数
+## 5. Tie 合并规则
 
-- `notes_by_measure(notes, bar_beats, total_bars)`：把音符按绝对拍位分桶成
-  `Measure` 元组；音符越界或跨小节时抛 `ValueError`。
+`performance_notes()` 按 `(part_id, staff_id, voice_id, pitch)` 分组，在以下条件同时
+满足时把当前音符延长到下一个音符：
+
+- `abs(next.start_beat - current.end_beat) <= EPS`；
+- `next.tie ∈ {CONTINUE, STOP}`。
+
+最后一个音符的 tie 变为 `NONE`；没有匹配 `STOP` 的 `START` 保持原样，解析器会记录
+warning，不会静默丢弃。
+
+## 6. 辅助函数
+
+- `measure_at_beat(measures, beat)`：返回包含该拍位的小节。
+- `with_measure_notes(measures, notes)`：按音符起始拍重新分桶，允许跨小节音符。
+- `notes_by_measure(notes, bar_beats, total_bars)`：兼容阶段一的等长小节分桶，
+  内部委托给 `with_measure_notes`。
 - `parse_progression(progression)`：去空格、去空项，返回非空和弦符号元组。
 
-## 6. 与后续阶段的衔接
+## 7. MusicXML 映射（`backend/music/musicxml_parser.py`）
 
-- 第二阶段 `score_parser.py` 输出 `SongScore`，不得另建音符结构。
+| 音乐信息 | 来源 | SongScore 字段 |
+| --- | --- | --- |
+| 绝对拍位 | `element.getOffsetInHierarchy(score)` | `MusicNote.start_beat` |
+| 时值 | `duration.quarterLength` | `MusicNote.duration` |
+| 音高 | `note.pitch.midi` | `MusicNote.pitch` |
+| 谱表 | PartStaff 的 `-StaffN` 后缀 | `staff_id` / `Part.staff_ids` |
+| 声部 | `getContextByClass(stream.Voice)` | `voice_id` |
+| Tie | `note.tie.type` | `MusicNote.tie` |
+| 休止符 | `note.isRest` | `Rest` |
+| 调号 | `KeySignature.sharps`（有 `<mode>` 时是 `Key`） | `KeySignatureEvent` |
+| 拍号 | `meter.TimeSignature` | `TimeSignatureEvent` |
+| 速度 | `tempo.MetronomeMark` | `TempoMark` |
+| 弱起 / 原始编号 | `measure.number` | `source_measure_number` |
+
+music21 的 `KeySignature.asKey()` 对小调并不可靠（会把 A 小调报成 C 大调），解析器
+统一用 `(7 * fifths) % 12`（大调）与 `(7 * fifths + 9) % 12`（小调）计算主音。
+
+## 8. 阶段衔接
+
 - 第三阶段和弦推断写入 `SongScore.chords`，人工修正也修改该字段。
-- 第四阶段段落控制使用 `Section` 的包含式小节边界和 `tempo_map`。
+- 第四阶段段落控制使用 `Section` 的包含式边界和 `tempo_map`。
 - 前端展示与播放使用同一份 `SongScore` 的 JSON 序列化结果。

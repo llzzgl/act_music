@@ -29,10 +29,43 @@ def write_midi(score: SongScore, path: str | Path) -> Path:
     score.validate()
     midi = pretty_midi.PrettyMIDI(initial_tempo=float(score.tempo), resolution=DEFAULT_RESOLUTION)
 
+    # ``pretty_midi`` has no public API for adding tempo events, but its writer
+    # serializes ``_tick_scales`` directly, so tempo changes can be expressed at
+    # exact beat positions: one beat is always ``resolution`` ticks regardless
+    # of the tempo in force.
+    tick_scales: list[tuple[int, float]] = [(0, 60.0 / (float(score.tempo) * DEFAULT_RESOLUTION))]
     for mark in score.tempo_map[1:]:
-        midi.tempo_changes.append(
-            pretty_midi.TempoChange(bpm=float(mark.bpm), time=score.beat_to_seconds(mark.beat))
-        )
+        tick = int(round(mark.beat * DEFAULT_RESOLUTION))
+        tick_scales.append((tick, 60.0 / (float(mark.bpm) * DEFAULT_RESOLUTION)))
+    midi._tick_scales = sorted(tick_scales, key=lambda item: item[0])
+    midi._update_tick_to_time(int(round(score.total_beats * DEFAULT_RESOLUTION)) + 2)
+
+    if score.time_signature_events:
+        midi.time_signature_changes = [
+            pretty_midi.TimeSignature(
+                event.time_signature.numerator,
+                event.time_signature.denominator,
+                score.beat_to_seconds(event.beat),
+            )
+            for event in score.time_signature_events
+        ]
+    else:
+        midi.time_signature_changes = [
+            pretty_midi.TimeSignature(
+                score.time_signature.numerator,
+                score.time_signature.denominator,
+                score.beat_to_seconds(0.0),
+            )
+        ]
+
+    if score.key_signature_events:
+        midi.key_signature_changes = [
+            pretty_midi.KeySignature(
+                event.tonic + (12 if event.mode == "minor" else 0),
+                score.beat_to_seconds(event.beat),
+            )
+            for event in score.key_signature_events
+        ]
 
     for track in score.tracks:
         instrument = pretty_midi.Instrument(
@@ -79,10 +112,17 @@ def inspect_midi(path: str | Path) -> dict[str, Any]:
             }
         )
 
+    tempo_times, tempi = midi.get_tempo_changes()
+    tempo_changes = [
+        {"time": round(float(time), 3), "bpm": round(float(bpm), 3)}
+        for time, bpm in zip(tempo_times, tempi)
+    ]
+
     return {
         "path": str(Path(path).resolve()),
         "resolution": int(midi.resolution),
-        "tempo_bpm": round(float(midi.get_tempo_changes()[1][0]), 3),
+        "tempo_bpm": round(float(tempi[0]), 3),
+        "tempo_changes": tempo_changes,
         "duration_seconds": round(float(midi.get_end_time()), 3),
         "track_count": len(midi.instruments),
         "note_count": int(note_count),

@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
 from typing import Any, Sequence
 
 from backend.audio.audio_renderer import AudioRenderError, WavInfo, inspect_wav
@@ -26,6 +27,7 @@ from backend.music.pipeline import (
     DEFAULT_PROGRESSION,
     PocConfig,
     generate,
+    generate_from_musicxml,
     summarize,
 )
 
@@ -43,6 +45,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--tempo", type=float, default=80.0, help="BPM (default: 80)")
     parser.add_argument("--key", default="C", help="major key, e.g. C or G (default: C)")
+    parser.add_argument(
+        "--musicxml",
+        default=None,
+        help="arrange a MusicXML file instead of the built-in progression",
+    )
     parser.add_argument(
         "--progression",
         default=",".join(DEFAULT_PROGRESSION),
@@ -90,75 +97,122 @@ def _wav_payload(info: WavInfo) -> dict[str, Any]:
     }
 
 
+def _result_payload(
+    pattern: str,
+    score: Any,
+    midi_path: str,
+    wav_path: str | None,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "pattern": pattern,
+        "score": summarize(score),
+        "midi": inspect_midi(midi_path),
+        "wav": None,
+    }
+    if wav_path:
+        payload["wav"] = _wav_payload(inspect_wav(wav_path))
+    return payload
+
+
+def _musicxml_results(
+    args: argparse.Namespace,
+    patterns: Sequence[str],
+) -> list[dict[str, Any]]:
+    results: list[dict[str, Any]] = []
+    for pattern in patterns:
+        build = generate_from_musicxml(
+            args.musicxml,
+            pattern=pattern,
+            intro_bars=args.intro_bars,
+            outro_bars=args.outro_bars,
+            render=not args.no_render,
+            midi_dir=args.midi_dir,
+            wav_dir=args.wav_dir,
+            soundfont=args.soundfont,
+            normalize=not args.no_normalize,
+        )
+        payload = _result_payload(pattern, build.score, build.midi_path, build.wav_path)
+        payload["source_warnings"] = list(build.score.metadata.get("source_warnings", []))
+        results.append(payload)
+    return results
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
 
     patterns = PATTERNS if args.pattern == "all" else (args.pattern,)
-    base = PocConfig(
-        pattern=patterns[0],
-        key=args.key,
-        tempo=args.tempo,
-        progression=_progression(args.progression),
-        intro_bars=args.intro_bars,
-        body_bars=args.body_bars,
-        outro_bars=args.outro_bars,
-        velocity=args.velocity,
-        normalize=not args.no_normalize,
-        soundfont=args.soundfont,
-    )
-
-    results: list[dict[str, Any]] = []
+    extra_lines: list[str] = []
     try:
-        for pattern in patterns:
-            config = PocConfig(
-                pattern=pattern,
-                key=base.key,
-                tempo=base.tempo,
-                time_signature=base.time_signature,
-                progression=base.progression,
-                intro_bars=base.intro_bars,
-                body_bars=base.body_bars,
-                outro_bars=base.outro_bars,
-                velocity=base.velocity,
-                normalize=base.normalize,
-                soundfont=base.soundfont,
-            )
-            build = generate(
-                config,
-                render=not args.no_render,
-                midi_dir=args.midi_dir,
-                wav_dir=args.wav_dir,
-            )
-            payload: dict[str, Any] = {
-                "pattern": pattern,
-                "score": summarize(build.score),
-                "midi": inspect_midi(build.midi_path),
-                "wav": None,
+        if args.musicxml:
+            results = _musicxml_results(args, patterns)
+            warnings = results[0].get("source_warnings", []) if results else []
+            header = f"MusicXML integration - {Path(args.musicxml).name} - {len(results)} pattern(s)"
+            if warnings:
+                extra_lines.append(f"  parser warnings: {len(warnings)}")
+            report: dict[str, Any] = {
+                "generator": "musicxml-integration",
+                "source": str(Path(args.musicxml).resolve()),
+                "rendered": not args.no_render,
+                "results": results,
             }
-            if build.wav_path:
-                payload["wav"] = _wav_payload(inspect_wav(build.wav_path))
-            results.append(payload)
+        else:
+            base = PocConfig(
+                pattern=patterns[0],
+                key=args.key,
+                tempo=args.tempo,
+                progression=_progression(args.progression),
+                intro_bars=args.intro_bars,
+                body_bars=args.body_bars,
+                outro_bars=args.outro_bars,
+                velocity=args.velocity,
+                normalize=not args.no_normalize,
+                soundfont=args.soundfont,
+            )
+            results = []
+            for pattern in patterns:
+                config = PocConfig(
+                    pattern=pattern,
+                    key=base.key,
+                    tempo=base.tempo,
+                    time_signature=base.time_signature,
+                    progression=base.progression,
+                    intro_bars=base.intro_bars,
+                    body_bars=base.body_bars,
+                    outro_bars=base.outro_bars,
+                    velocity=base.velocity,
+                    normalize=base.normalize,
+                    soundfont=base.soundfont,
+                )
+                build = generate(
+                    config,
+                    render=not args.no_render,
+                    midi_dir=args.midi_dir,
+                    wav_dir=args.wav_dir,
+                )
+                results.append(_result_payload(pattern, build.score, build.midi_path, build.wav_path))
+            header = (
+                f"Phase 1 PoC - {len(results)} pattern(s), "
+                f"{base.key} major, {base.tempo:g} BPM, {','.join(base.progression)}"
+            )
+            report = {
+                "generator": "phase1-poc",
+                "key": base.key,
+                "tempo": base.tempo,
+                "progression": list(base.progression),
+                "rendered": not args.no_render,
+                "results": results,
+            }
     except (ValueError, AudioRenderError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-
-    report: dict[str, Any] = {
-        "generator": "phase1-poc",
-        "key": base.key,
-        "tempo": base.tempo,
-        "progression": list(base.progression),
-        "rendered": not args.no_render,
-        "results": results,
-    }
 
     if args.as_json:
         print(json.dumps(report, indent=2, ensure_ascii=False))
         return 0
 
-    print(
-        f"Phase 1 PoC - {len(results)} pattern(s), "
-        f"{base.key} major, {base.tempo:g} BPM, {','.join(base.progression)}"
-    )
+    print(header)
+    for line in extra_lines:
+        print(line)
     for item in results:
         score = item["score"]
         midi = item["midi"]

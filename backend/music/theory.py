@@ -167,15 +167,52 @@ def diatonic_chord(tonic_pc: int, degree: int, octave: int = 4) -> ChordSpec:
 def key_pitch_class(key: str) -> int:
     """Resolve a major key name to its tonic pitch class.
 
-    Minor keys are intentionally rejected for now: the first PoC only defines
-    major-key harmony, and guessing would hide that limitation.
+    Minor keys are intentionally rejected for arranging for now: the rule-based
+    arranger only defines major-key harmony. Score parsing is decoupled from
+    this limit and keeps minor keys intact.
     """
-    cleaned = key.strip()
-    if cleaned.endswith("m") and not cleaned.endswith("dim"):
+    tonic, mode = parse_key_name(key)
+    if mode != "major":
         raise ValueError(
-            f"minor key {key!r} is not supported yet; phase 1 only arranges major keys"
+            f"minor key {key!r} is not supported yet; arranging only supports major keys"
         )
-    try:
-        return pitch_class(cleaned)
-    except ValueError as exc:
-        raise ValueError(f"unknown major key {key!r}") from exc
+    return tonic
+
+
+_KEY_RE = re.compile(
+    r"^\s*([A-Ga-g])([#b]?)\s*(major|maj|minor|min|m)?\s*$", re.IGNORECASE
+)
+
+
+def parse_key_name(key: str) -> tuple[int, str]:
+    """Parse a key name into ``(tonic_pitch_class, mode)``.
+
+    Accepted spellings: ``C``, ``F major``, ``Bb``, ``A minor``, ``F#m``.
+    """
+    match = _KEY_RE.match(key)
+    if not match:
+        raise ValueError(
+            f"invalid key name {key!r}; examples: C, F major, Bb, A minor, F#m"
+        )
+    letter, accidental, suffix = match.groups()
+    name = letter.upper() + accidental
+    minor = (suffix or "").lower() in ("m", "minor", "min")
+    return pitch_class(name), "minor" if minor else "major"
+
+
+def key_tonic_from_fifths(fifths: int, mode: str) -> int:
+    """Resolve a MusicXML key signature (number of sharps/flats) to a tonic."""
+    if not -7 <= fifths <= 7:
+        raise ValueError(f"fifths must be -7..7, got {fifths}")
+    if mode == "major":
+        return (7 * fifths) % 12
+    if mode == "minor":
+        return (7 * fifths + 9) % 12
+    raise ValueError(f"mode must be 'major' or 'minor', got {mode!r}")
+
+
+def major_scale_pitch_classes(tonic_pc: int) -> tuple[int, ...]:
+    """Return the seven pitch classes of a major key."""
+    if not 0 <= tonic_pc <= 11:
+        raise ValueError(f"tonic_pc must be 0..11, got {tonic_pc}")
+    return tuple((tonic_pc + step) % 12 for step in MAJOR_SCALE_STEPS)

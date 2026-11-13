@@ -1,21 +1,26 @@
 """Unified music data model for the AI Piano Accompaniment project.
 
-Conventions (AGENTS.md chapter 4.2) — every module must follow them:
+The model was redesigned in phase 2 around a **single absolute timeline**
+(AGENTS.md chapter 4.2, docs/data-model.md):
 
 * ``pitch``        MIDI note number in ``0..127`` (C4 = 60).
 * ``start_beat``   absolute quarter-note position measured from the song start.
-* ``duration``     length in quarter notes.
-* measure numbers start at 1.
-* ``Section.start_bar`` / ``Section.end_bar`` are inclusive.
-* ``MusicNote.voice`` is ``0`` for the right hand and ``1`` for the left hand,
-  which is also how arrangement tracks are separated.
-* tempo is expressed both as a single ``tempo`` (BPM) and as a ``tempo_map``
-  so that tempo changes can be added later without breaking the model.
+* ``duration``     length in quarter notes; a note may cross bar lines.
+* ``measure_number`` is the **internal** 1-based index of a bar in this score.
+* ``source_measure_number`` is the number printed in the original MusicXML and
+  may differ from the internal index (pickup bars, repeats, unusual numbering).
+* ``part_id`` / ``staff_id`` / ``voice_id`` keep the source score structure.
+* ``voice`` (0 = right hand, 1 = left hand) is the performance channel used by
+  the arranger and the MIDI writer; ``voice_id`` is the notated voice.
+* ``tie`` records MusicXML tie state; :meth:`SongScore.performance_notes`
+  merges tied chains into the single sounding note MIDI should contain.
+* tempo, key and time signature are stored as events so changes inside a song
+  are preserved without touching the note timeline.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Any, Iterable, Sequence
 
@@ -34,6 +39,8 @@ QUALITY_SYMBOLS: dict[str, str] = {
     "min7": "m7",
 }
 
+KEY_MODES: tuple[str, ...] = ("major", "minor")
+
 
 class Hand(str, Enum):
     """Arrangement hand; the value doubles as the human readable track name."""
@@ -46,13 +53,36 @@ class Hand(str, Enum):
         return VOICE_RIGHT if self is Hand.RIGHT else VOICE_LEFT
 
 
+class TieState(str, Enum):
+    """MusicXML tie state of a notated note."""
+
+    NONE = "none"
+    START = "start"
+    CONTINUE = "continue"
+    STOP = "stop"
+
+    @classmethod
+    def parse(cls, value: "TieState | str | None") -> "TieState":
+        if value is None:
+            return cls.NONE
+        if isinstance(value, cls):
+            return value
+        try:
+            return cls(str(value).strip().lower())
+        except ValueError as exc:
+            raise ValueError(
+                f"unknown tie state {value!r}; expected one of "
+                f"{[member.value for member in cls]}"
+            ) from exc
+
+
 @dataclass(frozen=True)
 class MusicNote:
-    """A single sounding note.
+    """A single sounding note on the absolute timeline.
 
     Notes are immutable on purpose: the same object is referenced from the
-    measure view and from the track view, so neither can silently mutate the
-    other.
+    measure view, the global note list and the performance tracks, so no view
+    can silently mutate another one.
     """
 
     pitch: int
@@ -60,6 +90,10 @@ class MusicNote:
     duration: float
     velocity: int = 80
     voice: int = VOICE_RIGHT
+    part_id: str = "P1"
+    staff_id: int = 1
+    voice_id: int = 1
+    tie: TieState = TieState.NONE
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "start_beat", float(self.start_beat))
@@ -74,9 +108,18 @@ class MusicNote:
             raise ValueError(f"velocity must be 1..127, got {self.velocity!r}")
         if int(self.voice) not in (VOICE_RIGHT, VOICE_LEFT):
             raise ValueError(f"voice must be 0 (right) or 1 (left), got {self.voice!r}")
+        if not str(self.part_id):
+            raise ValueError("part_id must be a non-empty string")
+        if int(self.staff_id) < 1:
+            raise ValueError(f"staff_id starts at 1, got {self.staff_id!r}")
+        if int(self.voice_id) < 1:
+            raise ValueError(f"voice_id starts at 1, got {self.voice_id!r}")
         object.__setattr__(self, "pitch", int(self.pitch))
         object.__setattr__(self, "velocity", int(self.velocity))
         object.__setattr__(self, "voice", int(self.voice))
+        object.__setattr__(self, "staff_id", int(self.staff_id))
+        object.__setattr__(self, "voice_id", int(self.voice_id))
+        object.__setattr__(self, "tie", TieState.parse(self.tie))
 
     @property
     def end_beat(self) -> float:
@@ -85,6 +128,37 @@ class MusicNote:
     @property
     def hand(self) -> Hand:
         return Hand.RIGHT if self.voice == VOICE_RIGHT else Hand.LEFT
+
+
+@dataclass(frozen=True)
+class Rest:
+    """A notated rest; kept so the parsed score stays a complete transcription."""
+
+    start_beat: float
+    duration: float
+    part_id: str = "P1"
+    staff_id: int = 1
+    voice_id: int = 1
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "start_beat", float(self.start_beat))
+        object.__setattr__(self, "duration", float(self.duration))
+        if self.start_beat < -EPS:
+            raise ValueError(f"rest start_beat must be >= 0, got {self.start_beat}")
+        if self.duration <= EPS:
+            raise ValueError(f"rest duration must be > 0, got {self.duration}")
+        if not str(self.part_id):
+            raise ValueError("rest part_id must be a non-empty string")
+        if int(self.staff_id) < 1:
+            raise ValueError(f"rest staff_id starts at 1, got {self.staff_id!r}")
+        if int(self.voice_id) < 1:
+            raise ValueError(f"rest voice_id starts at 1, got {self.voice_id!r}")
+        object.__setattr__(self, "staff_id", int(self.staff_id))
+        object.__setattr__(self, "voice_id", int(self.voice_id))
+
+    @property
+    def end_beat(self) -> float:
+        return self.start_beat + self.duration
 
 
 @dataclass(frozen=True)
@@ -125,22 +199,58 @@ class Chord:
 
 
 @dataclass(frozen=True)
+class Part:
+    """A notated part, e.g. the piano part with two staves."""
+
+    part_id: str
+    name: str
+    staff_ids: tuple[int, ...] = (1,)
+
+    def __post_init__(self) -> None:
+        if not self.part_id:
+            raise ValueError("part_id must be a non-empty string")
+        if not self.name:
+            raise ValueError("part name must be a non-empty string")
+        if not self.staff_ids:
+            raise ValueError("a part must contain at least one staff")
+        if any(staff < 1 for staff in self.staff_ids):
+            raise ValueError(f"staff ids start at 1, got {self.staff_ids!r}")
+
+
+@dataclass(frozen=True)
 class Measure:
-    """Structural view of one bar plus the notes that start inside it."""
+    """Structural view of one bar plus the notes that *start* inside it.
+
+    Notes may extend past ``start_beat + duration``; a bar is a window on the
+    timeline, not a container. ``duration`` comes from the source score, so a
+    pickup bar can be shorter than the time signature.
+    """
 
     measure_number: int
     start_beat: float
     duration: float
     notes: tuple[MusicNote, ...] = ()
+    source_measure_number: int | None = None
+    time_signature: "TimeSignature | None" = None
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "start_beat", float(self.start_beat))
+        object.__setattr__(self, "duration", float(self.duration))
         if self.measure_number < 1:
             raise ValueError(f"measure_number starts at 1, got {self.measure_number}")
+        if self.start_beat < -EPS:
+            raise ValueError(f"measure start_beat must be >= 0, got {self.start_beat}")
+        if self.duration <= EPS:
+            raise ValueError(f"measure duration must be > 0, got {self.duration}")
+
+    @property
+    def end_beat(self) -> float:
+        return self.start_beat + self.duration
 
 
 @dataclass(frozen=True)
 class Section:
-    """A named span of bars with inclusive bounds."""
+    """A named span of bars with inclusive bounds (internal bar numbers)."""
 
     name: str
     start_bar: int
@@ -194,6 +304,46 @@ class TimeSignature:
 
 
 @dataclass(frozen=True)
+class KeySignatureEvent:
+    """A key signature that starts at ``beat``.
+
+    ``tonic`` is a pitch class, ``mode`` is ``"major"`` or ``"minor"`` and
+    ``fifths`` keeps the original MusicXML spelling (-7..7).
+    """
+
+    beat: float
+    tonic: int
+    mode: str
+    fifths: int = 0
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "beat", float(self.beat))
+        if self.beat < -EPS:
+            raise ValueError(f"key signature beat must be >= 0, got {self.beat}")
+        if not 0 <= int(self.tonic) <= 11:
+            raise ValueError(f"key tonic must be a pitch class 0..11, got {self.tonic!r}")
+        if self.mode not in KEY_MODES:
+            raise ValueError(f"key mode must be one of {KEY_MODES}, got {self.mode!r}")
+        if not -7 <= int(self.fifths) <= 7:
+            raise ValueError(f"key fifths must be -7..7, got {self.fifths!r}")
+        object.__setattr__(self, "tonic", int(self.tonic))
+        object.__setattr__(self, "fifths", int(self.fifths))
+
+
+@dataclass(frozen=True)
+class TimeSignatureEvent:
+    """A time signature change at ``beat``."""
+
+    beat: float
+    time_signature: TimeSignature
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "beat", float(self.beat))
+        if self.beat < -EPS:
+            raise ValueError(f"time signature beat must be >= 0, got {self.beat}")
+
+
+@dataclass(frozen=True)
 class Track:
     """One MIDI track / voice (right hand or left hand for this PoC)."""
 
@@ -231,10 +381,11 @@ class ArrangementConfig:
     program: int = 0  # General MIDI acoustic grand piano
 
     def __post_init__(self) -> None:
-        if self.pattern not in ("block", "arpeggio", "bass_chord"):
+        # "none" marks a parsed source score that has not been arranged yet.
+        if self.pattern not in ("block", "arpeggio", "bass_chord", "none"):
             raise ValueError(
                 f"unsupported pattern {self.pattern!r}; "
-                "expected block, arpeggio or bass_chord"
+                "expected block, arpeggio, bass_chord or none"
             )
         for name in ("intro_bars", "body_bars", "outro_bars"):
             value = getattr(self, name)
@@ -248,11 +399,12 @@ class ArrangementConfig:
 
 @dataclass
 class SongScore:
-    """The single shared representation of a song arrangement.
+    """The single shared representation of a song.
 
-    ``measures`` is a structural view built from the same immutable
-    :class:`MusicNote` objects stored in ``tracks``; :meth:`validate` proves the
-    two views agree.
+    ``notes`` is the authoritative absolute-timeline note list for parsed
+    scores. ``tracks`` holds the generated performance split by hand, and
+    ``measures`` is a windowed view built from the same immutable note objects.
+    :meth:`validate` proves the views agree.
     """
 
     song_id: str
@@ -267,6 +419,11 @@ class SongScore:
     tracks: tuple[Track, ...]
     arrangement: ArrangementConfig
     metadata: dict[str, Any] = field(default_factory=dict)
+    notes: tuple[MusicNote, ...] = ()
+    rests: tuple[Rest, ...] = ()
+    parts: tuple[Part, ...] = ()
+    key_signature_events: tuple[KeySignatureEvent, ...] = ()
+    time_signature_events: tuple[TimeSignatureEvent, ...] = ()
 
     # ------------------------------------------------------------------ shape
     @property
@@ -275,15 +432,24 @@ class SongScore:
 
     @property
     def total_beats(self) -> float:
-        return self.measures[-1].start_beat + self.measures[-1].duration if self.measures else 0.0
+        if not self.measures:
+            return 0.0
+        return self.measures[-1].start_beat + self.measures[-1].duration
 
     @property
-    def notes(self) -> list[MusicNote]:
+    def all_notes(self) -> list[MusicNote]:
+        """Every sounding note: the parsed timeline if present, else the tracks."""
+        if self.notes:
+            return list(self.notes)
         return [note for track in self.tracks for note in track.notes]
 
     @property
     def bar_beats(self) -> float:
         return self.time_signature.bar_beats
+
+    @property
+    def key_event(self) -> KeySignatureEvent | None:
+        return self.key_signature_events[0] if self.key_signature_events else None
 
     # ------------------------------------------------------------------- time
     def beat_to_seconds(self, beat: float) -> float:
@@ -304,6 +470,49 @@ class SongScore:
     @property
     def duration_seconds(self) -> float:
         return self.beat_to_seconds(self.total_beats)
+
+    # ------------------------------------------------------------------- ties
+    def performance_notes(self) -> tuple[MusicNote, ...]:
+        """Merge tied notes into one sounding note per chain.
+
+        A chain is matched by part/staff/voice/pitch and by adjacent
+        ``start_beat`` values. Ties that do not match stay as separate notes so
+        that parsing never silently drops data.
+        """
+        ordered = sorted(
+            self.all_notes,
+            key=lambda note: (note.part_id, note.staff_id, note.voice_id, note.pitch, note.start_beat),
+        )
+        result: list[MusicNote] = []
+        open_by_key: dict[tuple[str, int, int, int], MusicNote] = {}
+        for note in ordered:
+            key = (note.part_id, note.staff_id, note.voice_id, note.pitch)
+            current = open_by_key.get(key)
+            if (
+                current is not None
+                and note.tie in (TieState.CONTINUE, TieState.STOP)
+                and abs(note.start_beat - current.end_beat) <= EPS
+            ):
+                merged = replace(
+                    current,
+                    duration=note.end_beat - current.start_beat,
+                    tie=TieState.NONE if note.tie is TieState.STOP else TieState.CONTINUE,
+                )
+                if note.tie is TieState.STOP:
+                    result.append(merged)
+                    del open_by_key[key]
+                else:
+                    open_by_key[key] = merged
+                continue
+            if current is not None:
+                result.append(current)
+                del open_by_key[key]
+            if note.tie in (TieState.START, TieState.CONTINUE):
+                open_by_key[key] = note
+            else:
+                result.append(note)
+        result.extend(open_by_key.values())
+        return tuple(sorted(result, key=lambda note: (note.start_beat, note.pitch, note.voice)))
 
     # -------------------------------------------------------------- validation
     def validate(self) -> None:
@@ -326,7 +535,6 @@ class SongScore:
         if not self.measures:
             raise ValueError("a score must contain at least one measure")
 
-        bar = self.bar_beats
         for index, measure in enumerate(self.measures):
             expected_number = index + 1
             if measure.measure_number != expected_number:
@@ -334,16 +542,25 @@ class SongScore:
                     f"measure numbering must be contiguous from 1: expected "
                     f"{expected_number}, got {measure.measure_number}"
                 )
-            expected_start = index * bar
-            if abs(measure.start_beat - expected_start) > EPS:
+            if index:
+                previous = self.measures[index - 1]
+                if abs(measure.start_beat - previous.end_beat) > EPS:
+                    raise ValueError(
+                        f"measure {measure.measure_number}: start_beat "
+                        f"{measure.start_beat} does not follow measure "
+                        f"{previous.measure_number} at {previous.end_beat}"
+                    )
+            if measure.time_signature is not None:
+                bar = measure.time_signature.bar_beats
+                if measure.duration > bar + EPS:
+                    raise ValueError(
+                        f"measure {measure.measure_number}: duration "
+                        f"{measure.duration} exceeds its time signature {measure.time_signature}"
+                    )
+            if measure.source_measure_number is not None and measure.source_measure_number < 0:
                 raise ValueError(
-                    f"measure {measure.measure_number}: start_beat "
-                    f"{measure.start_beat} != {expected_start}"
-                )
-            if abs(measure.duration - bar) > EPS:
-                raise ValueError(
-                    f"measure {measure.measure_number}: duration "
-                    f"{measure.duration} != bar length {bar}"
+                    f"measure {measure.measure_number}: source_measure_number "
+                    f"must be >= 0, got {measure.source_measure_number}"
                 )
 
         if self.sections:
@@ -362,37 +579,75 @@ class SongScore:
                     f"but the song has {self.total_bars} bars"
                 )
 
+        global_notes = self.all_notes
         measure_notes: list[MusicNote] = [note for m in self.measures for note in m.notes]
-        track_notes: list[MusicNote] = [note for t in self.tracks for note in t.notes]
-        key = lambda n: (n.voice, n.pitch, round(n.start_beat, 6), round(n.duration, 6))
-        if sorted(map(key, measure_notes)) != sorted(map(key, track_notes)):
-            raise ValueError("measures and tracks do not describe the same notes")
+        note_key = lambda n: (
+            n.voice, n.pitch, round(n.start_beat, 6), round(n.duration, 6),
+            n.part_id, n.staff_id, n.voice_id, n.tie.value,
+        )
+        if sorted(map(note_key, measure_notes)) != sorted(map(note_key, global_notes)):
+            raise ValueError("measures and the global note list describe different notes")
 
-        seen_voices = {track.hand.voice for track in self.tracks}
-        if len(seen_voices) != len(self.tracks):
-            raise ValueError("tracks must use distinct voices")
+        for note in global_notes:
+            if note.start_beat >= self.total_beats + EPS:
+                raise ValueError(
+                    f"note at beat {note.start_beat} starts after the song end "
+                    f"({self.total_beats})"
+                )
 
-        for track in self.tracks:
-            ordered = sorted(track.notes, key=lambda n: (n.start_beat, n.pitch))
-            by_pitch: dict[int, list[MusicNote]] = {}
-            for note in ordered:
-                by_pitch.setdefault(note.pitch, []).append(note)
-            for pitch_notes in by_pitch.values():
-                for first, second in zip(pitch_notes, pitch_notes[1:]):
-                    if second.start_beat < first.end_beat - EPS:
-                        raise ValueError(
-                            f"track {track.name!r}: pitch {first.pitch} is "
-                            f"retriggered at beat {second.start_beat} before the "
-                            f"previous note ends at {first.end_beat}"
-                        )
+        if self.tracks:
+            track_notes: list[MusicNote] = [note for t in self.tracks for note in t.notes]
+            if sorted(map(note_key, track_notes)) != sorted(map(note_key, global_notes)):
+                raise ValueError("tracks and the global note list describe different notes")
+            if len({track.hand.voice for track in self.tracks}) != len(self.tracks):
+                raise ValueError("tracks must use distinct voices")
+            for track in self.tracks:
+                ordered = sorted(track.notes, key=lambda n: (n.start_beat, n.pitch))
+                by_pitch: dict[int, list[MusicNote]] = {}
+                for note in ordered:
+                    by_pitch.setdefault(note.pitch, []).append(note)
+                for pitch_notes in by_pitch.values():
+                    for first, second in zip(pitch_notes, pitch_notes[1:]):
+                        if second.start_beat < first.end_beat - EPS:
+                            raise ValueError(
+                                f"track {track.name!r}: pitch {first.pitch} is "
+                                f"retriggered at beat {second.start_beat} before the "
+                                f"previous note ends at {first.end_beat}"
+                            )
 
         total_beats = self.total_beats
         for chord in self.chords:
-            if chord.end_beat > total_beats + EPS:
+            if chord.start_beat < -EPS or chord.end_beat > total_beats + EPS:
                 raise ValueError(
-                    f"chord {chord.symbol!r} ends at beat {chord.end_beat}, "
+                    f"chord {chord.symbol!r} spans beat {chord.start_beat}.."
+                    f"{chord.end_beat}, outside the song (0..{total_beats})"
+                )
+
+        for rest in self.rests:
+            if rest.end_beat > total_beats + EPS:
+                raise ValueError(
+                    f"rest at beat {rest.start_beat} ends at {rest.end_beat}, "
                     f"past the song end ({total_beats})"
                 )
+
+        self._validate_events(self.key_signature_events, "key signature")
+        self._validate_events(self.time_signature_events, "time signature")
+        if self.parts and len({part.part_id for part in self.parts}) != len(self.parts):
+            raise ValueError("part ids must be unique")
+
+    def _validate_events(self, events: Sequence[Any], label: str) -> None:
+        if not events:
+            return
+        beats = [event.beat for event in events]
+        if abs(beats[0]) > EPS:
+            raise ValueError(f"the first {label} event must start at beat 0")
+        if any(b <= a for a, b in zip(beats, beats[1:])):
+            raise ValueError(f"{label} events must be strictly increasing")
+        if beats[-1] > self.total_beats + EPS:
+            raise ValueError(
+                f"{label} event at beat {beats[-1]} lies past the song end "
+                f"({self.total_beats})"
+            )
 
 
 @dataclass(frozen=True)
@@ -404,33 +659,50 @@ class ScoreBuildResult:
     wav_path: str | None = None
 
 
+def measure_at_beat(measures: Sequence[Measure], beat: float) -> Measure | None:
+    """Return the measure window that contains ``beat`` (start inclusive)."""
+    for measure in measures:
+        if measure.start_beat - EPS <= beat < measure.end_beat - EPS:
+            return measure
+    if measures and abs(beat - measures[-1].end_beat) <= EPS:
+        return measures[-1]
+    return None
+
+
+def with_measure_notes(
+    measures: Sequence[Measure], notes: Iterable[MusicNote]
+) -> tuple[Measure, ...]:
+    """Attach every note to the measure it starts in (notes may cross bars)."""
+    buckets: dict[int, list[MusicNote]] = {measure.measure_number: [] for measure in measures}
+    for note in notes:
+        measure = measure_at_beat(measures, note.start_beat)
+        if measure is None:
+            raise ValueError(
+                f"note at beat {note.start_beat} does not start inside any measure"
+            )
+        buckets[measure.measure_number].append(note)
+    return tuple(
+        replace(
+            measure,
+            notes=tuple(sorted(buckets[measure.measure_number], key=lambda n: (n.start_beat, n.pitch))),
+        )
+        for measure in measures
+    )
+
+
 def notes_by_measure(
     notes: Iterable[MusicNote], bar_beats: float, total_bars: int
 ) -> tuple[Measure, ...]:
-    """Group notes into bar views following the absolute-beat convention."""
-    buckets: list[list[MusicNote]] = [[] for _ in range(total_bars)]
-    for note in notes:
-        index = int(note.start_beat // bar_beats)
-        if index >= total_bars:
-            raise ValueError(
-                f"note at beat {note.start_beat} falls outside the "
-                f"{total_bars} bars of the arrangement"
-            )
-        if note.end_beat > (index + 1) * bar_beats + EPS:
-            raise ValueError(
-                f"note at beat {note.start_beat} crosses the bar line at beat "
-                f"{(index + 1) * bar_beats}"
-            )
-        buckets[index].append(note)
-    return tuple(
-        Measure(
-            measure_number=index + 1,
-            start_beat=index * bar_beats,
-            duration=bar_beats,
-            notes=tuple(sorted(bucket, key=lambda n: (n.start_beat, n.pitch))),
-        )
-        for index, bucket in enumerate(buckets)
+    """Group notes into equal-length bar views on the absolute timeline.
+
+    Kept for the phase-1 equal-bar arrangement. Notes that cross a bar line are
+    allowed; only their start position decides the bar.
+    """
+    measures = tuple(
+        Measure(measure_number=index + 1, start_beat=index * bar_beats, duration=bar_beats)
+        for index in range(total_bars)
     )
+    return with_measure_notes(measures, notes)
 
 
 def parse_progression(progression: Sequence[str]) -> tuple[str, ...]:

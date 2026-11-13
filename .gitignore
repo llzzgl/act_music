@@ -23,6 +23,8 @@ storage/midi/*
 storage/audio/*
 storage/test-artifacts/
 storage/reports/
+storage/worktmp/
+storage/tmp/
 !storage/uploads/.gitkeep
 !storage/musicxml/.gitkeep
 !storage/midi/.gitkeep

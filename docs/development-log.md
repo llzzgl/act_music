@@ -52,3 +52,50 @@
 
 - 见 `docs/test-report.md` 的「未解决问题」小节：SoundFont 混响尾音、沙箱遗留临时目录、
   pip/ruff 不可用、小调与跨小节音符暂不支持。
+
+## 2026-11-13 — 第二阶段：MusicXML 解析与统一音乐数据模型
+
+### 环境
+
+- 用 `tools/bootstrap_wheels.py` 安装 music21 10.5.2 及其依赖（chardet、joblib、
+  jsonpickle、matplotlib、requests、urllib3、certifi 等）；第一次下载中断
+  （`http.client.IncompleteRead`），补装 `urllib3 certifi idna charset-normalizer` 后可用。
+- music21 解析时会写 `%TEMP%\music21` 缓存，沙箱拒绝：
+  `PermissionError ... AppData\Local\Temp\dsh-*\music21\*.p.gz`。
+  `TMP/TEMP` 指到 `storage\tmp` 反而让该目录 ACL 损坏（`icacls` 也拒绝访问），最终在
+  `converter.parse` 前设置 `freezeThaw.environLocal["directoryScratch"]` 到
+  `storage/worktmp/music21`，缓存写入仓库内。`environment.set()` 不可用，因为它会写
+  `AppData\Roaming\music21-settings.xml`。
+
+### 代码
+
+- `backend/models/song_score.py` 重写为 v2：全局 `notes`、`Rest`、`Part`、
+  `TieState`、`KeySignatureEvent`、`TimeSignatureEvent`、`Measure.source_measure_number`，
+  `performance_notes()` 合并 Tie，`validate()` 支持弱起与跨小节音符。
+- `backend/music/musicxml_parser.py`：music21 → `SongScore`，处理 PartStaff 合并、
+  绝对拍位、声部、Tie、调号（含小调读取）、拍号、Tempo Map、默认值与 warnings。
+- `backend/music/chord_analysis.py`：大调自然音阶和弦推断与评分；小调抛
+  `UnsupportedHarmonyError("Unsupported harmony mode: minor key")`。
+- `backend/music/theory.py`：新增 `parse_key_name`、`key_tonic_from_fifths`。
+- `backend/music/midi_generator.py`：支持多速度（`_tick_scales`）、拍号与调号事件。
+- `backend/music/pipeline.py`：`build_score_from_musicxml` / `generate_from_musicxml`，
+  把解析结果加上前奏 / 尾奏并推断和弦后交给现有伴奏引擎。
+- `backend/cli/main.py`：新增 `--musicxml`。
+- `backend/tests/fixtures/musicxml/`：11 份人工校验样本（基础音阶、休止符/附点、
+  升降号、3/4、6/8、大谱表、跨小节 Tie、小调、速度变化、弱起、三连音）。
+
+### 测试
+
+- 新增 `test_model_v2.py`、`test_musicxml_parser.py`、`test_chord_analysis.py`、
+  `test_musicxml_integration.py`，共 33 个用例。
+- 全量：`116 passed`；阶段一原有 83 个用例全部保持通过。
+- 集成实测：`c_major_basic.musicxml`（2 小节）→ 10 小节伴奏（4 前奏 + 2 主歌 + 4 尾奏），
+  推断和弦 `C G`；arpeggio 版 WAV 22.89 秒、peak 0.890、RMS 0.1356。
+- 小调乐谱解析成功但编曲被拒绝；弱起乐谱解析成功但编曲明确报「不支持弱起/不规则小节」。
+
+### 遗留
+
+- 编曲暂不支持弱起、变拍号、小调；fixtures 已覆盖解析能力。
+- 和弦推断仅大调自然音阶三和弦，未实现转位与人工校正接口。
+- 多速度 MIDI 依赖 pretty_midi 私有字段，升级时需回归。
+

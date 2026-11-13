@@ -1,8 +1,8 @@
 # API 说明
 
-第一阶段是纯 Python 音乐引擎 PoC，没有 HTTP 服务，因此没有对外 REST API。
+当前阶段仍是纯 Python 音乐引擎，没有 HTTP 服务，因此没有对外 REST API。
 `backend/cli/main.py` 提供命令行入口，计划中的 REST 接口（AGENTS.md 第八章）
-从第六阶段 Web 集成开始实现，届时本文件会补充请求/响应、错误码和文件处理说明。
+从 Web 集成阶段开始实现，届时本文件会补充请求/响应、错误码和文件处理说明。
 
 当前可用的程序化接口：
 
@@ -10,6 +10,23 @@
 | --- | --- |
 | `backend.music.pipeline.generate(config, render=True)` | 输入 `PocConfig`，输出 `ScoreBuildResult`（MIDI/WAV 路径） |
 | `backend.music.pipeline.build_score(config)` | 只构建 `SongScore`，不落盘 |
-| `backend.music.midi_generator.write_midi(score, path)` | `SongScore` → MIDI 文件 |
+| `backend.music.pipeline.build_score_from_musicxml(parsed, pattern=...)` | 解析结果 + 前奏/尾奏 + 和弦推断 → 可演奏 `SongScore` |
+| `backend.music.pipeline.generate_from_musicxml(path, pattern=..., render=True)` | MusicXML → MIDI（→ WAV）一条龙 |
+| `backend.music.musicxml_parser.parse_musicxml(path)` | MusicXML → `MusicXMLParseResult(song_score, warnings, errors, statistics)` |
+| `backend.music.chord_analysis.infer_chords(score)` | 大调自然音阶和弦推断；小调抛 `UnsupportedHarmonyError` |
+| `backend.music.midi_generator.write_midi(score, path)` | `SongScore` → MIDI 文件（含 Tempo Map / 拍号 / 调号） |
 | `backend.audio.audio_renderer.render_midi_to_wav(...)` | MIDI → WAV（FluidSynth CLI） |
-| `python -m backend.cli.main` | 一条命令完成生成与渲染 |
+| `python -m backend.cli.main [--musicxml PATH]` | 一条命令完成生成与渲染 |
+
+命令行参数（阶段二新增）：
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `--musicxml PATH` | 无 | 解析该 MusicXML 并把推断结果交给伴奏引擎；省略时使用 `--progression` |
+| `--pattern {all,block,arpeggio,bass_chord}` | `all` | 伴奏型 |
+| `--intro-bars N` / `--outro-bars N` | 4 / 4 | MusicXML 路径下加在解析结果前后的前奏/尾奏小节数 |
+| `--no-render` | 关闭 | 只写 MIDI |
+| `--json` | 关闭 | 输出机器可读报告（含解析 warnings 数量） |
+
+错误约定：解析失败、编曲不支持（小调、弱起/不规则小节、变拍号）都会以
+`error: ...` 写入 stderr 并返回退出码 1；命令行不会静默输出半成品。

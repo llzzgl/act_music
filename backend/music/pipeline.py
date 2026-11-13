@@ -6,7 +6,7 @@ what the CLI exposes as a single command.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -18,19 +18,23 @@ from backend.audio.audio_renderer import (
     verify_expected_duration,
 )
 from backend.models.song_score import (
+    EPS,
     ArrangementConfig,
     Chord,
     Hand,
+    KeySignatureEvent,
     MusicNote,
     ScoreBuildResult,
     Section,
     SongScore,
     TempoMark,
     TimeSignature,
+    TimeSignatureEvent,
     Track,
     notes_by_measure,
     parse_progression,
 )
+from backend.music.chord_analysis import MINOR_KEY_MESSAGE, UnsupportedHarmonyError, infer_chords
 from backend.music.midi_generator import write_midi
 from backend.music.piano_arranger import arrange_progression, split_by_hand
 from backend.music.section_generator import build_intro, build_outro
@@ -219,6 +223,7 @@ def build_score(config: PocConfig) -> SongScore:
         chords=tuple(chords),
         tracks=tracks,
         arrangement=arrangement,
+        notes=tuple(notes),
         metadata={
             "generator": "phase1-poc",
             "pattern": config.pattern,
@@ -268,8 +273,211 @@ def generate(
     return ScoreBuildResult(score=score, midi_path=str(midi_path), wav_path=str(wav_path) if wav_path else None)
 
 
+def build_score_from_musicxml(
+    parsed: SongScore,
+    *,
+    pattern: str = "arpeggio",
+    intro_bars: int = 4,
+    outro_bars: int = 4,
+) -> SongScore:
+    """Turn a parsed (unarranged) MusicXML score into a performable accompaniment.
+
+    Only major keys with a single time signature and uniform bar lengths are
+    arranged for now; the parser still accepts richer scores, and the caller gets
+    a precise error instead of a silently mangled arrangement.
+    """
+    if parsed.arrangement.pattern != "none":
+        raise ValueError("expected an unarranged score produced by the MusicXML parser")
+    key_event = parsed.key_event
+    if key_event is not None and key_event.mode != "major":
+        raise UnsupportedHarmonyError(MINOR_KEY_MESSAGE)
+    if not parsed.notes:
+        raise ValueError("the parsed score contains no notes")
+    if intro_bars < 0 or outro_bars < 0:
+        raise ValueError("intro/outro bar counts must be >= 0")
+
+    signatures = {event.time_signature for event in parsed.time_signature_events}
+    if len(signatures) > 1:
+        raise ValueError("time-signature changes are not supported by the arranger yet")
+    bar_beats = parsed.time_signature.bar_beats
+    for measure in parsed.measures:
+        if abs(measure.duration - bar_beats) > EPS:
+            raise ValueError(
+                "pickup or irregular measures are not supported by the arranger yet "
+                f"(measure {measure.measure_number} lasts {measure.duration:g} beats, "
+                f"expected {bar_beats:g})"
+            )
+
+    tonic = key_event.tonic if key_event is not None else key_pitch_class(parsed.key)
+    intro = build_intro(tonic, bars=intro_bars, bar_beats=bar_beats, start_beat=0.0)
+
+    body_source = infer_chords(parsed)
+    if not body_source:
+        raise ValueError("chord inference produced no bars")
+    body_start = intro_bars * bar_beats
+    body = [
+        replace(chord, start_beat=body_start + index * bar_beats)
+        for index, chord in enumerate(body_source)
+    ]
+    outro_start = body_start + len(body) * bar_beats
+    outro = build_outro(tonic, bars=outro_bars, bar_beats=bar_beats, start_beat=outro_start)
+    chords = [*intro, *body, *outro]
+
+    arrangement = ArrangementConfig(
+        pattern=pattern,
+        intro_bars=intro_bars,
+        body_bars=len(body),
+        outro_bars=outro_bars,
+    )
+    notes: list[MusicNote] = []
+    if intro:
+        notes.extend(arrange_progression(intro, arrangement, velocity_scale=_INTRO_VELOCITY_SCALE))
+    notes.extend(
+        arrange_progression(
+            body,
+            arrangement,
+            velocity_scale=_BODY_VELOCITY_SCALE,
+            final_chord=outro_bars == 0,
+        )
+    )
+    if outro:
+        notes.extend(
+            arrange_progression(
+                outro,
+                arrangement,
+                velocity_scale=_OUTRO_VELOCITY_SCALE,
+                final_chord=True,
+            )
+        )
+
+    total_bars = len(chords)
+    measures = notes_by_measure(notes, bar_beats, total_bars)
+    by_hand = split_by_hand(notes)
+    tracks = (
+        _track(0, Hand.RIGHT, arrangement.program, by_hand[Hand.RIGHT]),
+        _track(1, Hand.LEFT, arrangement.program, by_hand[Hand.LEFT]),
+    )
+
+    sections: list[Section] = []
+    cursor = 1
+    for name, count in (("intro", len(intro)), ("body", len(body)), ("outro", len(outro))):
+        if count:
+            sections.append(Section(name=name, start_bar=cursor, end_bar=cursor + count - 1))
+            cursor += count
+
+    tempo_map = tuple(
+        TempoMark(
+            beat=0.0 if abs(mark.beat) <= EPS else mark.beat + body_start,
+            bpm=mark.bpm,
+        )
+        for mark in parsed.tempo_map
+    ) or (TempoMark(beat=0.0, bpm=float(parsed.tempo)),)
+    key_events = tuple(
+        KeySignatureEvent(
+            beat=0.0 if abs(event.beat) <= EPS else event.beat + body_start,
+            tonic=event.tonic,
+            mode=event.mode,
+            fifths=event.fifths,
+        )
+        for event in parsed.key_signature_events
+    ) or (KeySignatureEvent(beat=0.0, tonic=tonic, mode="major", fifths=0),)
+    time_events = parsed.time_signature_events or (
+        TimeSignatureEvent(beat=0.0, time_signature=parsed.time_signature),
+    )
+
+    score = SongScore(
+        song_id=f"{parsed.song_id}-{pattern}",
+        title=f"{parsed.title} - {pattern}",
+        key=parsed.key,
+        tempo=float(tempo_map[0].bpm),
+        time_signature=parsed.time_signature,
+        tempo_map=tempo_map,
+        measures=measures,
+        sections=tuple(sections),
+        chords=tuple(chords),
+        tracks=tracks,
+        arrangement=arrangement,
+        notes=tuple(notes),
+        parts=(),
+        key_signature_events=key_events,
+        time_signature_events=time_events,
+        metadata={
+            "generator": "musicxml-integration",
+            "source_path": parsed.metadata.get("source_path"),
+            "pattern": pattern,
+            "source_bars": len(parsed.measures),
+            "body_chords": [chord.symbol for chord in body],
+            "bar_beats": bar_beats,
+        },
+    )
+    score.validate()
+    return score
+
+
+def generate_from_musicxml(
+    path: str | Path,
+    *,
+    pattern: str = "arpeggio",
+    intro_bars: int = 4,
+    outro_bars: int = 4,
+    render: bool = True,
+    midi_dir: str | Path = DEFAULT_MIDI_DIR,
+    wav_dir: str | Path = DEFAULT_AUDIO_DIR,
+    soundfont: str | None = None,
+    sample_rate: int = DEFAULT_SAMPLE_RATE,
+    gain: float = DEFAULT_GAIN,
+    normalize: bool = True,
+) -> ScoreBuildResult:
+    """MusicXML -> SongScore -> accompaniment -> MIDI (-> WAV) in one call."""
+    from backend.music.musicxml_parser import parse_musicxml
+
+    parsed = parse_musicxml(path)
+    if parsed.errors or parsed.song_score is None:
+        details = "; ".join(parsed.errors) or "no score was produced"
+        raise ValueError(f"MusicXML parse failed: {details}")
+
+    score = build_score_from_musicxml(
+        parsed.song_score,
+        pattern=pattern,
+        intro_bars=intro_bars,
+        outro_bars=outro_bars,
+    )
+    score.metadata["source_warnings"] = list(parsed.warnings)
+    score.metadata["source_statistics"] = {
+        "part_count": parsed.statistics.part_count,
+        "measure_count": parsed.statistics.measure_count,
+        "note_count": parsed.statistics.note_count,
+        "rest_count": parsed.statistics.rest_count,
+        "tied_note_count": parsed.statistics.tied_note_count,
+        "duration_beats": parsed.statistics.duration_beats,
+    }
+
+    midi_path = Path(midi_dir) / f"{score.song_id}.mid"
+    write_midi(score, midi_path)
+
+    wav_path: Path | None = None
+    if render:
+        wav_path = Path(wav_dir) / f"{score.song_id}.wav"
+        result: RenderResult = render_midi_to_wav(
+            midi_path,
+            wav_path,
+            soundfont=soundfont,
+            sample_rate=sample_rate,
+            gain=gain,
+            normalize=normalize,
+        )
+        verify_expected_duration(result.info, score.duration_seconds, tolerance=1.0)
+
+    return ScoreBuildResult(
+        score=score,
+        midi_path=str(midi_path),
+        wav_path=str(wav_path) if wav_path else None,
+    )
+
+
 def summarize(score: SongScore) -> dict[str, Any]:
     """Compact, JSON-friendly description used by the CLI and tests."""
+    notes = score.all_notes
     return {
         "song_id": score.song_id,
         "title": score.title,
@@ -287,7 +495,7 @@ def summarize(score: SongScore) -> dict[str, Any]:
         "chords": [chord.symbol for chord in score.chords],
         "notes_per_track": {track.name: len(track.notes) for track in score.tracks},
         "pitch_range": {
-            "min": min(note.pitch for note in score.notes),
-            "max": max(note.pitch for note in score.notes),
+            "min": min(note.pitch for note in notes),
+            "max": max(note.pitch for note in notes),
         },
     }
