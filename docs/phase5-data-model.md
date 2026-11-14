@@ -231,3 +231,17 @@ score_revision v2 (source=manual, parent=v1)
 - M5.1：已实现 `backend/services/{assets.py,recognition_service.py}` 与上传/识别/查询接口，
   `backend/tests/test_api_m5_recognition.py` 覆盖 `needs_review` 与失败路径。
 - 待实现：M5.2 图像与乐谱对照、M5.3 音符校正、M5.4 和弦编辑、M5.5 播放与导出。
+
+
+## 第一版输入范围（M5.1）
+
+| 输入 | 处理 | 用户可见结果 |
+| --- | --- | --- |
+| 清晰单行旋律、简单单谱表 | 直接识别 | A/B 级，必要时提示校对 |
+| 清晰钢琴大谱表（双谱表） | 识别并校验 staff 数 | 缺低声部时 `staff_expectation` 警告，需人工核对 |
+| 复杂多声部/多乐器总谱 | 允许上传，不承诺准确 | `needs_review`，提示逐声部检查 |
+| 过短/稀疏的片段 | 允许上传 | 识别失败时提示"请上传完整乐谱" |
+| 模糊、倾斜、强光照片 | 允许上传，仅做基础预处理 | 失败或低质量时提示重新拍摄 |
+
+判定规则：图片 staff 数由 `estimate_staff_count` 估计；估计值大于识别结果实际 staff 数时，
+必须返回 `needs_review`，不得显示为完成。平台不根据 Audiveris 退出码判定成功。
