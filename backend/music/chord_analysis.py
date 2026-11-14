@@ -33,6 +33,7 @@ from backend.music.theory import (
     ChordSpec,
     chord_bass_pc,
     chord_symbol,
+    diatonic_sevenths,
     diatonic_triads,
     parse_key_name,
 )
@@ -42,13 +43,18 @@ MINOR_KEY_MESSAGE = "Unsupported harmony mode: minor key"
 
 _NON_CHORD_TONE_PENALTY = 0.6
 _STRONG_BEAT_WEIGHT = 1.6
-_BASS_MATCH_BONUS = 0.8
+_BASS_MATCH_BONUS = 1.0
 #: Mild preference for root position; an inversion must be supported by the bass.
 _INVERSION_PENALTY = 0.35
 _FIRST_CHORD_TONIC_BONUS = 0.4
 _FINAL_TONIC_BONUS = 1.5
 _FINAL_DOMINANT_BONUS = 0.5
 _DIMINISHED_PENALTY = 0.2
+#: Seventh chords must earn their extra tone; without it every triad would tie.
+_SEVENTH_PENALTY = 0.9
+#: A seventh chord with the fifth in the bass (2nd inversion) is rare in this style.
+_SEVENTH_SECOND_INVERSION_PENALTY = 0.7
+_HALF_DIMINISHED_PENALTY = 0.1
 
 #: Bonus for a root motion, keyed by (previous degree, current degree).
 _PROGRESSION_BONUS: dict[tuple[int, int], float] = {
@@ -126,6 +132,8 @@ def _context_bonus(
         bonus += _FINAL_DOMINANT_BONUS
     if spec.quality == "dim":
         bonus -= _DIMINISHED_PENALTY
+    if spec.quality == "m7b5":
+        bonus -= _HALF_DIMINISHED_PENALTY
     return bonus
 
 
@@ -156,6 +164,10 @@ def score_candidate(
     if bass is not None and bass.pitch % 12 == chord_bass_pc(spec.root_pc, spec.quality, inversion):
         total += _BASS_MATCH_BONUS
     total -= _INVERSION_PENALTY * inversion
+    if len(spec.intervals) == 4:
+        total -= _SEVENTH_PENALTY
+        if inversion == 2:
+            total -= _SEVENTH_SECOND_INVERSION_PENALTY
     return total + _context_bonus(spec, degree, previous_degree, first_window, last_window)
 
 
@@ -188,7 +200,12 @@ def analyze_chords(
         raise ValueError("cannot infer chords for an empty score")
 
     notes = list(score.performance_notes())
-    candidates = diatonic_candidates(tonic, mode=mode)
+    candidates: list[tuple[int, ChordSpec]] = [
+        (degree, triad) for degree, triad in enumerate(diatonic_triads(tonic, mode=mode), 1)
+    ]
+    for degree, seventh in enumerate(diatonic_sevenths(tonic, mode=mode), 1):
+        if seventh is not None:
+            candidates.append((degree, seventh))
 
     if window_beats is None:
         windows = [(measure.start_beat, measure.end_beat) for measure in score.measures]
@@ -205,7 +222,7 @@ def analyze_chords(
     previous_degree: int | None = None
     for index, (start, end) in enumerate(windows):
         best_by_chord: dict[tuple[int, str], tuple[float, int, int, ChordSpec]] = {}
-        for degree, spec in enumerate(candidates, start=1):
+        for degree, spec in candidates:
             for inversion in range(len(spec.intervals)):
                 candidate_score = score_candidate(
                     notes,

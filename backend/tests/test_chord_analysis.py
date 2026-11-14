@@ -13,6 +13,7 @@ from backend.music.chord_analysis import (
 from backend.music.musicxml_parser import parse_musicxml
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "musicxml"
+CHORD_FIXTURES = Path(__file__).resolve().parent / "fixtures" / "chords"
 
 
 def parsed(name: str):
@@ -80,3 +81,34 @@ def test_roman_numerals_cover_the_diatonic_degrees() -> None:
         "VI",
         "VII",
     ]
+
+def test_seventh_chords_are_detected_when_the_seventh_is_spelled() -> None:
+    score = parse_musicxml(
+        CHORD_FIXTURES / "major" / "c_major7_progression.musicxml"
+    ).song_score
+    assert score is not None
+
+    analysis = analyze_chords(score)
+
+    assert [event.symbol for event in analysis.events] == [
+        "Cmaj7", "Dm7", "G7", "Cmaj7",
+    ]
+    assert [event.quality for event in analysis.events] == [
+        "maj7", "min7", "dom7", "maj7",
+    ]
+
+
+def test_seventh_chord_first_inversion_follows_the_bass() -> None:
+    score = parse_musicxml(
+        CHORD_FIXTURES / "inversions" / "g7_first_inversion.musicxml"
+    ).song_score
+    assert score is not None
+
+    analysis = analyze_chords(score)
+
+    first = analysis.events[0]
+    assert first.symbol == "G7/B"
+    assert (first.root_pc, first.quality, first.bass_pc, first.inversion) == (
+        7, "dom7", 11, 1,
+    )
+    assert analysis.events[1].symbol == "G7"

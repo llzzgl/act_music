@@ -92,7 +92,7 @@ Chord(symbol: str, root_pc: int, quality: str,
       start_beat: float, duration: float, bass_pc: int | None = None)
 ```
 
-`quality ∈ {maj, min, dim, aug, dom7, maj7, min7}`；`bass_pc` 用于转位低音。
+`quality ∈ {maj, min, dim, aug, dom7, maj7, min7, m7b5}`；`bass_pc` 用于转位低音。
 
 ### Part
 
@@ -229,6 +229,7 @@ ArrangementVersion(version, chords_digest, midi_path, wav_path=None, created_at=
   任何界面都不能把评分显示为概率。
 - `ChordAnalysis.to_chords()` 产出编曲器使用的 `Chord`；`chord_digest(events)` 对
   规范化 JSON 做 SHA-256，`ArrangementVersion.is_stale(digest)` 判断旧 MIDI/WAV 是否过期。
+- 候选包含三和弦与 `maj7`/`min7`/`dom7`/`m7b5`（和声小调 III+、vii°7 暂不支持）。
 - 和弦事件带 `bass_pc` / `inversion`；推断器在大调、自然小调、和声小调内评分，
   每个 root/quality 取低音证据支持的最佳转位，`symbol` 用斜杠形式（如 `C/E`）。
 - `ChordAnalysis.digest` 等于 `chord_digest(events)`；`backend/music/chord_editing.py`

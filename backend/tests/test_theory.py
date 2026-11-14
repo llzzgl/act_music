@@ -9,6 +9,8 @@ from backend.music.theory import (
     chord_pitches,
     chord_symbol,
     diatonic_chord,
+    diatonic_seventh,
+    diatonic_sevenths,
     diatonic_triads,
     key_fifths,
     key_pitch_class,
@@ -146,3 +148,34 @@ def test_diatonic_triads_helper_returns_seven_chords() -> None:
     assert len(triads) == 7
     assert triads[0].symbol == "C"
     assert triads[-1].quality == "dim"
+
+def test_parse_seventh_chord_symbols() -> None:
+    assert (parse_chord("Cmaj7").root_pc, parse_chord("Cmaj7").quality) == (0, "maj7")
+    assert (parse_chord("G7").root_pc, parse_chord("G7").quality) == (7, "dom7")
+    assert (parse_chord("Dm7").root_pc, parse_chord("Dm7").quality) == (2, "min7")
+    assert (parse_chord("Bm7b5").root_pc, parse_chord("Bm7b5").quality) == (11, "m7b5")
+
+
+def test_diatonic_sevenths_in_c_major() -> None:
+    sevenths = diatonic_sevenths(0, mode="major")
+
+    assert [chord.quality for chord in sevenths if chord is not None] == [
+        "maj7", "min7", "min7", "maj7", "dom7", "min7", "m7b5",
+    ]
+    assert [chord.symbol for chord in sevenths if chord is not None] == [
+        "Cmaj7", "Dm7", "Em7", "Fmaj7", "G7", "Am7", "Bm7b5",
+    ]
+
+
+def test_harmonic_minor_skips_unsupported_seventh_qualities() -> None:
+    assert diatonic_seventh(9, 3, mode="harmonic_minor") is None
+    assert diatonic_seventh(9, 5, mode="harmonic_minor").quality == "dom7"
+    assert diatonic_seventh(9, 7, mode="harmonic_minor") is None
+
+
+def test_seventh_chord_inversions_and_slash_symbol() -> None:
+    assert chord_pitches(0, "maj7", 4) == [60, 64, 67, 71]
+    assert chord_pitches(0, "maj7", 4, inversion=3) == [71, 72, 76, 79]
+    assert chord_bass_pc(0, "maj7", 1) == 4
+    assert chord_bass_pc(0, "maj7", 3) == 11
+    assert chord_symbol(7, "dom7", 1) == "G7/B"

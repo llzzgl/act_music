@@ -1,0 +1,9 @@
+{
+  "name": "g7_first_inversion",
+  "musicxml": "../inversions/g7_first_inversion.musicxml",
+  "key": "C major",
+  "windows": [
+    {"start_beat": 0.0, "duration": 4.0, "root_pc": 7, "quality": "dom7", "bass_pc": 11, "acceptable": [[7, "dom7"]]},
+    {"start_beat": 4.0, "duration": 4.0, "root_pc": 7, "quality": "dom7", "bass_pc": 7, "acceptable": [[7, "dom7"]]}
+  ]
+}

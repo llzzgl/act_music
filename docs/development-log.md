@@ -285,3 +285,53 @@
 - 七和弦、挂留/增和弦、借用和弦与转调尚未实现（P1/P2）。
 - 转位选择仍只依赖低音与固定惩罚，缺少声部进行与旋律冲突的评分。
 - 专业试听尚未执行；自动评价只能给出风险提示。
+
+## 2026-11-14 阶段三 P1：七和弦与转位
+
+### 动机
+
+P0 只覆盖三和弦；真实流行/爵士风格的谱面经常出现 maj7、min7、属七与半减七，
+且低音转位决定听感。P1 在不引入生成模型的前提下，把候选集扩展到调内七和弦并
+支持 0–3 转位，同时保证 P0 的三和弦结果不回归。
+
+### 理论层
+
+- `CHORD_INTERVALS` 增加 `m7b5 = (0, 3, 6, 10)`；`MODE_SEVENTH_QUALITIES` 定义
+  大调、自然小调、和声小调的七和弦品质；和声小调 III+、vii°7 暂返回 `None`。
+- 新增 `diatonic_seventh` / `diatonic_sevenths`；和弦解析正则与后缀表支持
+  `Cmaj7`、`G7`、`Dm7`、`Bm7b5`，`m7b5` 必须先于 `m7` 匹配。
+- `chord_symbol(..., inversion)` 输出斜杠低音（`G7/B`），`chord_pitches` 返回转位后的
+  排序音高。
+
+### 分析层
+
+- 候选集 = 七个级数的三和弦 + 支持七和弦，按级数打标；每个 root/quality 取低音证据
+  支持的最佳转位，再统一排序。
+- 由于七和弦多一个音，容易被经过音“误触发”（`a_minor` 曾判成 Dm7/A），加入
+  `_SEVENTH_PENALTY=0.9`、第二转位额外 `0.7`、半减七 `0.1` 惩罚；低音匹配奖励提高到
+  1.0，使转位证据优先于旋律重音。参数经多组试算后固定，保证 `c_major_progression`
+  仍为 C/F/G/C、`a_minor` 为 Am/Em。
+- 已验证：`c_major7_progression` → Cmaj7/Dm7/G7/Cmaj7；`g7_first_inversion` →
+  G7/B → G7；`c_major_basic` → C/G。
+
+### 编曲与评价
+
+- 七和弦柱式每小节右手 4 音、左手 1 音，固定“每小节 7 个音”的评价规则会误报；
+  `arrangement_validator._check_pattern_shape` 改为按和弦音数推导期望值
+  （block `tones*2+1`、bass_chord `tones*2+2`、arpeggio 9）。
+- 实测：`c_major7_progression` block 12 小节（前奏 F G C G，主体 Cmaj7 Dm7 G7 Cmaj7，
+  尾奏 F G C C），90 个 MIDI 音，WAV 31.695 s、peak 0.89、RMS 0.0772，评价
+  37 pass / 0 warn / 0 fail / 1 skip。
+
+### 测试与数据集
+
+- 新增 `c_major7_progression.musicxml`、`g7_first_inversion.musicxml` 及对应标注；
+  评测集 6 条、22 个窗口，Top-1/Top-3/root/quality/inversion 均为 1.00（样本仍偏简单）。
+- `test_theory` +4、`test_chord_analysis` +2；全套 `pytest` 172 passed，
+  `ruff check backend tools` 0 findings，compileall 通过。
+
+### 遗留
+
+- 借用和弦、转调、增/挂留和弦（P2）未实现；七和弦目前只有调内品质。
+- 转位选择仍以低音证据为主，缺少声部进行与不协和解决的约束。
+- 专业人工抽查尚未执行。

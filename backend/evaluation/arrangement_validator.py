@@ -10,7 +10,8 @@ from __future__ import annotations
 from itertools import pairwise
 
 from backend.evaluation.evaluation_report import CheckResult, CheckStatus
-from backend.models.song_score import EPS, MusicNote, SongScore, measure_at_beat
+from backend.models.song_score import EPS, Chord, MusicNote, SongScore, measure_at_beat
+from backend.music.theory import CHORD_INTERVALS
 
 #: Soft musical bounds used for warnings (MIDI numbers, C4 = 60).
 LEFT_HAND_MAX = 64
@@ -19,11 +20,23 @@ RIGHT_HAND_MAX = 96
 MAX_BASS_LEAP = 12
 MAX_NOTES_PER_BEAT = 6.0
 
-_EXPECTED_NOTES_PER_BAR = {
-    "block": 7,       # 2 x triad + bass
-    "arpeggio": 9,    # 8 eighths + bass
-    "bass_chord": 8,  # 2 basses + 2 triads
-}
+_SUPPORTED_PATTERNS = ("block", "arpeggio", "bass_chord")
+
+
+def _expected_notes_for_bar(pattern: str, chord: Chord | None) -> int | None:
+    """Notes a full bar should contain, given the chord's tone count.
+
+    Seventh chords add one tone per right-hand statement, so the shape is
+    derived from the chord instead of a fixed triad count.
+    """
+    tones = 3 if chord is None else len(CHORD_INTERVALS[chord.quality])
+    if pattern == "block":
+        return tones * 2 + 1
+    if pattern == "bass_chord":
+        return tones * 2 + 2
+    if pattern == "arpeggio":
+        return 8 + 1
+    return None
 
 
 def _notes_by_voice(score: SongScore) -> dict[int, list[MusicNote]]:
@@ -204,8 +217,7 @@ def _check_sections(score: SongScore) -> CheckResult:
 
 def _check_pattern_shape(score: SongScore) -> CheckResult:
     pattern = score.arrangement.pattern
-    expected = _EXPECTED_NOTES_PER_BAR.get(pattern)
-    if expected is None:
+    if pattern not in _SUPPORTED_PATTERNS:
         return CheckResult(
             "pattern_shape",
             CheckStatus.SKIP,
@@ -213,8 +225,26 @@ def _check_pattern_shape(score: SongScore) -> CheckResult:
         )
     if len(score.measures) <= 1:
         return CheckResult("pattern_shape", CheckStatus.SKIP, "not enough bars to compare")
+
+    chords = score.chords
+    chord_index = 0
     deviations: list[str] = []
+    expected_counts: set[int] = set()
     for measure in score.measures[:-1]:
+        while (
+            chord_index + 1 < len(chords)
+            and chords[chord_index].end_beat <= measure.start_beat + EPS
+        ):
+            chord_index += 1
+        chord = None
+        if chord_index < len(chords):
+            candidate = chords[chord_index]
+            if candidate.start_beat <= measure.start_beat + EPS:
+                chord = candidate
+        expected = _expected_notes_for_bar(pattern, chord)
+        if expected is None:  # pragma: no cover - guarded above
+            continue
+        expected_counts.add(expected)
         count = sum(
             1
             for note in score.all_notes
@@ -222,19 +252,24 @@ def _check_pattern_shape(score: SongScore) -> CheckResult:
         )
         if count != expected:
             deviations.append(f"bar {measure.measure_number}: {count} notes (expected {expected})")
+    expected_label = (
+        str(next(iter(expected_counts)))
+        if len(expected_counts) == 1
+        else "varies by chord"
+    )
     if deviations:
         return CheckResult(
             "pattern_shape",
             CheckStatus.WARN,
             f"{len(deviations)} bar(s) deviate from the {pattern} shape: "
             + "; ".join(deviations[:5]),
-            metrics={"pattern": pattern, "expected": expected},
+            metrics={"pattern": pattern, "expected": expected_label},
         )
     return CheckResult(
         "pattern_shape",
         CheckStatus.PASS,
-        f"every full bar follows the {pattern} shape ({expected} notes)",
-        metrics={"pattern": pattern, "expected": expected},
+        f"every full bar follows the {pattern} shape ({expected_label} notes)",
+        metrics={"pattern": pattern, "expected": expected_label},
     )
 
 

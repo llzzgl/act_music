@@ -29,7 +29,7 @@
 - 带人工标注的和弦评测集 + Top-1 / Top-3 / 根音 / 品质 / 转位五项指标。
 - 自动质量评价：结构 / MIDI / 和声 / 编曲 / 音频五组检查，输出
   `MusicEvaluationReport` 风险提示（不输出笼统的"音乐分数"）。
-- 166 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
+- 172 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
 
 ## 目录结构
 
@@ -217,7 +217,7 @@ python -m backend.cli.main --musicxml .\score.musicxml --pattern all --json
 - music21 会向临时目录写解析缓存；本机沙箱禁止写系统临时目录，因此解析器在导入后把
   `freezeThaw` 的 scratch 目录固定到 `storage/worktmp/music21`（需可写）。
 
-统一检查（ruff + compileall + pytest，共 166 个测试）：
+统一检查（ruff + compileall + pytest，共 172 个测试）：
 
 ```powershell
 python tools\check.py
@@ -266,8 +266,8 @@ MIDI 为 48.0 秒（16 小节 × 4 拍 @ 80 BPM）；WAV 比 MIDI 长约 2.9 秒
 | g_major_cadence | 4 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
 | a_minor_progression | 4 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
 
-当前数据集只有 4 条、16 个和弦窗口，且多为原位三和弦的分解和弦，**不能**据此宣称
-“和弦分析已达到实用精度”。它只用于防止回归，后续需要加入转位、七和弦、密集柱式、
+当前数据集只有 6 条、22 个和弦窗口，含七和弦与转位，但仍多为分解和弦，**不能**据此宣称
+“和弦分析已达到实用精度”。它只用于防止回归，后续需要加入密集柱式、
 旋律音与和弦外音混合、歧义窗口等更难的样本。
 
 ## 数据约定
@@ -290,7 +290,7 @@ MIDI 为 48.0 秒（16 小节 × 4 拍 @ 80 BPM）；WAV 比 MIDI 长约 2.9 秒
   解析器本身可以读取这些信息。
 - 和弦类型限于大三、小三、减、增、属七、大七、小七；C 大调四个基础和弦已覆盖。
 - 和弦推断当前只用大调自然音阶 + 简单评分，可返回 Top-K 候选与人工修改/锁定结构，
-  但还没有人工校正界面，也不支持转位、七和弦、借用和弦或转调。
+  但还没有人工校正界面，也不支持借用和弦或转调；七和弦限 `maj7` / `min7` / `dom7` / `m7b5`。
 - 和弦评测集只有 3 条简单进行，指标不能代表真实乐谱难度。
 - 三种参考伴奏（block / arpeggio / bass_chord）的**人工试听尚未执行**：WAV 已通过
   时长、峰值、RMS、削波与 PCM 有效性检查，但“听起来是否自然”必须由人耳确认。

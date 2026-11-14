@@ -26,16 +26,16 @@ All checks passed!
 [pytest] ok
 ```
 
-共 166 个用例。按文件分布（`pytest --collect-only -q` 汇总）：
+共 172 个用例。按文件分布（`pytest --collect-only -q` 汇总）：
 
 | 测试文件 | 用例数 | 覆盖内容 |
 | --- | --- | --- |
-| test_theory.py | 32 | 音名/八度、大小调音阶、C/F/G/Am 和弦音、和弦符号解析、级数和弦、自然/和声小调、转位与低音、调号数量、非法输入 |
+| test_theory.py | 36 | 音名/八度、大小调音阶、C/F/G/Am 和弦音、和弦符号解析、级数和弦、自然/和声小调、转位与低音、调号数量、非法输入 |
 | test_arranger.py | 15 | 三种伴奏型的起始拍、时值、音区、力度、3/4 拍适配、终止和弦、同音高不重叠 |
 | test_sections.py | 11 | 前奏/尾奏级数、不同调性、0 小节、6/8、非法参数 |
 | test_model_v2.py | 10 | 音符归属字段、TieState、跨小节音符、小节连续性、拍号上限、Tie 合并、跨小节分桶 |
 | test_musicxml_parser.py | 12 | 11 份 fixtures：基础音阶、休止符/附点、升降号、3/4、6/8、大谱表、跨小节 Tie、小调、速度变化、弱起、三连音、缺失文件 |
-| test_chord_analysis.py | 6 | C 大调音阶→C/G、调内候选、自然小调分析、C/E 转位识别、调性解析、级数罗马数字 |
+| test_chord_analysis.py | 8 | C 大调音阶→C/G、调内候选、自然小调分析、C/E 转位识别、调性解析、级数罗马数字 |
 | test_chord_evaluation.py | 7 | 标注集完整性、五项指标 1.00、Top-K 排序、可接受替代答案、窗口数不匹配、和声小调属和弦、miss 输出 |
 | test_musicxml_integration.py | 7 | 前奏/主歌/尾奏包装、速度变化移位、小调编曲、弱起拒绝、人工改和弦重编、MIDI 落盘、多速度 MIDI 回读 |
 | test_tempo_map.py | 6 | 变速点规范化、同拍去重、拍/秒/tick 换算、微秒值、插曲后速度点移位与 MIDI 回读 |
@@ -150,7 +150,7 @@ MIDI 为 type 1、480 PPQ、80 BPM；WAV 比 MIDI 长 2.887 秒，是 SoundFont 
 
 从空目录执行 `uv lock` + `uv sync`：解析 44 个包，创建 `.venv` 并安装成功；
 Python 3.11.18、music21 10.5.2、pretty_midi 0.2.11.post0、mido 1.3.3、
-soundfile 0.14.0（libsndfile 1.2.2）。在该环境中 166 个测试全部通过。
+soundfile 0.14.0（libsndfile 1.2.2）。在该环境中 172 个测试全部通过。
 
 `python tools/check.py --render` 追加一次真实的 MIDI → WAV：
 
@@ -193,7 +193,7 @@ soundfile 0.14.0（libsndfile 1.2.2）。在该环境中 166 个测试全部通�
 | f_major_progression | 4 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
 | g_major_cadence | 4 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
 
-数据集仅 12 个窗口、均为原位三和弦分解进行，只能防回归，不能代表真实精度。
+数据集仅 22 个窗口，含七和弦与转位，但仍以分解进行为主，只能防回归，不能代表真实精度。
 A 小调样本用于确认“可解析、编曲明确拒绝”。
 
 ### 7.5 人工试听
@@ -245,15 +245,25 @@ A 小调样本用于确认“可解析、编曲明确拒绝”。
 | 人工改和弦 | `manual_edit` + `build_score_from_analysis` + FluidSynth | 主歌首小节改为 Am，MIDI/WAV 重新生成成功；旧版本按 digest 判为过期 |
 | 锁定与恢复 | `test_chord_editing.py` 8 项 | 全部通过 |
 
-和弦评测集扩充为 4 条（含 A 小调 i–iv–V–i）、16 个窗口，五项指标均为 1.00；
+和弦评测集扩充为 6 条（含 A 小调 i–iv–V–i、Cmaj7/Dm7/G7、G7/B）、22 个窗口，五项指标均为 1.00；
 数据集仍然偏简单，不能据此宣称实用精度。
+
+### P1：七和弦与转位（2026-11-14）
+
+| 验收点 | 实际执行 | 结果 |
+| --- | --- | --- |
+| 七和弦识别 | `c_major7_progression.musicxml` | Cmaj7 / Dm7 / G7 / Cmaj7，四项品质全部正确 |
+| 七和弦转位 | `g7_first_inversion.musicxml` | 第一小节 G7/B（bass 11，inversion 1），第二小节 G7 |
+| 三和弦优先级 | 原 C/F/G/C 与 A 小调数据集 | 七音未出现时仍选三和弦，无回归 |
+| 七和弦编曲 | `--musicxml c_major7_progression.musicxml --pattern block` | 12 小节，MIDI 90 音，WAV 31.695 s、peak 0.89、RMS 0.0772，评价 37 pass / 0 warn |
+
 
 ## 9. 未解决问题与技术风险
 
 1. **编曲范围受限**：弱起/不规则小节、同曲变拍号、小调只能解析，不能直接编曲；
    集成层会明确报错，后续阶段扩展。
-2. **和弦推断较简单**：只覆盖大调自然音阶三和弦，未做转位、七和弦、借用和弦和
-   人工校正接口；后续阶段三处理。
+2. **和弦推断较简单**：覆盖三和弦与 maj7/min7/dom7/m7b5，未做借用和弦和转调；
+   人工校正已提供 API，尚无 UI。
 3. **MIDI 时间轴为自研实现**：pretty_midi 私有 API 已移除，改为 mido + `tempo_map`；
    新风险是自研 tick 换算与 mido 版本兼容，需持续用 `tempo_changes` 回读测试覆盖。
 4. **WAV 尾部混响约 2–3 秒**：刻意保留；若需要精确对齐，后续增加可配置裁剪。

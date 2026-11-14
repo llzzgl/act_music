@@ -31,6 +31,7 @@ CHORD_INTERVALS: dict[str, tuple[int, ...]] = {
     "dom7": (0, 4, 7, 10),
     "maj7": (0, 4, 7, 11),
     "min7": (0, 3, 7, 10),
+    "m7b5": (0, 3, 6, 10),
 }
 
 #: Degree offsets of the major scale in semitones.
@@ -70,7 +71,28 @@ MODE_QUALITIES: dict[str, tuple[str, ...]] = {
     "harmonic_minor": HARMONIC_MINOR_DIATONIC_QUALITIES,
 }
 
-_CHORD_RE = re.compile(r"^\s*([A-Ga-g])([#b]?)(maj7|m7|dim|aug|m|7|)\s*$")
+#: Seventh-chord quality on each degree. ``None`` means the mode does not offer a
+#: supported seventh chord there, so only the triad is a candidate.
+MAJOR_SEVENTH_QUALITIES: tuple[str | None, ...] = (
+    "maj7", "min7", "min7", "maj7", "dom7", "min7", "m7b5",
+)
+
+NATURAL_MINOR_SEVENTH_QUALITIES: tuple[str | None, ...] = (
+    "min7", "m7b5", "maj7", "min7", "min7", "maj7", "dom7",
+)
+
+#: Harmonic minor: III+ and vii°7 are outside the supported quality set.
+HARMONIC_MINOR_SEVENTH_QUALITIES: tuple[str | None, ...] = (
+    "min7", "m7b5", None, "min7", "dom7", "maj7", None,
+)
+
+MODE_SEVENTH_QUALITIES: dict[str, tuple[str | None, ...]] = {
+    "major": MAJOR_SEVENTH_QUALITIES,
+    "natural_minor": NATURAL_MINOR_SEVENTH_QUALITIES,
+    "harmonic_minor": HARMONIC_MINOR_SEVENTH_QUALITIES,
+}
+
+_CHORD_RE = re.compile(r"^\s*([A-Ga-g])([#b]?)(maj7|m7b5|m7|dim|aug|m|7|)\s*$")
 
 _SUFFIX_TO_QUALITY: dict[str, str] = {
     "": "maj",
@@ -78,6 +100,7 @@ _SUFFIX_TO_QUALITY: dict[str, str] = {
     "7": "dom7",
     "maj7": "maj7",
     "m7": "min7",
+    "m7b5": "m7b5",
     "dim": "dim",
     "aug": "aug",
 }
@@ -255,6 +278,38 @@ def diatonic_chord(
 def diatonic_triads(tonic_pc: int, mode: str = "major") -> tuple[ChordSpec, ...]:
     """All seven diatonic triads of a key, in degree order."""
     return tuple(diatonic_chord(tonic_pc, degree, mode=mode) for degree in range(1, 8))
+
+
+def diatonic_seventh(
+    tonic_pc: int,
+    degree: int,
+    mode: str = "major",
+) -> ChordSpec | None:
+    """Return the diatonic seventh chord on a degree, or ``None`` if unsupported.
+
+    Harmonic minor's III+ and vii°7 are intentionally outside the supported
+    quality set; callers fall back to the triad for those degrees.
+    """
+    if not 1 <= degree <= 7:
+        raise ValueError(f"scale degree must be 1..7, got {degree}")
+    normalized = normalize_mode(mode)
+    quality = MODE_SEVENTH_QUALITIES[normalized][degree - 1]
+    if quality is None:
+        return None
+    root_pc = (tonic_pc + MODE_STEPS[normalized][degree - 1]) % 12
+    return ChordSpec(
+        root_pc=root_pc,
+        quality=quality,
+        symbol=chord_symbol(root_pc, quality),
+    )
+
+
+def diatonic_sevenths(
+    tonic_pc: int,
+    mode: str = "major",
+) -> tuple[ChordSpec | None, ...]:
+    """All seven diatonic seventh-chord slots, ``None`` where unsupported."""
+    return tuple(diatonic_seventh(tonic_pc, degree, mode=mode) for degree in range(1, 8))
 
 
 def scale_pitch_classes(tonic_pc: int, mode: str = "major") -> tuple[int, ...]:

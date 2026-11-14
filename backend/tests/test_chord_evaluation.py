@@ -26,19 +26,40 @@ def test_dataset_covers_major_and_minor_keys() -> None:
     annotations = load_dataset(EXPECTED)
     assert [annotation.name for annotation in annotations] == [
         "a_minor_progression",
+        "c_major7_progression",
         "c_major_progression",
         "f_major_progression",
+        "g7_first_inversion",
         "g_major_cadence",
     ]
-    assert all(len(annotation.windows) == 4 for annotation in annotations)
-    assert all(annotation.musicxml_path.exists() for annotation in annotations)
+    expected_windows = {
+        "a_minor_progression": 4,
+        "c_major7_progression": 4,
+        "c_major_progression": 4,
+        "f_major_progression": 4,
+        "g7_first_inversion": 2,
+        "g_major_cadence": 4,
+    }
+    assert sum(expected_windows.values()) == 22
+    for annotation in annotations:
+        assert len(annotation.windows) == expected_windows[annotation.name]
+        assert annotation.musicxml_path.exists()
 
 
 def test_hand_checked_labels_are_met() -> None:
     """The labelled set is intentionally simple; any regression must fail here."""
     evaluations = evaluate_dataset(EXPECTED)
+    expected_windows = {
+        "a_minor_progression": 4,
+        "c_major7_progression": 4,
+        "c_major_progression": 4,
+        "f_major_progression": 4,
+        "g7_first_inversion": 2,
+        "g_major_cadence": 4,
+    }
+    assert len(evaluations) == 6
     for evaluation in evaluations:
-        assert evaluation.windows == 4
+        assert evaluation.windows == expected_windows[evaluation.name]
         assert evaluation.top1_accuracy == 1.0, format_evaluations((evaluation,))
         assert evaluation.top3_recall == 1.0
         assert evaluation.root_accuracy == 1.0
