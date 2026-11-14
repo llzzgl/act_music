@@ -46,6 +46,7 @@ def _pick_wheel(release_files: list[dict]) -> dict | None:
         return None
     order = [
         lambda f: f"{abi}-{abi}-win_amd64" in f["filename"],
+        lambda f: "py3-none-win_amd64" in f["filename"],
         lambda f: "py2.py3-none-win_amd64" in f["filename"],
         lambda f: "py3-none-any" in f["filename"],
         lambda f: "py2.py3-none-any" in f["filename"],

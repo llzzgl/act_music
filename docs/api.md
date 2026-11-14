@@ -50,3 +50,28 @@
 
 错误约定：解析失败、编曲不支持（小调、弱起/不规则小节、变拍号）都会以
 `error: ...` 写入 stderr 并返回退出码 1；命令行不会静默输出半成品。
+
+## 图片识别（阶段四）
+
+| 接口 | 说明 |
+| --- | --- |
+| `backend.omr.recognize_score(image, *, work_dir=None, timeout=240) -> ScoreRecognitionResult` | 预处理 → Audiveris → MusicXML → SongScore |
+| `backend.omr.prepare_image(source, out_dir, *, dpi=300, max_pages=6) -> PreparedImage` | 图片/PDF 逐页预处理 |
+| `backend.omr.run_batch(image, output_dir, *, timeout=240) -> AudiverisRun` | 调用 Audiveris CLI |
+| `backend.omr.compare_with_reference(reference_musicxml, recognized) -> RecognitionQuality` | 与人工参考对比 |
+| `backend.music.pipeline.generate_from_image(image, *, pattern, intro_bars, outro_bars, render=True, ..., reference=None)` | 图片 → 伴奏 → MIDI/WAV |
+| `python -m backend.cli.main --image <path> [--reference <musicxml>]` | 命令行入口 |
+
+`--image` 与 `--musicxml` 互斥。JSON 报告新增：
+
+```json
+{
+  "generator": "image-recognition",
+  "source": "D:\\...\\c_major_basic-p1.png",
+  "recognition": {"status": "partial", "engine": "audiveris", "engine_version": "5.11.0", "mxl_path": "..."},
+  "recognition_quality": {"note_recall": 0.875, "onset_accuracy": 0.875, "key_match": true},
+  "results": []
+}
+```
+
+`recognition_quality` 只在传入 `--reference` 时出现；它不参与编曲决策。

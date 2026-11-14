@@ -1,6 +1,6 @@
-# 测试报告（阶段一 PoC + 阶段二 MusicXML + 阶段三准备）
+# 测试报告（阶段一 PoC + 阶段二 MusicXML + 阶段三 + 阶段四图片识别）
 
-- 阶段一执行日期：2026-11-12；阶段二执行日期：2026-11-13；阶段三准备执行日期：2026-11-14
+- 阶段一：2026-11-12；阶段二：2026-11-13；阶段三：2026-11-14；阶段四：2026-11-14
 - 执行环境：Windows x64；Python 3.11.18（conda 环境 `.conda\envs\midi` 与 uv 环境 `.venv`，
   由 `environment.yml` / `pyproject.toml` 管理）
 - 依赖版本：pretty_midi 0.2.11.post0、mido 1.3.3、numpy 2.4.6、scipy 1.17.1、
@@ -26,7 +26,7 @@ All checks passed!
 [pytest] ok
 ```
 
-共 184 个用例。按文件分布（`pytest --collect-only -q` 汇总）：
+共 192 个用例。按文件分布（`pytest --collect-only -q` 汇总）：
 
 | 测试文件 | 用例数 | 覆盖内容 |
 | --- | --- | --- |
@@ -47,6 +47,7 @@ All checks passed!
 | test_evaluation.py | 11 | 干净 POC 报告无 FAIL、JSON 序列化、时间轴断裂 FAIL、未配对 MIDI FAIL、速度不匹配 FAIL、错误和弦 WARN、左手越界 WARN、WAV 正常/削波/静音/过短、人工复核标记 |
 | test_chord_editing.py | 8 | 人工改根音/品质、转位切换、锁定/解锁、恢复自动、保留锁定的重新分析、窗口数不匹配、编排版本过期、越界索引 |
 | test_key_analysis.py | 8 | 音级直方图、自然音阶覆盖率、主音强调、调性检测（含写调优先）、借用和弦不转调、转调分段边界 |
+| test_omr.py | 8 | 图片预处理（页数/放大/非法类型/空白页）、Audiveris 识别干净单谱表、与人工参考的音符/拍位/调性对比、缺失与多余音、图片→MIDI 集成与末小节补齐 |
 
 阶段一原有 83 个用例在模型 v2 改造后全部保持通过（`test_theory` / `test_arranger` /
 `test_sections` / `test_midi` / `test_audio` / `test_pipeline` / `test_cli`）。
@@ -272,6 +273,76 @@ soundfile 0.14.0（libsndfile 1.2.2）。在该环境中 184 个测试全部通�
 转调检测基于按小节的调性动态规划，需要连续两小节自然音支撑；因此单小节借用和弦不会被当作转调，
 而真正的转调会以第一个非自然音所在小节为边界。该规则对“段落结束在属和弦”的进行可能偏保守，
 属于后续需要更难标注集校准的部分。
+
+## 9. 阶段四：五线谱图片识别（2026-11-14）
+
+### 9.1 环境
+
+| 组件 | 版本 / 位置 |
+| --- | --- |
+| Audiveris | 5.11.0，`tools\audiveris\`（windowsConsole 包，内置 JRE；AGPL-3.0） |
+| 调用方式 | 独立 `java -cp app/* Audiveris -batch -export` 子进程 |
+| 排版工具 | LilyPond 2.24.4（`tools\lilypond\`），仅用于生成测试图片 |
+| 图片渲染 | pypdfium2 5.15.2，300 dpi |
+| 许可证 | Audiveris AGPL-3.0，PoC 不修改源码 |
+
+### 9.2 测试图片集
+
+`backend/tests/fixtures/score_images/` 共 10 张 PNG，参考真值为
+`backend/tests/fixtures/musicxml/` 中人工核对的 MusicXML（不是 Audiveris 输出）。
+
+| 图片 | 识别结果 | 备注 |
+| --- | --- | --- |
+| `c_major_basic-p1.png` | ✅ partial | 8 个音高全对；末尾三个四分音符被量化成 2/3 拍 |
+| `rests_dotted-p1.png` | ✅ partial | 附点与休止符 |
+| `accidentals-p1.png` | ✅ partial | 升号 / 还原号 |
+| `time_6_8-p1.png` | ✅ partial | 6/8 |
+| `triplets-p1.png` | ✅ partial | 三连音 |
+| `grand_staff-p1.png` | ✅ partial | 大谱表合并为单 Part，低音 2 音遗漏（8→6） |
+| `a_minor-p1.png` | ❌ failed | `No system found` |
+| `time_3_4-p1.png` | ❌ failed | `No system found` |
+| `tie_across_bar-p1.png` | ❌ failed | `No system found` |
+| `c_over_e-p1.png` | ❌ failed | `No system found` |
+
+失败集中在 2–5 个音的稀疏谱例；同样的 a 小调内容复制成 4 小节后可识别，已记录为
+Audiveris 的 system 检测限制，未通过修改参考真值来掩盖。
+
+### 9.3 识别质量（与人工参考对比）
+
+| 图片 | 匹配/参考 | note_recall | onset_accuracy | duration_accuracy | 调性 | 拍号 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `c_major_basic` | 7/8 | 0.875 | 0.875 | 0.875 | ✅ | ✅ |
+| `grand_staff` | 6/8 | 0.750 | 0.750 | 0.750 | ✅ | ✅ |
+
+容差 0.35 拍，仅用于对比指标，不参与编曲。
+
+### 9.4 端到端
+
+```powershell
+python -m backend.cli.main --image backend\tests\fixtures\score_images\c_major_basic-p1.png ^
+    --reference backend\tests\fixtures\musicxml\c_major_basic.musicxml --pattern arpeggio
+```
+
+实测：
+
+- SongScore：10 小节（4 前奏 + 2 主体 + 4 尾奏）、40 拍、20.0 s；
+- 和弦：`F G C G C G F G C C`；
+- MIDI：2 轨、86 音符、20.00 s；
+- WAV：4,038,700 字节、44.1 kHz、峰值 0.890；
+- 自动评价：37 pass / 0 warn / 0 fail / 1 skip，`manual_review_required = false`；
+- `final_bar_repaired = true`（Audiveris 丢掉第二小节尾部 1 拍休止）。
+
+### 9.5 阶段四验收对照
+
+| 验收点 | 实际执行 | 结果 |
+| --- | --- | --- |
+| 标准五线谱图片 → MusicXML | `c_major_basic-p1.png` → `.mxl` | ✅ 通过 |
+| 复用现有 MusicXML 解析 | `musicxml_parser.parse_musicxml` | ✅ 未复制解析逻辑 |
+| SongScore → 伴奏 → MIDI | `generate_from_image` | ✅ 86 音符 |
+| 渲染 WAV | FluidSynth CLI | ✅ 20.9 s、peak 0.890 |
+| 与人工参考对比 | `compare_with_reference` | ✅ recall 0.875 |
+| 输出质量报告 | `storage/reports/...-evaluation.json` | ✅ 37 pass / 0 warn |
+| 失败可定位 | `No system found` + 日志 | ✅ 4 例，未伪装成功 |
 
 ## 10. 未解决问题与技术风险
 

@@ -29,6 +29,7 @@ from backend.music.pipeline import (
     DEFAULT_PROGRESSION,
     PocConfig,
     generate,
+    generate_from_image,
     generate_from_musicxml,
     summarize,
 )
@@ -54,6 +55,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--musicxml",
         default=None,
         help="arrange a MusicXML file instead of the built-in progression",
+    )
+    parser.add_argument(
+        "--image",
+        default=None,
+        help="recognise a score image (PNG/JPG/PDF) and arrange the result",
+    )
+    parser.add_argument(
+        "--reference",
+        default=None,
+        help="hand-checked MusicXML reference used to score image recognition",
     )
     parser.add_argument(
         "--progression",
@@ -171,13 +182,73 @@ def _musicxml_results(
     return results
 
 
+def _image_results(
+    args: argparse.Namespace,
+    patterns: Sequence[str],
+) -> list[dict[str, Any]]:
+    results: list[dict[str, Any]] = []
+    for pattern in patterns:
+        build = generate_from_image(
+            args.image,
+            pattern=pattern,
+            intro_bars=args.intro_bars,
+            outro_bars=args.outro_bars,
+            render=not args.no_render,
+            midi_dir=args.midi_dir,
+            wav_dir=args.wav_dir,
+            soundfont=args.soundfont,
+            normalize=not args.no_normalize,
+            reference=args.reference,
+        )
+        payload = _result_payload(pattern, build.score, build.midi_path, build.wav_path)
+        payload["recognition"] = build.score.metadata.get("recognition")
+        payload["recognition_quality"] = build.score.metadata.get("recognition_quality")
+        payload["source_warnings"] = list(build.score.metadata.get("recognition_warnings", []))
+        if not args.no_evaluate:
+            _attach_evaluation(
+                payload, build.score, build.midi_path, build.wav_path, args.report_dir
+            )
+        results.append(payload)
+    return results
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
 
     patterns = PATTERNS if args.pattern == "all" else (args.pattern,)
     extra_lines: list[str] = []
     try:
-        if args.musicxml:
+        if args.musicxml and args.image:
+            raise ValueError("use either --musicxml or --image, not both")
+        if args.image:
+            results = _image_results(args, patterns)
+            header = f"Image recognition - {Path(args.image).name} - {len(results)} pattern(s)"
+            recognition = results[0].get("recognition") if results else None
+            if recognition:
+                extra_lines.append(
+                    f"  recognition: {recognition['status']} "
+                    f"({recognition['engine']} {recognition['engine_version']})"
+                )
+                extra_lines.append(f"  MusicXML  : {recognition.get('mxl_path')}")
+                for warning in recognition.get("warnings", [])[:5]:
+                    extra_lines.append(f"  recognition warning: {warning}")
+            quality = results[0].get("recognition_quality") if results else None
+            if quality:
+                extra_lines.append(
+                    "  quality   : "
+                    f"recall {quality['note_recall']:.3f}, "
+                    f"onset {quality['onset_accuracy']:.3f}, "
+                    f"duration {quality['duration_accuracy']:.3f}, "
+                    f"key {'match' if quality['key_match'] else 'mismatch'}"
+                )
+            report: dict[str, Any] = {
+                "generator": "image-recognition",
+                "source": str(Path(args.image).resolve()),
+                "recognition": recognition,
+                "rendered": not args.no_render,
+                "results": results,
+            }
+        elif args.musicxml:
             results = _musicxml_results(args, patterns)
             warnings = results[0].get("source_warnings", []) if results else []
             header = f"MusicXML integration - {Path(args.musicxml).name} - {len(results)} pattern(s)"

@@ -1,0 +1,72 @@
+{
+  "c_major_basic-p1": {
+    "image": "c_major_basic-p1.png",
+    "reference": "../musicxml/c_major_basic.musicxml",
+    "category": "single_staff",
+    "description": "C major scale, two 4/4 bars",
+    "dpi": 300
+  },
+  "rests_dotted-p1": {
+    "image": "rests_dotted-p1.png",
+    "reference": "../musicxml/rests_dotted.musicxml",
+    "category": "single_staff",
+    "description": "dotted half, rests, eighth pair",
+    "dpi": 300
+  },
+  "accidentals-p1": {
+    "image": "accidentals-p1.png",
+    "reference": "../musicxml/accidentals.musicxml",
+    "category": "key_signature",
+    "description": "G major with F sharp and F natural",
+    "dpi": 300
+  },
+  "time_3_4-p1": {
+    "image": "time_3_4-p1.png",
+    "reference": "../musicxml/time_3_4.musicxml",
+    "category": "time_signature",
+    "description": "3/4 waltz bars",
+    "dpi": 300
+  },
+  "time_6_8-p1": {
+    "image": "time_6_8-p1.png",
+    "reference": "../musicxml/time_6_8.musicxml",
+    "category": "time_signature",
+    "description": "6/8 eighths and dotted quarters",
+    "dpi": 300
+  },
+  "grand_staff-p1": {
+    "image": "grand_staff-p1.png",
+    "reference": "../musicxml/grand_staff.musicxml",
+    "category": "grand_staff",
+    "description": "two staves with backup",
+    "dpi": 300
+  },
+  "tie_across_bar-p1": {
+    "image": "tie_across_bar-p1.png",
+    "reference": "../musicxml/tie_across_bar.musicxml",
+    "category": "tie",
+    "description": "whole note tied across the barline",
+    "dpi": 300
+  },
+  "a_minor-p1": {
+    "image": "a_minor-p1.png",
+    "reference": "../musicxml/a_minor.musicxml",
+    "category": "minor_key",
+    "description": "A minor melody",
+    "dpi": 300
+  },
+  "triplets-p1": {
+    "image": "triplets-p1.png",
+    "reference": "../musicxml/triplets.musicxml",
+    "category": "tuplet",
+    "description": "eighth-note triplet then quarters",
+    "dpi": 300
+  },
+  "c_over_e-p1": {
+    "image": "c_over_e-p1.png",
+    "reference": "../musicxml/c_over_e.musicxml",
+    "category": "single_staff",
+    "description": "C major with E in the bass",
+    "dpi": 300
+  }
+}

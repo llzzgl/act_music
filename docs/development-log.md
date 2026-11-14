@@ -387,3 +387,21 @@ P0/P1 的和弦模型只处理“单一调性 + 调内和弦”。真实乐谱�
 - 借用和弦只取同名大小调，未处理那不勒斯、增六等；增三只放在主/中音。
 - 专业人工抽查尚未执行。
 
+## 2026-11-14 阶段四首块：五线谱图片识别 PoC
+
+- 环境：Audiveris 5.11.0（AGPL-3.0）解包到 `tools/audiveris/`（MSI 安装服务在沙箱内不可用，
+  改用 lessmsi 解包）；LilyPond 2.24.4 用于把人工核对的 MusicXML 排成测试图片。
+- 新增 `backend/omr/`：`image_preprocessor`（方向/灰度/放大/倾斜/裁切/PDF 拆页）、
+  `audiveris_engine`（独立 JVM CLI、日志、`.mxl` 定位）、`recognition`
+  （`ScoreRecognitionResult` 统一适配器，复用 `musicxml_parser`）、
+  `quality`（与参考 MusicXML 逐音对比 recall / onset / duration / 调性 / 拍号）。
+- 新增 10 张图片测试集与 `manifest.json`；6 张识别成功，4 张稀疏谱例返回
+  `No system found`，作为已知限制记录，未修改参考真值。
+- 新增 `generate_from_image` 与 CLI `--image` / `--reference`；识别结果为 `partial` 时
+  仍可生成伴奏，并保留 `.mxl`、预处理图、日志、引擎版本与警告。
+- 末小节修补：OMR 丢掉尾部休止时按拍号补齐名义小节长度（`final_bar_repaired`）。
+- 验证：`c_major_basic` 端到端 10 小节 / 86 音符 / WAV 20.9 s / 评价 37 pass 0 warn；
+  `pytest` 192 passed；`ruff check backend tools` 0 findings。
+- 简谱识别只交付设计文档 `docs/jianpu-recognition-design.md`，未实现。
+- 未完成：更难的 20–30 条和弦/转调评测集；Audiveris AGPL 商业化合规评估；
+  识别结果人工校正界面。

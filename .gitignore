@@ -39,6 +39,11 @@ storage/tmp/
 # Downloaded tool binaries
 tools/downloads/
 tools/fluidsynth/
+# OMR toolchain extracted into the workspace (see docs/omr.md)
+tools/audiveris/
+tools/lessmsi/
+tools/lilypond/
+*.msi
 
 # SoundFont binaries are large; keep the directory documented in README instead
 assets/soundfonts/*

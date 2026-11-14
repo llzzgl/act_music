@@ -290,3 +290,36 @@ music21 的 `KeySignature.asKey()` 对小调并不可靠（会把 A 小调报成
   `ChordEvent`（`source="manual"`、`is_locked=True`）后再编曲。
 - 第四阶段段落控制使用 `Section` 的包含式边界和 `tempo_map`。
 - 前端展示与播放使用同一份 `SongScore` 的 JSON 序列化结果。
+
+## 11. 图片识别结果结构（`backend/omr/`）
+
+```python
+ScoreRecognitionResult(
+    status,            # "ok" | "partial" | "failed"
+    source_path,       # 原图 / PDF
+    source_type,       # image | pdf
+    engine,            # "audiveris"
+    engine_version,    # 从 jar manifest 读取
+    song_score,        # 解析成功时的 SongScore，可为 None
+    mxl_path,          # Audiveris 输出的 MusicXML
+    prepared_images,   # 预处理后的逐页 PNG
+    output_files,      # .omr / 日志等全部产物
+    warnings, errors,
+    metadata,          # 各阶段耗时、命令、统计
+)
+
+RecognitionQuality(
+    reference_notes, recognized_notes, matched,
+    missing, extra,          # NoteDiff(pitch, start_beat, duration)
+    onset_matches, duration_matches,
+    key_reference, key_recognized,
+    time_signature_reference, time_signature_recognized,
+)
+```
+
+- `status` 只在 OMR 无输出、解析失败或存在错误时为 `failed`；有警告（缺调号/缺速度、
+  忽略装饰音、未匹配 Tie）时为 `partial`，便于调用方区分“可用但有风险”。
+- `RecognitionQuality` 的 `note_recall` / `onset_accuracy` / `duration_accuracy`
+  只用于与人工参考对比，不进入伴奏生成。
+- 识别结果不改变 `SongScore` 的既有约定：仍然使用绝对拍位、MIDI 音高、
+  `part_id` / `staff_id` / `voice_id` / `tie`。

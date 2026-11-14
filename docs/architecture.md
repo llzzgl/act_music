@@ -1,4 +1,4 @@
-# 架构说明（阶段一 PoC + 阶段二 MusicXML 解析）
+# 架构说明（阶段一 PoC + 阶段二 MusicXML + 阶段四图片识别）
 
 ## 1. 范围
 
@@ -220,3 +220,41 @@ MIDI 写入拆成三层，避免依赖 pretty_midi 的私有 API：
   在干净环境中持续回归。
 - SoundFont 依赖音色质量；换 SF2/SF3 后响度由归一化兜底，但音色本身不受控。
 - Windows 音频渲染依赖本地原生二进制，不具备跨平台可移植性（代码本身跨平台）。
+
+## 7. 阶段四：五线谱图片识别链路
+
+```
+图片 / PDF
+ → backend/omr/image_preprocessor.py   方向、灰度、放大、倾斜、内容裁切
+ → backend/omr/audiveris_engine.py     独立 JVM 子进程（-batch -export）
+ → .mxl
+ → backend/music/musicxml_parser.py    复用现有解析，不复制 SongScore 逻辑
+ → SongScore → chord_analysis → arrangement → MIDI → FluidSynth WAV
+```
+
+职责边界：
+
+- `image_preprocessor` 只做图像处理，不产生音乐数据；原图与预处理图都保留。
+- `audiveris_engine` 只负责调用外部程序、收集 `.mxl`/日志/退出码/耗时；
+  失败抛出 `AudiverisError`，由适配器转成结构化错误。
+- `recognition` 是唯一对外适配器，返回 `ScoreRecognitionResult`；它区分
+  “OMR 失败”（没有 `.mxl`）与“解析失败”（有 `.mxl` 但 `SongScore` 无效）。
+- `quality` 只做参考对比，不参与编曲；容差 0.35 拍用于吸收 Audiveris 的 1/3 拍量化。
+- `pipeline.generate_from_image` 只负责串联与最后的 MIDI/WAV 产物。
+
+关键决策：
+
+1. Audiveris 以独立 CLI 运行，不修改其源码，也不把 Java 依赖引入 Python 进程。
+2. OMR 常在最后一个不完整小节丢掉尾部休止，编曲前按拍号补齐名义长度；
+   该修复只改变小节窗口，不移动任何音符，并写入 `final_bar_repaired`。
+3. 图片测试集由人工核对的 MusicXML 经 LilyPond 排版生成，参考真值不是 Audiveris 输出。
+4. 识别质量与“伴奏质量”分开报告：前者对比音符/拍位/调性，后者仍由
+   `backend/evaluation` 的五组检查与人工试听负责。
+
+阶段四风险：
+
+- 稀疏短谱例会 `No system found`，当前 10 张图中 4 张属于此类；
+- 大谱表合并为单 Part，低音声部可能漏音；
+- Audiveris 的量化误差会进入 `SongScore`，不做猜测性修正；
+- AGPL-3.0 合规评估尚未完成；
+- 尚无识别结果的人工校正界面（下一阶段 Web 工作台再做）。

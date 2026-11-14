@@ -31,7 +31,10 @@
 - 支持挂留和弦（sus2 / sus4）、增三和弦、同名大小调借用和弦与离调（secondary dominant）。
 - 自动质量评价：结构 / MIDI / 和声 / 编曲 / 音频五组检查，输出
   `MusicEvaluationReport` 风险提示（不输出笼统的"音乐分数"）。
-- 184 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
+- 五线谱图片识别（阶段四）：图片预处理 → Audiveris 5.11.0 → MusicXML →
+  现有 `SongScore` → 和弦分析 → 伴奏 → MIDI/WAV；与人工参考 MusicXML 对比
+  recall / onset / duration / 调性 / 拍号。
+- 192 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
 
 ## 目录结构
 
@@ -65,10 +68,12 @@ MIDI/
 │   │   └── pipeline.py          # 歌曲构建、MusicXML 集成、渲染编排
 │   ├── audio/audio_renderer.py  # FluidSynth 调用、WAV 校验与归一化
 │   ├── evaluation/              # 自动质量评价（结构/MIDI/和声/编曲/音频）
+│   ├── omr/                     # 阶段四图片识别：预处理 / Audiveris / 结果 / 质量
 │   ├── cli/main.py              # 一条命令完成生成 + 渲染 + 评价报告
 │   └── tests/
 │       ├── fixtures/musicxml/   # 人工校验过的 MusicXML 样本
 │       ├── fixtures/chords/     # 和弦评测集（major/minor/expected）
+│       ├── fixtures/score_images/ # 由参考 MusicXML 排版的谱面图片 + manifest
 │       └── test_*.py
 ├── assets/soundfonts/           # 本地 SoundFont（不提交二进制）
 ├── storage/{midi,audio,...}/    # 生成物
@@ -219,7 +224,25 @@ python -m backend.cli.main --musicxml .\score.musicxml --pattern all --json
 - music21 会向临时目录写解析缓存；本机沙箱禁止写系统临时目录，因此解析器在导入后把
   `freezeThaw` 的 scratch 目录固定到 `storage/worktmp/music21`（需可写）。
 
-统一检查（ruff + compileall + pytest，共 184 个测试）：
+### 从五线谱图片生成（第四阶段）
+
+```powershell
+# 识别图片 → 推断和弦 → 伴奏 MIDI（先不渲染，便于检查）
+python -m backend.cli.main `
+    --image backend\tests\fixtures\score_images\c_major_basic-p1.png `
+    --pattern arpeggio --no-render
+
+# 识别 + 与人工参考 MusicXML 对比 + 渲染 WAV
+python -m backend.cli.main `
+    --image backend\tests\fixtures\score_images\c_major_basic-p1.png `
+    --reference backend\tests\fixtures\musicxml\c_major_basic.musicxml `
+    --pattern arpeggio
+```
+
+识别链路与已知限制见 [`docs/omr.md`](docs/omr.md)：Audiveris 5.11.0（AGPL-3.0）以独立 CLI 子进程运行，
+参考真值始终是人工核对的 MusicXML；短小稀疏谱例可能返回 `No system found`，此时不会用猜测结果冒充成功。
+
+统一检查（ruff + compileall + pytest，共 192 个测试）：
 
 ```powershell
 python tools\check.py
@@ -303,11 +326,13 @@ MIDI 为 48.0 秒（16 小节 × 4 拍 @ 80 BPM）；WAV 比 MIDI 长约 2.9 秒
   但还没有人工校正界面；借用和弦只取同名大小调，转调只按整小节分段，
   七和弦限 `maj7` / `min7` / `dom7` / `m7b5`，增三/挂留只在主音与属音上生成。
 - 和弦评测集只有 8 条、30 个窗口的简单进行，指标不能代表真实乐谱难度。
-- 三种参考伴奏（block / arpeggio / bass_chord）的**人工试听尚未执行**：WAV 已通过
-  时长、峰值、RMS、削波与 PCM 有效性检查，但“听起来是否自然”必须由人耳确认。
-  试听步骤见 `docs/test-report.md`。
+- 三种参考伴奏（block / arpeggio / bass_chord）已由开发者试听，未发现明显问题；
+  WAV 也已通过时长、峰值、RMS、削波与 PCM 有效性检查。专业听辨（乐句、声部进行）
+  仍待阶段三里程碑复核，见 `docs/listening-checklist.md`。
 - 前奏/尾奏使用固定级数模板（IV–V–I–V / IV–V–I–I），换调会换和弦，但模板本身固定。
-- 尚无 Web 界面、五线谱/简谱图片识别；Tone.js 播放属于后续阶段。
+- 五线谱图片识别已接入 Audiveris，但短小稀疏谱例（2–5 个音）会返回
+  `No system found`；大谱表可能漏低音声部。简谱识别目前只有设计文档，没有实现。
+- 尚无 Web 界面；Tone.js 播放属于后续阶段。
 - FluidSynth 渲染使用单 SoundFont 的 program 0；换音色需要另配 SoundFont。
 - WAV 尾部混响约 2–3 秒未裁剪，属于刻意保留的自然尾音。
 
@@ -316,6 +341,8 @@ MIDI 为 48.0 秒（16 小节 × 4 拍 @ 80 BPM）；WAV 比 MIDI 长约 2.9 秒
 - `docs/architecture.md` — 模块关系与核心算法
 - `docs/data-model.md` — SongScore 数据结构与字段约定
 - `docs/dependencies.md` — 四类依赖与复现检查
-- `docs/listening-checklist.md` — 三种伴奏的人工试听验收表（待人工）
+- `docs/listening-checklist.md` — 三种伴奏的人工试听验收表
+- `docs/omr.md` — 五线谱图片识别（Audiveris）链路、数据集与限制
+- `docs/jianpu-recognition-design.md` — 简谱识别设计（未实现）
 - `docs/development-log.md` — 开发记录
 - `docs/test-report.md` — 实际执行的测试与验收结果

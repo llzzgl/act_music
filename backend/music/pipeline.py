@@ -534,6 +534,88 @@ def generate_from_musicxml(
     )
 
 
+def generate_from_image(
+    image: str | Path,
+    *,
+    pattern: str = "arpeggio",
+    intro_bars: int = 4,
+    outro_bars: int = 4,
+    render: bool = True,
+    midi_dir: str | Path = DEFAULT_MIDI_DIR,
+    wav_dir: str | Path = DEFAULT_AUDIO_DIR,
+    soundfont: str | None = None,
+    sample_rate: int = DEFAULT_SAMPLE_RATE,
+    gain: float = DEFAULT_GAIN,
+    normalize: bool = True,
+    work_dir: str | Path | None = None,
+    timeout: int = 240,
+    reference: str | Path | None = None,
+) -> ScoreBuildResult:
+    """Score image -> Audiveris -> SongScore -> accompaniment -> MIDI (-> WAV)."""
+    from backend.omr.recognition import RecognitionStatus, recognize_score
+
+    recognition = recognize_score(image, work_dir=work_dir, timeout=timeout)
+    if recognition.status is RecognitionStatus.FAILED or recognition.song_score is None:
+        details = "; ".join(recognition.errors) or "no score was produced"
+        raise ValueError(f"image recognition failed: {details}")
+
+    recognized, repaired = _extend_incomplete_final_bar(recognition.song_score)
+    score = build_score_from_musicxml(
+        recognized,
+        pattern=pattern,
+        intro_bars=intro_bars,
+        outro_bars=outro_bars,
+    )
+    score.metadata["final_bar_repaired"] = repaired
+    score.metadata["source_image"] = str(recognition.source_path)
+    score.metadata["recognition_status"] = recognition.status.value
+    score.metadata["recognition_warnings"] = list(recognition.warnings)
+    score.metadata["recognition"] = recognition.as_dict()
+    if reference is not None:
+        from backend.omr.quality import compare_with_reference
+
+        quality = compare_with_reference(reference, recognized)
+        score.metadata["recognition_quality"] = quality.as_dict()
+        score.metadata["reference_musicxml"] = str(Path(reference).resolve())
+
+    midi_path = Path(midi_dir) / f"{score.song_id}.mid"
+    write_midi(score, midi_path)
+
+    wav_path: Path | None = None
+    if render:
+        wav_path = Path(wav_dir) / f"{score.song_id}.wav"
+        result: RenderResult = render_midi_to_wav(
+            midi_path,
+            wav_path,
+            soundfont=soundfont,
+            sample_rate=sample_rate,
+            gain=gain,
+            normalize=normalize,
+        )
+        verify_expected_duration(result.info, score.duration_seconds, tolerance=1.0)
+
+    return ScoreBuildResult(
+        score=score,
+        midi_path=str(midi_path),
+        wav_path=str(wav_path) if wav_path else None,
+    )
+
+
+def _extend_incomplete_final_bar(score: SongScore) -> tuple[SongScore, bool]:
+    """OMR often drops trailing rests; trust the time signature for the last bar."""
+    if not score.measures:
+        return score, False
+    bar_beats = score.time_signature.bar_beats
+    last = score.measures[-1]
+    if last.duration >= bar_beats - EPS:
+        return score, False
+    repaired_last = replace(last, duration=bar_beats)
+    measures = (*score.measures[:-1], repaired_last)
+    repaired = replace(score, measures=measures)
+    repaired.validate()
+    return repaired, True
+
+
 def summarize(score: SongScore) -> dict[str, Any]:
     """Compact, JSON-friendly description used by the CLI and tests."""
     notes = score.all_notes
