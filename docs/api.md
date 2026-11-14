@@ -13,8 +13,10 @@
 | `backend.music.pipeline.build_score_from_musicxml(parsed, pattern=...)` | 解析结果 + 前奏/尾奏 + 和弦推断 → 可演奏 `SongScore` |
 | `backend.music.pipeline.generate_from_musicxml(path, pattern=..., render=True)` | MusicXML → MIDI（→ WAV）一条龙 |
 | `backend.music.musicxml_parser.parse_musicxml(path)` | MusicXML → `MusicXMLParseResult(song_score, warnings, errors, statistics)` |
-| `backend.music.chord_analysis.infer_chords(score)` | 大调自然音阶和弦推断（首选）；小调抛 `UnsupportedHarmonyError` |
-| `backend.music.chord_analysis.analyze_chords(score, top_k=3)` | 返回 `ChordAnalysis`，每个窗口带 Top-K `ChordCandidate` |
+| `backend.music.chord_analysis.infer_chords(score)` | 调性和弦推断（首选）；支持大调、自然/和声小调、挂留/增三/借用与转调 |
+| `backend.music.chord_analysis.analyze_chords(score, top_k=3)` | 返回 `ChordAnalysis`，每个窗口带 Top-K `ChordCandidate` 与 `key_segments` |
+| `backend.music.key_analysis.detect_key_segments(score)` | 按小节检测调性分段，返回 `KeySegment` 序列（无转调时为空） |
+| `backend.music.key_analysis.detect_key(score)` | 整曲调性估计；写调在接近平局时优先 |
 | `backend.models.chord_event.ChordEvent.manually_edited(**changes)` | 人工修改和弦并锁定（`source="manual"`）；`ArrangementVersion.is_stale()` 判断旧渲染是否过期 |
 | `backend.music.chord_evaluation.evaluate_dataset(dir)` | 标注集评测（Top-1/Top-3/根音/品质/转位） |
 | `backend.evaluation.evaluate_song(score, midi_path=..., wav_path=...)` | 运行结构/MIDI/和声/编曲/音频五组检查，返回 `MusicEvaluationReport` |

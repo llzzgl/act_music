@@ -32,6 +32,8 @@ CHORD_INTERVALS: dict[str, tuple[int, ...]] = {
     "maj7": (0, 4, 7, 11),
     "min7": (0, 3, 7, 10),
     "m7b5": (0, 3, 6, 10),
+    "sus2": (0, 2, 7),
+    "sus4": (0, 5, 7),
 }
 
 #: Degree offsets of the major scale in semitones.
@@ -92,7 +94,7 @@ MODE_SEVENTH_QUALITIES: dict[str, tuple[str | None, ...]] = {
     "harmonic_minor": HARMONIC_MINOR_SEVENTH_QUALITIES,
 }
 
-_CHORD_RE = re.compile(r"^\s*([A-Ga-g])([#b]?)(maj7|m7b5|m7|dim|aug|m|7|)\s*$")
+_CHORD_RE = re.compile(r"^\s*([A-Ga-g])([#b]?)(maj7|m7b5|m7|sus2|sus4|dim|aug|m|7|)\s*$")
 
 _SUFFIX_TO_QUALITY: dict[str, str] = {
     "": "maj",
@@ -103,6 +105,8 @@ _SUFFIX_TO_QUALITY: dict[str, str] = {
     "m7b5": "m7b5",
     "dim": "dim",
     "aug": "aug",
+    "sus2": "sus2",
+    "sus4": "sus4",
 }
 
 

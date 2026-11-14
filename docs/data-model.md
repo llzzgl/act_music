@@ -219,7 +219,8 @@ ChordCandidate(root_pc, quality, score, bass_pc=None, inversion=0, symbol="")
 ChordEvent(root_pc, quality, start_beat, duration, bass_pc=None, inversion=0,
            symbol="", candidates=(), confidence=None,
            source=ChordSource.INFERRED, is_locked=False)
-ChordAnalysis(key_signature, tonal_center, events, warnings=())
+KeySegment(start_beat, duration, tonic, mode, score=0.0)
+ChordAnalysis(key_signature, tonal_center, events, warnings=(), key_segments=())
 ArrangementVersion(version, chords_digest, midi_path, wav_path=None, created_at="")
 ```
 
@@ -229,13 +230,16 @@ ArrangementVersion(version, chords_digest, midi_path, wav_path=None, created_at=
   任何界面都不能把评分显示为概率。
 - `ChordAnalysis.to_chords()` 产出编曲器使用的 `Chord`；`chord_digest(events)` 对
   规范化 JSON 做 SHA-256，`ArrangementVersion.is_stale(digest)` 判断旧 MIDI/WAV 是否过期。
-- 候选包含三和弦与 `maj7`/`min7`/`dom7`/`m7b5`（和声小调 III+、vii°7 暂不支持）。
+- 候选包含三和弦与 `maj7`/`min7`/`dom7`/`m7b5`，以及 `sus2`/`sus4`/`aug`（和声小调 III+、vii°7 暂不支持）。
 - 和弦事件带 `bass_pc` / `inversion`；推断器在大调、自然小调、和声小调内评分，
   每个 root/quality 取低音证据支持的最佳转位，`symbol` 用斜杠形式（如 `C/E`）。
 - `ChordAnalysis.digest` 等于 `chord_digest(events)`；`backend/music/chord_editing.py`
   提供 `manual_edit` / `set_inversion` / `lock_event` / `unlock_event` /
   `restore_auto` / `merge_preserving_locks` / `new_arrangement_version` /
   `stale_versions`。编辑后的 `ChordAnalysis` 可以直接交给
+- `key_segments` 记录按小节检测到的调性分段（`KeySegment`），`modulations` 返回第一段之后的转调；
+  `backend/music/key_analysis.py` 用自然音阶拟合 + 动态规划，转调需要连续两小节支撑，
+  单小节借用和弦不会被误判为转调。
   `pipeline.build_score_from_analysis` 重新编曲；旧 `ArrangementVersion` 会因摘要变化而
   `is_stale()`。
 

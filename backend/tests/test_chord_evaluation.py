@@ -27,7 +27,9 @@ def test_dataset_covers_major_and_minor_keys() -> None:
     assert [annotation.name for annotation in annotations] == [
         "a_minor_progression",
         "c_major7_progression",
+        "c_major_borrowed",
         "c_major_progression",
+        "c_sus",
         "f_major_progression",
         "g7_first_inversion",
         "g_major_cadence",
@@ -35,12 +37,14 @@ def test_dataset_covers_major_and_minor_keys() -> None:
     expected_windows = {
         "a_minor_progression": 4,
         "c_major7_progression": 4,
+        "c_major_borrowed": 4,
         "c_major_progression": 4,
+        "c_sus": 4,
         "f_major_progression": 4,
         "g7_first_inversion": 2,
         "g_major_cadence": 4,
     }
-    assert sum(expected_windows.values()) == 22
+    assert sum(expected_windows.values()) == 30
     for annotation in annotations:
         assert len(annotation.windows) == expected_windows[annotation.name]
         assert annotation.musicxml_path.exists()
@@ -52,12 +56,14 @@ def test_hand_checked_labels_are_met() -> None:
     expected_windows = {
         "a_minor_progression": 4,
         "c_major7_progression": 4,
+        "c_major_borrowed": 4,
         "c_major_progression": 4,
+        "c_sus": 4,
         "f_major_progression": 4,
         "g7_first_inversion": 2,
         "g_major_cadence": 4,
     }
-    assert len(evaluations) == 6
+    assert len(evaluations) == 8
     for evaluation in evaluations:
         assert evaluation.windows == expected_windows[evaluation.name]
         assert evaluation.top1_accuracy == 1.0, format_evaluations((evaluation,))

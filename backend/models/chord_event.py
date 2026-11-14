@@ -128,6 +128,41 @@ class ChordEvent:
 
 
 @dataclass(frozen=True)
+class KeySegment:
+    """A stretch of music analysed in one local key.
+
+    ``tonic`` is a pitch class and ``mode`` is one of the theory modes
+    (``major``, ``natural_minor`` or ``harmonic_minor``).  ``score`` is the
+    correlation value of the winning key profile in ``[-1, 1]``; it is a
+    heuristic, not a probability.
+    """
+
+    start_beat: float
+    duration: float
+    tonic: int
+    mode: str
+    score: float = 0.0
+
+    def __post_init__(self) -> None:
+        if self.start_beat < -EPS:
+            raise ValueError(f"start_beat must be >= 0, got {self.start_beat!r}")
+        if self.duration <= EPS:
+            raise ValueError(f"duration must be > 0, got {self.duration!r}")
+        if not 0 <= self.tonic <= 11:
+            raise ValueError(f"tonic must be 0..11, got {self.tonic!r}")
+        if self.mode not in ("major", "natural_minor", "harmonic_minor"):
+            raise ValueError(f"unsupported mode {self.mode!r}")
+        object.__setattr__(self, "start_beat", float(self.start_beat))
+        object.__setattr__(self, "duration", float(self.duration))
+        object.__setattr__(self, "tonic", int(self.tonic))
+        object.__setattr__(self, "score", float(self.score))
+
+    @property
+    def end_beat(self) -> float:
+        return self.start_beat + self.duration
+
+
+@dataclass(frozen=True)
 class ChordAnalysis:
     """Result of one analysis pass over a score.
 
@@ -135,17 +170,27 @@ class ChordAnalysis:
     analysis (or the user) believes the music centres on.  For many scores they
     coincide, but C major and A minor share a key signature, so they must not be
     conflated.
+
+    ``key_segments`` records local key regions when the analysis detected a
+    modulation; the first segment (if any) starts at beat 0 and the list is
+    contiguous.  An empty tuple means the score was analysed in one global key.
     """
 
     key_signature: str
     tonal_center: str
     events: tuple[ChordEvent, ...]
     warnings: tuple[str, ...] = ()
+    key_segments: tuple[KeySegment, ...] = ()
 
     @property
     def digest(self) -> str:
         """Digest of the current chord decisions, for arrangement staleness."""
         return chord_digest(self.events)
+
+    @property
+    def modulations(self) -> tuple[KeySegment, ...]:
+        """Segments after the first one, i.e. the detected key changes."""
+        return self.key_segments[1:]
 
     def to_chords(self) -> tuple[Chord, ...]:
         return tuple(event.to_chord() for event in self.events)

@@ -6,6 +6,7 @@ from .chord_event import (
     ChordCandidate,
     ChordEvent,
     ChordSource,
+    KeySegment,
     chord_digest,
 )
 from .song_score import (
@@ -50,6 +51,7 @@ __all__ = [
     "ChordEvent",
     "ChordSource",
     "Hand",
+    "KeySegment",
     "KeySignatureEvent",
     "Measure",
     "MusicNote",

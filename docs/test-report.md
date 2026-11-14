@@ -26,16 +26,16 @@ All checks passed!
 [pytest] ok
 ```
 
-共 172 个用例。按文件分布（`pytest --collect-only -q` 汇总）：
+共 184 个用例。按文件分布（`pytest --collect-only -q` 汇总）：
 
 | 测试文件 | 用例数 | 覆盖内容 |
 | --- | --- | --- |
-| test_theory.py | 36 | 音名/八度、大小调音阶、C/F/G/Am 和弦音、和弦符号解析、级数和弦、自然/和声小调、转位与低音、调号数量、非法输入 |
+| test_theory.py | 37 | 音名/八度、大小调音阶、C/F/G/Am 和弦音、和弦符号解析、级数和弦、自然/和声小调、转位与低音、调号数量、非法输入 |
 | test_arranger.py | 15 | 三种伴奏型的起始拍、时值、音区、力度、3/4 拍适配、终止和弦、同音高不重叠 |
 | test_sections.py | 11 | 前奏/尾奏级数、不同调性、0 小节、6/8、非法参数 |
 | test_model_v2.py | 10 | 音符归属字段、TieState、跨小节音符、小节连续性、拍号上限、Tie 合并、跨小节分桶 |
 | test_musicxml_parser.py | 12 | 11 份 fixtures：基础音阶、休止符/附点、升降号、3/4、6/8、大谱表、跨小节 Tie、小调、速度变化、弱起、三连音、缺失文件 |
-| test_chord_analysis.py | 8 | C 大调音阶→C/G、调内候选、自然小调分析、C/E 转位识别、调性解析、级数罗马数字 |
+| test_chord_analysis.py | 11 | C 大调音阶→C/G、调内候选、自然小调分析、C/E 转位识别、调性解析、级数罗马数字 |
 | test_chord_evaluation.py | 7 | 标注集完整性、五项指标 1.00、Top-K 排序、可接受替代答案、窗口数不匹配、和声小调属和弦、miss 输出 |
 | test_musicxml_integration.py | 7 | 前奏/主歌/尾奏包装、速度变化移位、小调编曲、弱起拒绝、人工改和弦重编、MIDI 落盘、多速度 MIDI 回读 |
 | test_tempo_map.py | 6 | 变速点规范化、同拍去重、拍/秒/tick 换算、微秒值、插曲后速度点移位与 MIDI 回读 |
@@ -46,6 +46,7 @@ All checks passed!
 | test_cli.py | 4 | CLI JSON 报告（三种伴奏型）、单伴奏型 + 96 BPM、人类可读输出、非法和弦报错 |
 | test_evaluation.py | 11 | 干净 POC 报告无 FAIL、JSON 序列化、时间轴断裂 FAIL、未配对 MIDI FAIL、速度不匹配 FAIL、错误和弦 WARN、左手越界 WARN、WAV 正常/削波/静音/过短、人工复核标记 |
 | test_chord_editing.py | 8 | 人工改根音/品质、转位切换、锁定/解锁、恢复自动、保留锁定的重新分析、窗口数不匹配、编排版本过期、越界索引 |
+| test_key_analysis.py | 8 | 音级直方图、自然音阶覆盖率、主音强调、调性检测（含写调优先）、借用和弦不转调、转调分段边界 |
 
 阶段一原有 83 个用例在模型 v2 改造后全部保持通过（`test_theory` / `test_arranger` /
 `test_sections` / `test_midi` / `test_audio` / `test_pipeline` / `test_cli`）。
@@ -108,8 +109,8 @@ python -m backend.cli.main `
 - MIDI：2 个乐器轨道（right_hand / left_hand）、480 PPQ、120 BPM。
 - `tempo_changes.musicxml` 集成后 Tempo Map 变为 `[(0,120),(20,60)]`，回读 MIDI 得到
   两个速度标记（10.0 s 处切到 60 BPM），测试已断言。
-- 小调样本：解析成功；`--musicxml a_minor.musicxml` 编曲时返回
-  `Unsupported harmony mode: minor key`，退出码 1。
+- 小调乐谱可以直接解析并编曲：`--musicxml a_minor_progression.musicxml` 生成 12 小节 /
+  28.8 s，WAV 31.649 s，无解析警告。
 - 弱起样本：解析成功；编曲时报
   `pickup or irregular measures are not supported by the arranger yet`，退出码 1。
 
@@ -150,7 +151,7 @@ MIDI 为 type 1、480 PPQ、80 BPM；WAV 比 MIDI 长 2.887 秒，是 SoundFont 
 
 从空目录执行 `uv lock` + `uv sync`：解析 44 个包，创建 `.venv` 并安装成功；
 Python 3.11.18、music21 10.5.2、pretty_midi 0.2.11.post0、mido 1.3.3、
-soundfile 0.14.0（libsndfile 1.2.2）。在该环境中 172 个测试全部通过。
+soundfile 0.14.0（libsndfile 1.2.2）。在该环境中 184 个测试全部通过。
 
 `python tools/check.py --render` 追加一次真实的 MIDI → WAV：
 
@@ -193,8 +194,8 @@ soundfile 0.14.0（libsndfile 1.2.2）。在该环境中 172 个测试全部通�
 | f_major_progression | 4 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
 | g_major_cadence | 4 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
 
-数据集仅 22 个窗口，含七和弦与转位，但仍以分解进行为主，只能防回归，不能代表真实精度。
-A 小调样本用于确认“可解析、编曲明确拒绝”。
+数据集 8 条、30 个窗口，覆盖七和弦、转位、借用与挂留，但仍以分解进行为主，只能防回归，
+不能代表真实精度。
 
 ### 7.5 人工试听
 
@@ -245,7 +246,7 @@ A 小调样本用于确认“可解析、编曲明确拒绝”。
 | 人工改和弦 | `manual_edit` + `build_score_from_analysis` + FluidSynth | 主歌首小节改为 Am，MIDI/WAV 重新生成成功；旧版本按 digest 判为过期 |
 | 锁定与恢复 | `test_chord_editing.py` 8 项 | 全部通过 |
 
-和弦评测集扩充为 6 条（含 A 小调 i–iv–V–i、Cmaj7/Dm7/G7、G7/B）、22 个窗口，五项指标均为 1.00；
+和弦评测集扩充为 8 条（含 A 小调 i–iv–V–i、Cmaj7/Dm7/G7、G7/B、借用 Fm、Csus4/Gsus4）、30 个窗口，五项指标均为 1.00；
 数据集仍然偏简单，不能据此宣称实用精度。
 
 ### P1：七和弦与转位（2026-11-14）
@@ -258,12 +259,26 @@ A 小调样本用于确认“可解析、编曲明确拒绝”。
 | 七和弦编曲 | `--musicxml c_major7_progression.musicxml --pattern block` | 12 小节，MIDI 90 音，WAV 31.695 s、peak 0.89、RMS 0.0772，评价 37 pass / 0 warn |
 
 
-## 9. 未解决问题与技术风险
+### P2：挂留 / 增三 / 借用和弦 / 转调（2026-11-14）
 
-1. **编曲范围受限**：弱起/不规则小节、同曲变拍号、小调只能解析，不能直接编曲；
-   集成层会明确报错，后续阶段扩展。
-2. **和弦推断较简单**：覆盖三和弦与 maj7/min7/dom7/m7b5，未做借用和弦和转调；
-   人工校正已提供 API，尚无 UI。
+| 验收点 | 实际执行 | 结果 |
+| --- | --- | --- |
+| 挂留和弦 | `suspended/c_sus.musicxml` | Csus4 / C / Gsus4 / G，无转调警告 |
+| 增三和弦 | `parse_chord("Caug")`、`CHORD_INTERVALS` | Caug 可解析并按主/中音生成候选 |
+| 借用和弦 | `borrowed/c_major_borrowed.musicxml` | C / Fm / G / C，`key_segments == ()`，未被误判为转调 |
+| 转调分段 | `modulation/c_to_g.musicxml` | 段落 C 0–24 拍、G 24–32 拍；警告 `modulation to G major at beat 24` |
+| 转调编曲与评价 | `--musicxml c_to_g.musicxml --pattern block` | 16 小节，110 音，WAV 41.30 s（38.40 s 乐谱 + 混响尾），评价 37 pass / 0 warn / 0 fail |
+
+转调检测基于按小节的调性动态规划，需要连续两小节自然音支撑；因此单小节借用和弦不会被当作转调，
+而真正的转调会以第一个非自然音所在小节为边界。该规则对“段落结束在属和弦”的进行可能偏保守，
+属于后续需要更难标注集校准的部分。
+
+## 10. 未解决问题与技术风险
+
+1. **编曲范围受限**：弱起/不规则小节、同曲中途变拍号仍不支持；大调、自然小调、和声小调
+   均可解析并编曲，遇到不支持结构时集成层会明确报错。
+2. **和弦推断仍有边界**：覆盖三和弦、sus2/sus4、aug、maj7/min7/dom7/m7b5、同名大小调借用
+   与按小节转调；转调规则保守，人工校正已提供 API，尚无 UI。
 3. **MIDI 时间轴为自研实现**：pretty_midi 私有 API 已移除，改为 mido + `tempo_map`；
    新风险是自研 tick 换算与 mido 版本兼容，需持续用 `tempo_changes` 回读测试覆盖。
 4. **WAV 尾部混响约 2–3 秒**：刻意保留；若需要精确对齐，后续增加可配置裁剪。

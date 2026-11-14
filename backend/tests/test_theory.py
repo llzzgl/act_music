@@ -179,3 +179,16 @@ def test_seventh_chord_inversions_and_slash_symbol() -> None:
     assert chord_bass_pc(0, "maj7", 1) == 4
     assert chord_bass_pc(0, "maj7", 3) == 11
     assert chord_symbol(7, "dom7", 1) == "G7/B"
+
+
+def test_suspended_and_augmented_chords_parse_and_voice() -> None:
+    assert parse_chord("Csus4").quality == "sus4"
+    assert parse_chord("Gsus2").quality == "sus2"
+    assert parse_chord("Caug").quality == "aug"
+
+    assert chord_pitches(0, "sus2", 4) == [60, 62, 67]
+    assert chord_pitches(0, "sus4", 4) == [60, 65, 67]
+    assert chord_pitches(0, "aug", 4) == [60, 64, 68]
+    assert chord_symbol(0, "sus4") == "Csus4"
+    assert chord_symbol(0, "aug") == "Caug"
+

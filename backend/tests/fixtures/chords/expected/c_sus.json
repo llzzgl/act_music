@@ -1,0 +1,11 @@
+{
+  "name": "c_sus",
+  "musicxml": "../suspended/c_sus.musicxml",
+  "key": "C major",
+  "windows": [
+    {"start_beat": 0.0, "duration": 4.0, "root_pc": 0, "quality": "sus4", "bass_pc": 0, "acceptable": [[0, "sus4"]]},
+    {"start_beat": 4.0, "duration": 4.0, "root_pc": 0, "quality": "maj", "bass_pc": 0, "acceptable": [[0, "maj"]]},
+    {"start_beat": 8.0, "duration": 4.0, "root_pc": 7, "quality": "sus4", "bass_pc": 7, "acceptable": [[7, "sus4"]]},
+    {"start_beat": 12.0, "duration": 4.0, "root_pc": 7, "quality": "maj", "bass_pc": 7, "acceptable": [[7, "maj"]]}
+  ]
+}

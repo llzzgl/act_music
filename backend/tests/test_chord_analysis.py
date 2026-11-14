@@ -112,3 +112,48 @@ def test_seventh_chord_first_inversion_follows_the_bass() -> None:
         7, "dom7", 11, 1,
     )
     assert analysis.events[1].symbol == "G7"
+
+
+def test_borrowed_chord_stays_inside_the_key() -> None:
+    score = parse_musicxml(
+        CHORD_FIXTURES / "borrowed" / "c_major_borrowed.musicxml"
+    ).song_score
+    assert score is not None
+
+    result = analyze_chords(score)
+
+    assert [event.symbol for event in result.events] == ["C", "Fm", "G", "C"]
+    assert result.key_segments == ()
+    assert result.warnings == ()
+
+
+def test_suspended_chords_are_selected_when_they_hide_the_third() -> None:
+    score = parse_musicxml(
+        CHORD_FIXTURES / "suspended" / "c_sus.musicxml"
+    ).song_score
+    assert score is not None
+
+    result = analyze_chords(score)
+
+    assert [event.symbol for event in result.events] == [
+        "Csus4", "C", "Gsus4", "G",
+    ]
+    assert result.key_segments == ()
+
+
+def test_modulation_is_reported_with_the_new_key() -> None:
+    score = parse_musicxml(
+        CHORD_FIXTURES / "modulation" / "c_to_g.musicxml"
+    ).song_score
+    assert score is not None
+
+    result = analyze_chords(score)
+
+    assert [event.symbol for event in result.events] == [
+        "C", "F", "G", "C", "G", "C", "D", "G",
+    ]
+    assert [segment.tonic for segment in result.key_segments] == [0, 7]
+    assert result.key_segments[0].start_beat == 0.0
+    assert result.key_segments[1].start_beat == 24.0
+    assert result.warnings == ("modulation to G major at beat 24",)
+
