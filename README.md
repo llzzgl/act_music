@@ -34,7 +34,11 @@
 - 五线谱图片识别（阶段四）：图片预处理 → Audiveris 5.11.0 → MusicXML →
   现有 `SongScore` → 和弦分析 → 伴奏 → MIDI/WAV；与人工参考 MusicXML 对比
   recall / onset / duration / 调性 / 拍号。
-- 192 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
+- 识别质量分级（A/B/C/D）接入统一评价报告：低 recall、缺谱表、结构非法都会
+  `manual_review_required=true`，不再仅凭 Audiveris 退出码判定成功。
+- 独立和弦 Dev/Held-out 评测集（30 乐句 / 124 窗口），转调单独统计
+  precision / recall / 边界误差。
+- 204 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
 
 ## 目录结构
 
@@ -242,7 +246,7 @@ python -m backend.cli.main `
 识别链路与已知限制见 [`docs/omr.md`](docs/omr.md)：Audiveris 5.11.0（AGPL-3.0）以独立 CLI 子进程运行，
 参考真值始终是人工核对的 MusicXML；短小稀疏谱例可能返回 `No system found`，此时不会用猜测结果冒充成功。
 
-统一检查（ruff + compileall + pytest，共 192 个测试）：
+统一检查（ruff + compileall + pytest，共 204 个测试）：
 
 ```powershell
 python tools\check.py
@@ -325,14 +329,19 @@ MIDI 为 48.0 秒（16 小节 × 4 拍 @ 80 BPM）；WAV 比 MIDI 长约 2.9 秒
 - 和弦推断以自然音阶拟合 + 简单评分为主，可返回 Top-K 候选与人工修改/锁定结构，
   但还没有人工校正界面；借用和弦只取同名大小调，转调只按整小节分段，
   七和弦限 `maj7` / `min7` / `dom7` / `m7b5`，增三/挂留只在主音与属音上生成。
-- 和弦评测集只有 8 条、30 个窗口的简单进行，指标不能代表真实乐谱难度。
+- 基础和弦评测集（8 条 / 30 窗口）是简单进行，指标不能代表真实乐谱难度。
+- 新增的 Dev/Held-out 独立评测集（30 乐句 / 124 窗口）显示：单和弦小节 Top-1 0.91，
+  但“每小节两个和弦”按单和弦窗口建模会整体判错（3 个乐句 Top-1 为 0），
+  转调边界还会晚 2 小节；本阶段按约定未修改算法。
 - 三种参考伴奏（block / arpeggio / bass_chord）已由开发者试听，未发现明显问题；
   WAV 也已通过时长、峰值、RMS、削波与 PCM 有效性检查。专业听辨（乐句、声部进行）
   仍待阶段三里程碑复核，见 `docs/listening-checklist.md`。
 - 前奏/尾奏使用固定级数模板（IV–V–I–V / IV–V–I–I），换调会换和弦，但模板本身固定。
 - 五线谱图片识别已接入 Audiveris，但短小稀疏谱例（2–5 个音）会返回
-  `No system found`；大谱表可能漏低音声部。简谱识别目前只有设计文档，没有实现。
-- 尚无 Web 界面；Tone.js 播放属于后续阶段。
+  `No system found`；大谱表可能漏低音声部。10 张图片中 6 张有 MusicXML、
+  5 张能形成可用 SongScore。简谱识别目前只有设计文档，没有实现。
+- 尚无 Web 界面；Tone.js 播放属于后续阶段。Web 工作台的页面/接口/校正边界见
+  `docs/web-workbench-architecture.md`。
 - FluidSynth 渲染使用单 SoundFont 的 program 0；换音色需要另配 SoundFont。
 - WAV 尾部混响约 2–3 秒未裁剪，属于刻意保留的自然尾音。
 
@@ -342,7 +351,9 @@ MIDI 为 48.0 秒（16 小节 × 4 拍 @ 80 BPM）；WAV 比 MIDI 长约 2.9 秒
 - `docs/data-model.md` — SongScore 数据结构与字段约定
 - `docs/dependencies.md` — 四类依赖与复现检查
 - `docs/listening-checklist.md` — 三种伴奏的人工试听验收表
-- `docs/omr.md` — 五线谱图片识别（Audiveris）链路、数据集与限制
+- `docs/omr.md` — 五线谱图片识别（Audiveris）链路、数据集、质量分级与限制
+- `docs/chord-hard-dataset.md` — 独立和弦 Dev/Held-out 评测集与基线指标
+- `docs/web-workbench-architecture.md` — 阶段五 Web 音乐工作台方案
 - `docs/jianpu-recognition-design.md` — 简谱识别设计（未实现）
 - `docs/development-log.md` — 开发记录
 - `docs/test-report.md` — 实际执行的测试与验收结果

@@ -207,3 +207,116 @@ def test_format_report_lists_warnings(clean_score) -> None:
 
     assert "warning" in text
     assert "manual review: recommended" in text
+
+
+def _recognition(
+    score,
+    *,
+    status: str = "ok",
+    quality: dict | None = None,
+    warnings: tuple[str, ...] = (),
+):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        status=SimpleNamespace(value=status),
+        song_score=score,
+        warnings=warnings,
+        errors=(),
+        quality_report=quality,
+    )
+
+
+def _quality(matched: int, reference: int = 8) -> dict:
+    ratio = matched / reference
+    return {
+        "reference_notes": reference,
+        "recognized_notes": reference,
+        "matched": matched,
+        "note_recall": ratio,
+        "onset_accuracy": ratio,
+        "duration_accuracy": ratio,
+        "key_match": True,
+        "time_signature_match": True,
+        "key_reference": "0:major",
+        "key_recognized": "0:major",
+    }
+
+
+def test_recognition_with_missing_notes_requires_manual_review(clean_score) -> None:
+    from backend.evaluation.recognition_validator import assess_recognition
+
+    assessment = assess_recognition(_recognition(clean_score, quality=_quality(7)))
+
+    assert assessment.grade == "B"
+    assert assessment.manual_review_required is True
+    recall = next(check for check in assessment.checks if check.name == "note_recall")
+    assert recall.status is CheckStatus.WARN
+    assert "0.875" in recall.message
+
+
+def test_recognition_with_severe_note_loss_fails(clean_score) -> None:
+    from backend.evaluation.recognition_validator import assess_recognition
+
+    assessment = assess_recognition(_recognition(clean_score, quality=_quality(4)))
+
+    assert assessment.grade == "C"
+    assert assessment.manual_review_required is True
+    assert any(check.status is CheckStatus.FAIL for check in assessment.checks)
+
+
+def test_recognition_failure_is_grade_d(clean_score) -> None:
+    from types import SimpleNamespace
+
+    from backend.evaluation.recognition_validator import assess_recognition
+
+    result = SimpleNamespace(
+        status=SimpleNamespace(value="failed"),
+        song_score=None,
+        warnings=(),
+        errors=("OMR failed",),
+        quality_report=None,
+    )
+
+    assessment = assess_recognition(result)
+
+    assert assessment.grade == "D"
+    assert assessment.manual_review_required is True
+
+
+def test_missing_staff_is_flagged(clean_score) -> None:
+    from types import SimpleNamespace
+
+    from backend.evaluation.recognition_validator import assess_recognition
+
+    fake_score = SimpleNamespace(
+        all_notes=[SimpleNamespace(part_id="P1", staff_id=1)],
+        parts=[SimpleNamespace(part_id="P1", staff_ids=(1, 2))],
+        validate=lambda: None,
+    )
+
+    assessment = assess_recognition(_recognition(fake_score, status="ok"))
+
+    coverage = next(check for check in assessment.checks if check.name == "part_coverage")
+    assert coverage.status is CheckStatus.WARN
+    assert coverage.metrics["missing_staves"] == [2]
+    assert assessment.grade == "B"
+
+
+def test_evaluate_song_adds_recognition_section(clean_score) -> None:
+    report = evaluate_song(clean_score, recognition=_recognition(clean_score, quality=_quality(7)))
+
+    assert len(report.sections) == 6
+    assert report.recognition is not None
+    assert report.recognition_grade == "B"
+    assert report.manual_review_required is True
+    payload = report.as_dict()
+    assert payload["recognition_grade"] == "B"
+    assert payload["recognition_checks"]["status"] == "warn"
+
+
+def test_clean_recognition_is_grade_a(clean_score) -> None:
+    report = evaluate_song(clean_score, recognition=_recognition(clean_score))
+
+    assert report.recognition_grade == "A"
+    assert report.manual_review_required is False

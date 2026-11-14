@@ -184,14 +184,18 @@ MIDI 写入拆成三层，避免依赖 pretty_midi 的私有 API：
 
 ### 4.9 自动质量评价（`backend/evaluation/`）
 
-- 五组独立 validator，均返回 `CheckResult`（`pass` / `warn` / `fail` / `skip`）：
+- 六组独立 validator，均返回 `CheckResult`（`pass` / `warn` / `fail` / `skip`）：
   - `score_validator`：音符时值、时间轴、小节绑定、轨道一致、段落、和弦、Tempo Map、事件。
   - `midi_validator`：Note On/Off 配对、tempo tick 与微秒、拍号/调号、通道与音色、文件长度。
   - `harmony_validator`：强拍和弦音比例、低音与和弦根音、和弦覆盖、显示符号。
   - `arrangement_validator`：左右手音域、低音跳进、音符密度、双手同音、段落、型态音数。
   - `audio_validator`：解码、峰值、削波、DC、采样率、时长、静音比例、首尾空白、跳变。
+  - `recognition_validator`：识别状态、是否有音符、结构有效性、谱表覆盖、与参考的
+    recall / precision / onset / duration、调号/拍号一致性；输出 A/B/C/D 等级。
 - 只有可证明的数据错误用 `FAIL`；音乐合理性问题一律用 `WARN`，避免把经过音、邻音、
   挂留音误判为错误。`manual_review_required` 只表示"建议人工看一下"。
+- 识别质量不再按 Audiveris 退出码判断：`c_major_basic` 有 7/8 音匹配即判 B 级并
+  要求人工复核；无参考时也会用状态、音符证据、结构和谱表覆盖做最低限度分级。
 - `MusicEvaluationReport.as_dict()` 是稳定 JSON；CLI 每次生成后写
   `storage/reports/<song_id>-evaluation.json`，并可用 `--no-evaluate` 关闭。
 - 不使用单一"音乐质量分数"；RMS、削波比例等只描述信号，不描述听感。
@@ -212,8 +216,10 @@ MIDI 写入拆成三层，避免依赖 pretty_midi 的私有 API：
 ## 6. 已知技术风险
 
 - 编曲器暂不支持弱起 / 不规则小节、同曲中途变拍号；解析器可以读，但集成会明确报错。
-- 和弦推断覆盖三和弦与 `maj7`/`min7`/`dom7`/`m7b5`；未做借用和弦、转调与人工校正 UI。
-- 和弦评测集只有 8 条简单进行（30 个窗口），指标存在过拟合样本难度的风险。
+- 和弦推断覆盖三和弦与 `maj7`/`min7`/`dom7`/`m7b5`、借用、离调与按小节转调；
+  硬评测集显示“每小节两个和弦”需要窗口切分，当前单和弦窗口会整体判错。
+- 基础和弦评测集只有 8 条简单进行（30 个窗口）；另设 30 乐句 / 124 窗口的
+  Dev/Held-out 集，但样本仍偏合成，不能替代真实乐谱抽检。
 - 项目开发者已试听三份参考伴奏并未发现明显问题；专业抽检（和弦、低音、声部）仍待完成。
   自动化检查只能证明数据与信号有效，不能证明音乐好听。
 - 依赖复现有三条路径（uv / conda / 离线 wheel），路径越多越需要 `tools/check.py`

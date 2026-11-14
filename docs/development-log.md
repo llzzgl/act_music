@@ -405,3 +405,40 @@ P0/P1 的和弦模型只处理“单一调性 + 调内和弦”。真实乐谱�
 - 简谱识别只交付设计文档 `docs/jianpu-recognition-design.md`，未实现。
 - 未完成：更难的 20–30 条和弦/转调评测集；Audiveris AGPL 商业化合规评估；
   识别结果人工校正界面。
+
+
+## 2026-11-14 阶段四点一：识别质量分级与独立和弦评测集
+
+**背景**：阶段四 PoC 的 `c_major_basic` 有 7/8 音匹配（recall 0.875），但自动评价仍是
+0 warning、`manual_review_required=false`，容易把“识别有偏差”误当成“可以放心生成”。
+
+**完成内容**：
+
+1. 新增 `backend/evaluation/recognition_validator.py`：把识别状态、音符证据、结构有效性、
+   谱表覆盖、recall / precision / onset / duration、调号与拍号接入统一评价报告；
+   分级 A（直接生成）/ B（需复核）/ C（先校正）/ D（重新上传），
+   `manual_review_required = grade != "A"`。
+2. `MusicEvaluationReport` 增加 `recognition` section 与 `recognition_grade`；
+   `evaluate_song(..., recognition=...)` 自动汇总。CLI 的图片报告输出 `grade` /
+   `recognition_checks` / `manual_review_required`。
+3. 大谱表低音丢失归因：`tools/diagnose_grand_staff.py` 证明 Audiveris 输出的 `.mxl`
+   只有 6 个高音谱表音、没有 `<staves>` 与低音内容；本项目解析器对参考 MusicXML
+   仍能解析 8 个音并保留 staff 1/2。结论为 OMR 阶段丢失，未改声部合并逻辑。
+4. 稀疏谱例受控实验：`tools/omr_experiments.py` 对 4 张失败图片各做 5 个变体
+   （原图、2× 放大、紧裁切、谱表带裁切、灰度+1° 纠偏），20/20 仍为 `No system found`，
+   判定为 Audiveris 5.11.0 引擎限制，不继续叠加图像增强。
+5. 独立和弦 Dev/Held-out 数据集：`tools/build_chord_dataset.py` 生成 20 + 10 个乐句、
+   124 个窗口（柱式、琶音、经过音、小调/和声小调、借用、副属、七和弦、转位、
+   每小节两个和弦、不完整和弦、转调），按乐句拆分；`tools/evaluate_hard_chords.py`
+   输出 Top-1 / Top-3 / root / quality / inversion 与转调 precision / recall / 边界误差。
+   基线：Dev Top-1 0.912、Held-out 0.909、Top-3 1.000；转调 recall 1.0、precision 1.0、
+   边界晚 2 小节；每小节两个和弦是主要失败场景。**未修改和弦算法**。
+6. 文档：`docs/omr.md` 增加识别质量表、分级、大谱表归因与实验结论；
+   新增 `docs/chord-hard-dataset.md`、`docs/web-workbench-architecture.md`；
+   README、api、data-model、test-report 同步。
+
+**测试**：`pytest` 204 passed；`ruff check backend tools` 0；`tools/check.py --render` 通过。
+图片端到端：10 小节、86 音符、WAV 4,038,700 B；识别等级 B、5 warning、需人工复核。
+
+**未解决**：每小节两个和弦需要窗口切分；转调边界保守；OMR 稀疏谱例与低音丢失属引擎限制；
+识别校正 UI 在阶段五实现。

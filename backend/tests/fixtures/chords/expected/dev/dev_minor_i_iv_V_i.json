@@ -1,0 +1,59 @@
+{
+  "name": "dev_minor_i_iv_V_i",
+  "musicxml": "../../dev/dev_minor_i_iv_V_i.musicxml",
+  "key": "A minor",
+  "windows": [
+    {
+      "start_beat": 0.0,
+      "duration": 4.0,
+      "root_pc": 9,
+      "quality": "min",
+      "bass_pc": 9,
+      "acceptable": [
+        [
+          9,
+          "min"
+        ]
+      ]
+    },
+    {
+      "start_beat": 4.0,
+      "duration": 4.0,
+      "root_pc": 2,
+      "quality": "min",
+      "bass_pc": 2,
+      "acceptable": [
+        [
+          2,
+          "min"
+        ]
+      ]
+    },
+    {
+      "start_beat": 8.0,
+      "duration": 4.0,
+      "root_pc": 4,
+      "quality": "maj",
+      "bass_pc": 4,
+      "acceptable": [
+        [
+          4,
+          "maj"
+        ]
+      ]
+    },
+    {
+      "start_beat": 12.0,
+      "duration": 4.0,
+      "root_pc": 9,
+      "quality": "min",
+      "bass_pc": 9,
+      "acceptable": [
+        [
+          9,
+          "min"
+        ]
+      ]
+    }
+  ]
+}

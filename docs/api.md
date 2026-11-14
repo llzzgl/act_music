@@ -59,6 +59,7 @@
 | `backend.omr.prepare_image(source, out_dir, *, dpi=300, max_pages=6) -> PreparedImage` | 图片/PDF 逐页预处理 |
 | `backend.omr.run_batch(image, output_dir, *, timeout=240) -> AudiverisRun` | 调用 Audiveris CLI |
 | `backend.omr.compare_with_reference(reference_musicxml, recognized) -> RecognitionQuality` | 与人工参考对比 |
+| `backend.evaluation.assess_recognition(result) -> RecognitionAssessment` | 识别质量检查与 A/B/C/D 分级 |
 | `backend.music.pipeline.generate_from_image(image, *, pattern, intro_bars, outro_bars, render=True, ..., reference=None)` | 图片 → 伴奏 → MIDI/WAV |
 | `python -m backend.cli.main --image <path> [--reference <musicxml>]` | 命令行入口 |
 
@@ -68,10 +69,22 @@
 {
   "generator": "image-recognition",
   "source": "D:\\...\\c_major_basic-p1.png",
-  "recognition": {"status": "partial", "engine": "audiveris", "engine_version": "5.11.0", "mxl_path": "..."},
-  "recognition_quality": {"note_recall": 0.875, "onset_accuracy": 0.875, "key_match": true},
+  "recognition": {
+    "status": "partial",
+    "engine": "audiveris",
+    "engine_version": "5.11.0",
+    "mxl_path": "...",
+    "grade": "B",
+    "manual_review_required": true,
+    "quality_report": {"note_recall": 0.875, "note_precision": 0.875, "onset_accuracy": 0.875,
+                       "duration_accuracy": 0.875, "part_coverage": 1.0, "structural_validity": true}
+  },
+  "recognition_grade": "B",
   "results": []
 }
 ```
 
-`recognition_quality` 只在传入 `--reference` 时出现；它不参与编曲决策。
+`recognition_quality` 只在传入 `--reference` 时出现。即使没有参考，`recognition_status` /
+`note_evidence` / `structural_validity` / `part_coverage` 仍会参与分级；
+`manual_review_required = grade != "A"`，并写入 `MusicEvaluationReport.recognition_checks`。
+分级只影响“是否需要人工校正”，不改变编曲算法本身。

@@ -1,0 +1,59 @@
+{
+  "name": "held_minor_harmonic",
+  "musicxml": "../../heldout/held_minor_harmonic.musicxml",
+  "key": "E minor",
+  "windows": [
+    {
+      "start_beat": 0.0,
+      "duration": 4.0,
+      "root_pc": 4,
+      "quality": "min",
+      "bass_pc": 4,
+      "acceptable": [
+        [
+          4,
+          "min"
+        ]
+      ]
+    },
+    {
+      "start_beat": 4.0,
+      "duration": 4.0,
+      "root_pc": 11,
+      "quality": "maj",
+      "bass_pc": 11,
+      "acceptable": [
+        [
+          11,
+          "maj"
+        ]
+      ]
+    },
+    {
+      "start_beat": 8.0,
+      "duration": 4.0,
+      "root_pc": 4,
+      "quality": "min",
+      "bass_pc": 4,
+      "acceptable": [
+        [
+          4,
+          "min"
+        ]
+      ]
+    },
+    {
+      "start_beat": 12.0,
+      "duration": 4.0,
+      "root_pc": 9,
+      "quality": "min",
+      "bass_pc": 9,
+      "acceptable": [
+        [
+          9,
+          "min"
+        ]
+      ]
+    }
+  ]
+}

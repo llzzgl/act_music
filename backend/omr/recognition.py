@@ -43,6 +43,10 @@ class ScoreRecognitionResult:
     warnings: tuple[str, ...] = ()
     errors: tuple[str, ...] = ()
     metadata: dict[str, object] = field(default_factory=dict)
+    statistics: dict[str, object] = field(default_factory=dict)
+    quality_report: dict[str, object] | None = None
+    manual_review_required: bool = False
+    grade: str | None = None
 
     @property
     def ok(self) -> bool:
@@ -61,6 +65,10 @@ class ScoreRecognitionResult:
             "warnings": list(self.warnings),
             "errors": list(self.errors),
             "metadata": dict(self.metadata),
+            "statistics": dict(self.statistics),
+            "quality_report": dict(self.quality_report) if self.quality_report else None,
+            "manual_review_required": self.manual_review_required,
+            "grade": self.grade,
             "score": {
                 "song_id": self.song_score.song_id,
                 "key": self.song_score.key,
@@ -185,7 +193,22 @@ def recognize_score(
         warnings=tuple(warnings),
         errors=tuple(errors),
         metadata=metadata,
+        statistics=_statistics(score),
     )
+
+
+def _statistics(score: SongScore | None) -> dict[str, object]:
+    if score is None:
+        return {}
+    staves = sorted({(note.part_id, int(note.staff_id)) for note in score.all_notes})
+    return {
+        "parts": len(score.parts),
+        "staves": [f"{part}:{staff}" for part, staff in staves],
+        "measures": len(score.measures),
+        "notes": len(score.notes),
+        "rests": len(score.rests),
+        "duration_beats": score.total_beats,
+    }
 
 
 def _failed(source: Path, stage: str, message: str, work: Path) -> ScoreRecognitionResult:

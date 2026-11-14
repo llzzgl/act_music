@@ -566,17 +566,33 @@ def generate_from_image(
         intro_bars=intro_bars,
         outro_bars=outro_bars,
     )
+    quality_payload: dict[str, object] | None = None
+    if reference is not None:
+        from backend.omr.quality import compare_with_reference
+
+        quality = compare_with_reference(reference, recognized)
+        quality_payload = quality.as_dict()
+        score.metadata["recognition_quality"] = quality_payload
+        score.metadata["reference_musicxml"] = str(Path(reference).resolve())
+
+    from backend.evaluation.recognition_validator import assess_recognition
+
+    recognition = replace(recognition, quality_report=quality_payload)
+    assessment = assess_recognition(recognition)
+    recognition = replace(
+        recognition,
+        quality_report=assessment.quality_report,
+        manual_review_required=assessment.manual_review_required,
+        grade=assessment.grade,
+    )
     score.metadata["final_bar_repaired"] = repaired
     score.metadata["source_image"] = str(recognition.source_path)
     score.metadata["recognition_status"] = recognition.status.value
     score.metadata["recognition_warnings"] = list(recognition.warnings)
     score.metadata["recognition"] = recognition.as_dict()
-    if reference is not None:
-        from backend.omr.quality import compare_with_reference
-
-        quality = compare_with_reference(reference, recognized)
-        score.metadata["recognition_quality"] = quality.as_dict()
-        score.metadata["reference_musicxml"] = str(Path(reference).resolve())
+    score.metadata["recognition_result"] = recognition
+    score.metadata["recognition_grade"] = assessment.grade
+    score.metadata["recognition_checks"] = [check.as_dict() for check in assessment.checks]
 
     midi_path = Path(midi_dir) / f"{score.song_id}.mid"
     write_midi(score, midi_path)

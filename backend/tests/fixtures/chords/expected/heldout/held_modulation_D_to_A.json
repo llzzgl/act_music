@@ -1,0 +1,113 @@
+{
+  "name": "held_modulation_D_to_A",
+  "musicxml": "../../heldout/held_modulation_D_to_A.musicxml",
+  "key": "D major",
+  "windows": [
+    {
+      "start_beat": 0.0,
+      "duration": 4.0,
+      "root_pc": 2,
+      "quality": "maj",
+      "bass_pc": 2,
+      "acceptable": [
+        [
+          2,
+          "maj"
+        ]
+      ]
+    },
+    {
+      "start_beat": 4.0,
+      "duration": 4.0,
+      "root_pc": 7,
+      "quality": "maj",
+      "bass_pc": 7,
+      "acceptable": [
+        [
+          7,
+          "maj"
+        ]
+      ]
+    },
+    {
+      "start_beat": 8.0,
+      "duration": 4.0,
+      "root_pc": 9,
+      "quality": "maj",
+      "bass_pc": 9,
+      "acceptable": [
+        [
+          9,
+          "maj"
+        ]
+      ]
+    },
+    {
+      "start_beat": 12.0,
+      "duration": 4.0,
+      "root_pc": 2,
+      "quality": "maj",
+      "bass_pc": 2,
+      "acceptable": [
+        [
+          2,
+          "maj"
+        ]
+      ]
+    },
+    {
+      "start_beat": 16.0,
+      "duration": 4.0,
+      "root_pc": 9,
+      "quality": "maj",
+      "bass_pc": 9,
+      "acceptable": [
+        [
+          9,
+          "maj"
+        ]
+      ]
+    },
+    {
+      "start_beat": 20.0,
+      "duration": 4.0,
+      "root_pc": 2,
+      "quality": "maj",
+      "bass_pc": 2,
+      "acceptable": [
+        [
+          2,
+          "maj"
+        ]
+      ]
+    },
+    {
+      "start_beat": 24.0,
+      "duration": 4.0,
+      "root_pc": 4,
+      "quality": "maj",
+      "bass_pc": 4,
+      "acceptable": [
+        [
+          4,
+          "maj"
+        ]
+      ]
+    },
+    {
+      "start_beat": 28.0,
+      "duration": 4.0,
+      "root_pc": 9,
+      "quality": "maj",
+      "bass_pc": 9,
+      "acceptable": [
+        [
+          9,
+          "maj"
+        ]
+      ]
+    }
+  ],
+  "key_change_bar": 5,
+  "key_after": "A major"
+}

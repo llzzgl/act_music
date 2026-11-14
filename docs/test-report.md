@@ -26,7 +26,7 @@ All checks passed!
 [pytest] ok
 ```
 
-共 192 个用例。按文件分布（`pytest --collect-only -q` 汇总）：
+共 204 个用例。按文件分布（`pytest --collect-only -q` 汇总）：
 
 | 测试文件 | 用例数 | 覆盖内容 |
 | --- | --- | --- |
@@ -44,10 +44,11 @@ All checks passed!
 | test_audio.py | 9 | FluidSynth/SoundFont 存在性、WAV 头与 PCM 数据、静音/截断拒绝、归一化峰值 |
 | test_pipeline.py | 16 | 16 小节结构、段落边界、力度分层、和弦进行、终止和弦、3/4 拍、无前奏/尾奏、MIDI 输出 |
 | test_cli.py | 4 | CLI JSON 报告（三种伴奏型）、单伴奏型 + 96 BPM、人类可读输出、非法和弦报错 |
-| test_evaluation.py | 11 | 干净 POC 报告无 FAIL、JSON 序列化、时间轴断裂 FAIL、未配对 MIDI FAIL、速度不匹配 FAIL、错误和弦 WARN、左手越界 WARN、WAV 正常/削波/静音/过短、人工复核标记 |
+| test_evaluation.py | 17 | 干净 POC 报告无 FAIL、JSON 序列化、时间轴断裂 FAIL、未配对 MIDI FAIL、速度不匹配 FAIL、错误和弦 WARN、左手越界 WARN、WAV 正常/削波/静音/过短、人工复核标记、识别质量 A/B/C/D 分级与缺谱表提示 |
 | test_chord_editing.py | 8 | 人工改根音/品质、转位切换、锁定/解锁、恢复自动、保留锁定的重新分析、窗口数不匹配、编排版本过期、越界索引 |
 | test_key_analysis.py | 8 | 音级直方图、自然音阶覆盖率、主音强调、调性检测（含写调优先）、借用和弦不转调、转调分段边界 |
 | test_omr.py | 8 | 图片预处理（页数/放大/非法类型/空白页）、Audiveris 识别干净单谱表、与人工参考的音符/拍位/调性对比、缺失与多余音、图片→MIDI 集成与末小节补齐 |
+| test_chord_dataset.py | 6 | Dev/Held-out 规模（20+10 乐句）、窗口总数 100–150、每份 MusicXML 可解析且窗口数=小节数、转调短语标注存在 |
 
 阶段一原有 83 个用例在模型 v2 改造后全部保持通过（`test_theory` / `test_arranger` /
 `test_sections` / `test_midi` / `test_audio` / `test_pipeline` / `test_cli`）。
@@ -329,7 +330,8 @@ python -m backend.cli.main --image backend\tests\fixtures\score_images\c_major_b
 - 和弦：`F G C G C G F G C C`；
 - MIDI：2 轨、86 音符、20.00 s；
 - WAV：4,038,700 字节、44.1 kHz、峰值 0.890；
-- 自动评价：37 pass / 0 warn / 0 fail / 1 skip，`manual_review_required = false`；
+- 识别质量：`note_recall = 0.875`、onset / duration 0.875、调性与拍号一致，等级 **B**；
+- 自动评价：31 pass / 5 warn / 0 fail / 2 skip，`manual_review_required = true`；
 - `final_bar_repaired = true`（Audiveris 丢掉第二小节尾部 1 拍休止）。
 
 ### 9.5 阶段四验收对照
@@ -341,15 +343,29 @@ python -m backend.cli.main --image backend\tests\fixtures\score_images\c_major_b
 | SongScore → 伴奏 → MIDI | `generate_from_image` | ✅ 86 音符 |
 | 渲染 WAV | FluidSynth CLI | ✅ 20.9 s、peak 0.890 |
 | 与人工参考对比 | `compare_with_reference` | ✅ recall 0.875 |
-| 输出质量报告 | `storage/reports/...-evaluation.json` | ✅ 37 pass / 0 warn |
+| 输出质量报告 | `storage/reports/...-evaluation.json` | ✅ B 级、5 warning、需人工复核 |
 | 失败可定位 | `No system found` + 日志 | ✅ 4 例，未伪装成功 |
+
+### 9.6 阶段四点一：识别质量分级与硬和弦集
+
+| 验收点 | 证据 | 结果 |
+| --- | --- | --- |
+| OMR 质量进入统一报告 | `recognition_validator.assess_recognition` + `evaluate_song(recognition=...)` | ✅ 6 个 section |
+| 0.875 recall 不再“零警告” | `c_major_basic` → B 级、5 warning、`manual_review_required=true` | ✅ |
+| 低质量触发校正 | `test_evaluation.py`：recall 0.5 → C/FAIL；失败 → D | ✅ |
+| 大谱表低音丢失归因 | `tools/diagnose_grand_staff.py`：Audiveris `.mxl` 只有 6 个高音音、无低音谱表 | ✅ OMR 阶段，非解析器 |
+| 4 张失败图受控实验 | `tools/omr_experiments.py`：4×5 变体全部 `No system found` | ✅ 引擎限制 |
+| 硬和弦 Dev/Held-out | 20 + 10 乐句、124 窗口、按乐句拆分 | ✅ |
+| 和弦基线 | Dev Top-1 0.912；Held-out 0.909；Top-3 1.000；转调 recall/precision 1.0、边界晚 2 小节 | ✅ 已记录 |
+| 不改算法 | 仅新增数据与评测；`chord_analysis.py` 未改动 | ✅ |
 
 ## 10. 未解决问题与技术风险
 
 1. **编曲范围受限**：弱起/不规则小节、同曲中途变拍号仍不支持；大调、自然小调、和声小调
    均可解析并编曲，遇到不支持结构时集成层会明确报错。
 2. **和弦推断仍有边界**：覆盖三和弦、sus2/sus4、aug、maj7/min7/dom7/m7b5、同名大小调借用
-   与按小节转调；转调规则保守，人工校正已提供 API，尚无 UI。
+   与按小节转调；转调规则保守，人工校正已提供 API，尚无 UI。硬评测集暴露
+   “每小节两个和弦”按单窗口建模会整体判错，需要后续引入窗口切分。
 3. **MIDI 时间轴为自研实现**：pretty_midi 私有 API 已移除，改为 mido + `tempo_map`；
    新风险是自研 tick 换算与 mido 版本兼容，需持续用 `tempo_changes` 回读测试覆盖。
 4. **WAV 尾部混响约 2–3 秒**：刻意保留；若需要精确对齐，后续增加可配置裁剪。
@@ -363,3 +379,8 @@ python -m backend.cli.main --image backend\tests\fixtures\score_images\c_major_b
    CLI，避免运行时依赖 DLL 搜索路径。
 8. **专业抽检未完成**：项目开发者已试听三份参考 WAV 并未发现明显问题；和弦、低音进行、
    声部安排是否专业合理，仍需一位懂钢琴/编曲的人做一次集中抽检。
+9. **OMR 边界**：6/10 图片产出 MusicXML、5/10 可形成 SongScore；短小稀疏谱例
+   `No system found` 经 20 次变体实验仍无改善，归类为引擎限制；大谱表低音丢失在
+   Audiveris 导出阶段，需等引擎升级或换 OMR 才能根治。
+10. **识别校正 UI 未实现**：阶段五点一才进入 Web 工作台；当前只能通过 JSON/MusicXML
+    人工修改，`ScoreRecognitionResult` 已带 `manual_review_required` 与分级。

@@ -380,7 +380,8 @@ def _notes_and_rests(
 
             if isinstance(element, m21chord.Chord):
                 pitches = [int(pitch.midi) for pitch in element.pitches]
-                ties = list(element.ties) if element.ties else [None] * len(pitches)
+                # music21 10 exposes per-pitch ties on chord members, not on the chord.
+                ties = [member.tie for member in element.notes]
             else:
                 pitches = [int(element.pitch.midi)]
                 ties = [element.tie]

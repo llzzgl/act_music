@@ -1,0 +1,59 @@
+{
+  "name": "held_minor_natural",
+  "musicxml": "../../heldout/held_minor_natural.musicxml",
+  "key": "B minor",
+  "windows": [
+    {
+      "start_beat": 0.0,
+      "duration": 4.0,
+      "root_pc": 11,
+      "quality": "min",
+      "bass_pc": 11,
+      "acceptable": [
+        [
+          11,
+          "min"
+        ]
+      ]
+    },
+    {
+      "start_beat": 4.0,
+      "duration": 4.0,
+      "root_pc": 9,
+      "quality": "maj",
+      "bass_pc": 9,
+      "acceptable": [
+        [
+          9,
+          "maj"
+        ]
+      ]
+    },
+    {
+      "start_beat": 8.0,
+      "duration": 4.0,
+      "root_pc": 7,
+      "quality": "maj",
+      "bass_pc": 7,
+      "acceptable": [
+        [
+          7,
+          "maj"
+        ]
+      ]
+    },
+    {
+      "start_beat": 12.0,
+      "duration": 4.0,
+      "root_pc": 6,
+      "quality": "min",
+      "bass_pc": 6,
+      "acceptable": [
+        [
+          6,
+          "min"
+        ]
+      ]
+    }
+  ]
+}

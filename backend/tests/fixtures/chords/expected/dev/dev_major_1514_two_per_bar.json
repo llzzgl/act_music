@@ -1,0 +1,75 @@
+{
+  "name": "dev_major_1514_two_per_bar",
+  "musicxml": "../../dev/dev_major_1514_two_per_bar.musicxml",
+  "key": "C major",
+  "windows": [
+    {
+      "start_beat": 0.0,
+      "duration": 4.0,
+      "root_pc": 0,
+      "quality": "maj",
+      "bass_pc": 0,
+      "acceptable": [
+        [
+          0,
+          "maj"
+        ],
+        [
+          5,
+          "maj"
+        ]
+      ]
+    },
+    {
+      "start_beat": 4.0,
+      "duration": 4.0,
+      "root_pc": 0,
+      "quality": "maj",
+      "bass_pc": 0,
+      "acceptable": [
+        [
+          0,
+          "maj"
+        ],
+        [
+          7,
+          "maj"
+        ]
+      ]
+    },
+    {
+      "start_beat": 8.0,
+      "duration": 4.0,
+      "root_pc": 9,
+      "quality": "min",
+      "bass_pc": 9,
+      "acceptable": [
+        [
+          9,
+          "min"
+        ],
+        [
+          5,
+          "maj"
+        ]
+      ]
+    },
+    {
+      "start_beat": 12.0,
+      "duration": 4.0,
+      "root_pc": 7,
+      "quality": "maj",
+      "bass_pc": 7,
+      "acceptable": [
+        [
+          7,
+          "maj"
+        ],
+        [
+          0,
+          "maj"
+        ]
+      ]
+    }
+  ]
+}

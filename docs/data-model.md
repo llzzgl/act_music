@@ -306,6 +306,10 @@ ScoreRecognitionResult(
     output_files,      # .omr / 日志等全部产物
     warnings, errors,
     metadata,          # 各阶段耗时、命令、统计
+    statistics,        # parts / staves / measures / notes / rests / duration_beats
+    quality_report,    # 与参考对比的 6 项指标（可省略）
+    manual_review_required,  # 由分级决定
+    grade,             # "A" | "B" | "C" | "D"
 )
 
 RecognitionQuality(
@@ -315,11 +319,23 @@ RecognitionQuality(
     key_reference, key_recognized,
     time_signature_reference, time_signature_recognized,
 )
+
+RecognitionAssessment(
+    grade,                   # A 高置信 / B 需复核 / C 先校正 / D 重新上传
+    manual_review_required,  # grade != "A"
+    checks,                  # CheckResult 列表，进入 MusicEvaluationReport.recognition
+    quality_report,          # 写入 ScoreRecognitionResult 的紧凑指标
+    messages,
+)
 ```
 
 - `status` 只在 OMR 无输出、解析失败或存在错误时为 `failed`；有警告（缺调号/缺速度、
   忽略装饰音、未匹配 Tie）时为 `partial`，便于调用方区分“可用但有风险”。
 - `RecognitionQuality` 的 `note_recall` / `onset_accuracy` / `duration_accuracy`
-  只用于与人工参考对比，不进入伴奏生成。
+  用于对比与分级；它们决定 `manual_review_required`，但不会自动改写乐谱。
+- `assess_recognition` 的检查项：`recognition_status`、`note_evidence`、
+  `structural_validity`、`part_coverage`、`note_recall`、`note_precision`、
+  `onset_accuracy`、`duration_accuracy`、`key_signature`、`time_signature`。
+  任一 FAIL → C（无乐谱为 D），任一 WARN → B，全部通过 → A。
 - 识别结果不改变 `SongScore` 的既有约定：仍然使用绝对拍位、MIDI 音高、
   `part_id` / `staff_id` / `voice_id` / `tie`。

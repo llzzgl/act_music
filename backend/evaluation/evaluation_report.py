@@ -105,10 +105,15 @@ class MusicEvaluationReport:
     harmony: CheckSection
     arrangement: CheckSection
     audio: CheckSection
+    recognition: CheckSection | None = None
+    recognition_grade: str | None = None
 
     @property
     def sections(self) -> tuple[CheckSection, ...]:
-        return (self.structure, self.midi, self.harmony, self.arrangement, self.audio)
+        sections = (self.structure, self.midi, self.harmony, self.arrangement, self.audio)
+        if self.recognition is not None:
+            return (*sections, self.recognition)
+        return sections
 
     @property
     def totals(self) -> dict[str, int]:
@@ -155,7 +160,7 @@ class MusicEvaluationReport:
 
     def as_dict(self) -> dict[str, Any]:
         totals = self.totals
-        return {
+        payload: dict[str, Any] = {
             "song_id": self.song_id,
             "title": self.title,
             "pattern": self.pattern,
@@ -174,6 +179,10 @@ class MusicEvaluationReport:
             "warnings": list(self.warnings),
             "manual_review_required": self.manual_review_required,
         }
+        if self.recognition is not None:
+            payload["recognition_checks"] = self.recognition.as_dict()
+            payload["recognition_grade"] = self.recognition_grade
+        return payload
 
 
 Validator = Callable[..., list[CheckResult]]
@@ -198,11 +207,15 @@ def evaluate_song(
     *,
     midi_path: str | None = None,
     wav_path: str | None = None,
+    recognition: Any | None = None,
 ) -> MusicEvaluationReport:
     """Run every automated validator and assemble one report.
 
     MIDI and audio sections become ``skip`` when the corresponding file was not
     produced (e.g. ``--no-render``), so a data-only run still yields a report.
+    When ``recognition`` (a :class:`ScoreRecognitionResult`) is given, its
+    quality evidence becomes an extra ``recognition`` section and decides the
+    A/B/C/D routing grade.
     """
     # Imported lazily so every validator can import the report vocabulary
     # without a circular import at module load time.
@@ -211,6 +224,7 @@ def evaluate_song(
         audio_validator,
         harmony_validator,
         midi_validator,
+        recognition_validator,
         score_validator,
     )
 
@@ -246,6 +260,12 @@ def evaluate_song(
             ),
         )
     )
+    recognition_section: CheckSection | None = None
+    recognition_grade: str | None = None
+    if recognition is not None:
+        assessment = recognition_validator.assess_recognition(recognition)
+        recognition_section = CheckSection("recognition", assessment.checks)
+        recognition_grade = assessment.grade
 
     return MusicEvaluationReport(
         song_id=score.song_id,
@@ -256,6 +276,8 @@ def evaluate_song(
         harmony=harmony,
         arrangement=arrangement,
         audio=audio,
+        recognition=recognition_section,
+        recognition_grade=recognition_grade,
     )
 
 

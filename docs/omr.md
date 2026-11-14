@@ -84,20 +84,47 @@ python tools\engrave_fixtures.py
 
 ## 3. 识别结果
 
-| 图片 | 结果 | 说明 |
-| --- | --- | --- |
-| `c_major_basic` | ✅ 识别成功 | 8 个音高全部正确；末尾三个四分音符被写成 2/3 拍 |
-| `rests_dotted` | ✅ 识别成功 | — |
-| `accidentals` | ✅ 识别成功 | — |
-| `time_6_8` | ✅ 识别成功 | — |
-| `triplets` | ✅ 识别成功 | — |
-| `grand_staff` | ✅ 识别成功 | 合并为单 Part；低音声部有遗漏（8→6 音） |
-| `a_minor` | ❌ `No system found` | 音符过少，Audiveris 未建立谱系统 |
-| `time_3_4` | ❌ `No system found` | 同上 |
-| `tie_across_bar` | ❌ `No system found` | 同上 |
-| `c_over_e` | ❌ `No system found` | 同上 |
+| 图片 | Audiveris | 可用 SongScore | 说明 |
+| --- | --- | --- | --- |
+| `c_major_basic` | ✅ | ✅ | 8 个音高全部正确；末尾三个四分音符被写成 2/3 拍 |
+| `rests_dotted` | ✅ | ✅ | 4 个参考音只识别出 3 个，八分音符时值有偏差 |
+| `accidentals` | ✅ | ✅ | 8/8，完全一致 |
+| `time_6_8` | ✅ | ✅ | 8/8，完全一致 |
+| `triplets` | ✅ | ❌ 解析拒绝 | Audiveris 写成第 1 小节 4.5 拍，超出 4/4，解析器按数据模型拒绝 |
+| `grand_staff` | ✅ | ⚠️ 部分 | 合并为单 Part `Voice`；低音声部整条丢失（8→6 音） |
+| `a_minor` | ❌ `No system found` | — | 稀疏短谱例 |
+| `time_3_4` | ❌ `No system found` | — | 稀疏短谱例 |
+| `tie_across_bar` | ❌ `No system found` | — | 稀疏短谱例 |
+| `c_over_e` | ❌ `No system found` | — | 稀疏短谱例 |
 
-失败原因已定位到 Audiveris 的 `PeakGraph.buildSystems`：`ClustersRetriever` 能找到 1 个五线谱簇（`sizes [5]`），但没有足够的符干/小节线峰值形成 system。对比实验（2 倍放大、RGB、二值化、白边、去标题、加粗五线、加终止小节线、加宽页宽、400 dpi）均无效；而把 a 小调小节复制成 4 小节后可以识别。**结论：短小、稀疏的谱例是当前 OMR 的已知限制**，不修改参考真值去迁就引擎。
+因此当前应表述为：**6/10 张图片有 MusicXML 输出，5/10 能进入 SongScore**；不能只按 Audiveris 退出码统计“识别成功”。
+
+### 3.1 大谱表低音丢失的定位
+
+对 `grand_staff` 逐阶段检查（证据脚本 `tools/diagnose_grand_staff.py`）：
+
+| 阶段 | 结果 | 判定 |
+| --- | --- | --- |
+| 参考 MusicXML | 2 个 PartStaff（`P1-Staff1` / `P1-Staff2`），8 个音 | 基准 |
+| Audiveris `.mxl` | 单个 Part `Voice`，只有 6 个高音谱表音；无 `<staves>`、无低音谱表内容 | **丢失发生在 OMR 阶段** |
+| 本项目解析器 | Audiveris 版本解析出 6 个音；参考版本解析出 8 个音并保留 `staff_id` 1/2 | 解析器按输入忠实转换，未丢音 |
+| 伴奏/MIDI | 由 SongScore 和弦决定，不直接复制原谱低音 | 不属于该问题的证据链 |
+
+结论：低音丢失是 Audiveris 5.11.0 对双谱表图片的输出问题（未导出低音谱表），**不是** `SongScore` 声部合并或解析器造成的。在没有新证据前不修改声部合并逻辑。
+
+### 3.2 稀疏谱例受控实验
+
+`tools/omr_experiments.py` 对 4 张失败图片各做 5 个变体，一次只改一个因素：
+
+| 变体 | 改动 |
+| --- | --- |
+| A | 原图 |
+| B | 2× Lanczos 放大（等效提高采样密度） |
+| C | 收紧空白裁切 |
+| D | 只保留谱表区域（按行投影定位五线谱） |
+| E | 灰度 + 逆时针 1° 轻微纠偏 |
+
+结果：20 次运行全部失败，日志仍为 `No system found`；A 原图本身即失败，说明问题不在预处理参数。结果保存在 `storage/reports/omr-experiments.json`，变体图片与日志在 `storage/worktmp/omr-experiments/`。官方 5.11.0 也有清晰多页合唱谱出现该错误的记录，因此仅以“稀疏”解释并不充分，当前归类为**引擎不支持此类输入**，不继续叠加图像增强。
 
 ## 4. 质量对比
 
@@ -113,12 +140,44 @@ python tools\engrave_fixtures.py
 
 匹配规则：同音高、起始拍最近，容差 0.35 拍（Audiveris 会把四分音符量化成 1/3 拍，容差过小会把正确的音判为缺失）。容差只用于**对比指标**，不参与乐谱生成。
 
-实测：
+实测（参考为人工核对 MusicXML；未产出可用乐谱的样本不计入指标均值）：
 
-| 图片 | 匹配/参考 | recall | onset | duration | 调性 |
-| --- | --- | --- | --- | --- | --- |
-| `c_major_basic` | 7/8 | 0.875 | 0.875 | 0.875 | 一致 |
-| `grand_staff` | 6/8 | 0.750 | 0.750 | 0.750 | 一致 |
+| 图片 | 匹配/参考 | 识别音数 | recall | onset | duration | 调性/拍号 | 声部 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `accidentals` | 8/8 | 8 | 1.000 | 1.000 | 1.000 | 一致 | 1 谱表 |
+| `time_6_8` | 8/8 | 8 | 1.000 | 1.000 | 1.000 | 一致 | 1 谱表 |
+| `c_major_basic` | 7/8 | 8 | 0.875 | 0.875 | 0.875 | 一致 | 1 谱表 |
+| `rests_dotted` | 3/4 | 3 | 0.750 | 0.750 | 0.500 | 一致 | 1 谱表 |
+| `grand_staff` | 6/8 | 6 | 0.750 | 0.750 | 0.750 | 一致 | 1 Part / 1 谱表（低音丢失） |
+| `triplets` | — | — | — | — | — | — | 小节超拍，解析拒绝 |
+| 4 张稀疏谱例 | 0/15 | 0 | 0.000 | 0.000 | 0.000 | — | — |
+
+5 张可解析样本的平均 recall 为 **0.875**，但个体差异很大（1.000 到 0.750）；不能只用 0.875 一个数字代表 OMR 质量。
+
+## 4.1 识别质量分级与自动评价联动
+
+`backend/evaluation/recognition_validator.py` 把识别证据接入统一 `MusicEvaluationReport`：
+
+| 检查 | 触发条件 | 状态 |
+| --- | --- | --- |
+| `recognition_status` | Audiveris/解析失败 → FAIL；有警告 → WARN | D / B |
+| `note_evidence` | 0 个音符 | FAIL |
+| `structural_validity` | `SongScore.validate()` 失败 | FAIL |
+| `part_coverage` | 声明谱表中有谱表完全没有音符 | WARN |
+| `note_recall` / `note_precision` | 有参考时 < 0.98 | WARN；recall < 0.80 → FAIL |
+| `onset_accuracy` / `duration_accuracy` | 有参考时 < 0.98 | WARN |
+| `key_signature` / `time_signature` | 有参考且不一致 | WARN |
+
+分级策略（初始工程规则，后续用真实样本校准）：
+
+| 等级 | 条件 | 产品动作 |
+| --- | --- | --- |
+| A | 所有识别检查通过 | 允许直接生成伴奏 |
+| B | 仅 WARN（少量偏差/不确定） | 提示人工复核 |
+| C | 存在 FAIL（严重缺音、结构无效） | 校正后再生成 |
+| D | 无有效乐谱 | 重新上传或换图 |
+
+`manual_review_required` 由以上检查共同决定，不再依据 Audiveris 退出码。`c_major_basic`（recall 0.875）现在被正确判为 **B 级、需要人工复核**，评价报告为 WARN 而不是 0 warning。
 
 ## 5. 端到端流程
 

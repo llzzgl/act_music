@@ -1,0 +1,59 @@
+{
+  "name": "dev_borrowed_bVI_bVII",
+  "musicxml": "../../dev/dev_borrowed_bVI_bVII.musicxml",
+  "key": "C major",
+  "windows": [
+    {
+      "start_beat": 0.0,
+      "duration": 4.0,
+      "root_pc": 0,
+      "quality": "maj",
+      "bass_pc": 0,
+      "acceptable": [
+        [
+          0,
+          "maj"
+        ]
+      ]
+    },
+    {
+      "start_beat": 4.0,
+      "duration": 4.0,
+      "root_pc": 8,
+      "quality": "maj",
+      "bass_pc": 8,
+      "acceptable": [
+        [
+          8,
+          "maj"
+        ]
+      ]
+    },
+    {
+      "start_beat": 8.0,
+      "duration": 4.0,
+      "root_pc": 10,
+      "quality": "maj",
+      "bass_pc": 10,
+      "acceptable": [
+        [
+          10,
+          "maj"
+        ]
+      ]
+    },
+    {
+      "start_beat": 12.0,
+      "duration": 4.0,
+      "root_pc": 0,
+      "quality": "maj",
+      "bass_pc": 0,
+      "acceptable": [
+        [
+          0,
+          "maj"
+        ]
+      ]
+    }
+  ]
+}

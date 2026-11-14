@@ -1,0 +1,59 @@
+{
+  "name": "held_inversions",
+  "musicxml": "../../heldout/held_inversions.musicxml",
+  "key": "Bb major",
+  "windows": [
+    {
+      "start_beat": 0.0,
+      "duration": 4.0,
+      "root_pc": 10,
+      "quality": "maj",
+      "bass_pc": 10,
+      "acceptable": [
+        [
+          10,
+          "maj"
+        ]
+      ]
+    },
+    {
+      "start_beat": 4.0,
+      "duration": 4.0,
+      "root_pc": 5,
+      "quality": "maj",
+      "bass_pc": 9,
+      "acceptable": [
+        [
+          5,
+          "maj"
+        ]
+      ]
+    },
+    {
+      "start_beat": 8.0,
+      "duration": 4.0,
+      "root_pc": 7,
+      "quality": "min",
+      "bass_pc": 7,
+      "acceptable": [
+        [
+          7,
+          "min"
+        ]
+      ]
+    },
+    {
+      "start_beat": 12.0,
+      "duration": 4.0,
+      "root_pc": 3,
+      "quality": "maj",
+      "bass_pc": 7,
+      "acceptable": [
+        [
+          3,
+          "maj"
+        ]
+      ]
+    }
+  ]
+}

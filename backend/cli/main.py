@@ -142,10 +142,15 @@ def _attach_evaluation(
     midi_path: str,
     wav_path: str | None,
     report_dir: str | Path,
+    *,
+    recognition: Any | None = None,
 ) -> None:
     """Run the automated report and persist it next to the other artifacts."""
-    report = evaluate_song(score, midi_path=midi_path, wav_path=wav_path)
+    report = evaluate_song(score, midi_path=midi_path, wav_path=wav_path, recognition=recognition)
     payload["evaluation"] = report.as_dict()
+    payload["manual_review_required"] = report.manual_review_required
+    if report.recognition_grade:
+        payload["recognition_grade"] = report.recognition_grade
     destination = Path(report_dir) / f"{score.song_id}-evaluation.json"
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_text(
@@ -203,10 +208,17 @@ def _image_results(
         payload = _result_payload(pattern, build.score, build.midi_path, build.wav_path)
         payload["recognition"] = build.score.metadata.get("recognition")
         payload["recognition_quality"] = build.score.metadata.get("recognition_quality")
+        payload["recognition_grade"] = build.score.metadata.get("recognition_grade")
+        payload["recognition_checks"] = build.score.metadata.get("recognition_checks")
         payload["source_warnings"] = list(build.score.metadata.get("recognition_warnings", []))
         if not args.no_evaluate:
             _attach_evaluation(
-                payload, build.score, build.midi_path, build.wav_path, args.report_dir
+                payload,
+                build.score,
+                build.midi_path,
+                build.wav_path,
+                args.report_dir,
+                recognition=build.score.metadata.get("recognition_result"),
             )
         results.append(payload)
     return results
@@ -240,6 +252,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                     f"onset {quality['onset_accuracy']:.3f}, "
                     f"duration {quality['duration_accuracy']:.3f}, "
                     f"key {'match' if quality['key_match'] else 'mismatch'}"
+                )
+            grade = results[0].get("recognition_grade") if results else None
+            if grade:
+                manual = bool((recognition or {}).get("manual_review_required"))
+                extra_lines.append(
+                    f"  grade     : {grade} (manual review {'required' if manual else 'not required'})"
                 )
             report: dict[str, Any] = {
                 "generator": "image-recognition",
