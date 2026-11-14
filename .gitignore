@@ -6,6 +6,10 @@ __pycache__/
 # Virtual environments
 .venv/
 backend/.venv/
+# uv caches and local binary (re-download; uv.lock is committed)
+.uv-cache/
+.uv-tmp/
+tools/uv/
 # Conda prefix environment used inside the sandbox (see environment.yml)
 .conda/
 

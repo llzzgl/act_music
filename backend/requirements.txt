@@ -1,24 +1,29 @@
-# AI-Piano Python music engine (phase 1 PoC + phase 2 MusicXML parsing)
-# Verified with the conda environment in ../environment.yml:
-# Python 3.11.18 (conda-forge), Windows 11.
-# FluidSynth 2.6.2 and a SoundFont are NATIVE dependencies, see README.md.
+# AI-Piano runtime dependencies (Python 3.11)
+# ---------------------------------------------------------------------------
+# Verified with Python 3.11.18 on Windows 11.  Native dependencies (FluidSynth
+# CLI + SoundFont) are NOT Python packages; see docs/dependencies.md.
+#
+# Install:
+#   python -m pip install -r backend/requirements.txt
+# or, for a fully reproducible environment:
+#   conda env create -f environment.yml
 numpy==2.4.6
 scipy==1.17.1
+
+# MusicXML parsing and music-theory objects
 music21==10.5.2
+
+# MIDI writing / independent reading
 pretty_midi==0.2.11.post0
 mido==1.3.3
+
+# Audio file inspection (WAV)
 soundfile==0.14.0
 
 # Configuration parsing for config/*.yaml
 PyYAML==6.0.3
 
-# Test / lint tooling (not required at runtime)
-pytest==9.2.0
-ruff==0.17.5
-httpx==0.28.1
-
-# music21 pulls chardet, joblib, jsonpickle, matplotlib, more-itertools,
-# requests, webcolors and their dependencies automatically.
-# Optional Python binding; the renderer uses the fluidsynth CLI instead.
-# Verified importable once the FluidSynth bin directory is on PATH.
+# Optional Python binding for FluidSynth.  The renderer calls the native
+# fluidsynth CLI instead; install this only if you need in-process synthesis
+# and have the FluidSynth bin directory on PATH.
 # pyfluidsynth==1.4.0

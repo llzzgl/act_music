@@ -1,0 +1,10 @@
+# AI-Piano development dependencies (Python 3.11)
+# ---------------------------------------------------------------------------
+# Install:
+#   python -m pip install -r backend/requirements-dev.txt
+# This pulls the runtime requirements first.
+-r backend/requirements.txt
+
+pytest==9.2.0
+ruff==0.17.5
+httpx==0.28.1

@@ -426,6 +426,11 @@ class SongScore:
     parts: tuple[Part, ...] = ()
     key_signature_events: tuple[KeySignatureEvent, ...] = ()
     time_signature_events: tuple[TimeSignatureEvent, ...] = ()
+    #: What the score physically writes (e.g. ``"C major"`` / ``"A minor"``).
+    key_signature: str | None = None
+    #: The key the music actually centres on; equals ``key_signature`` until an
+    #: analysis module (or the user) decides otherwise.
+    tonal_center: str | None = None
 
     # ------------------------------------------------------------------ shape
     @property
@@ -474,12 +479,13 @@ class SongScore:
         return self.beat_to_seconds(self.total_beats)
 
     # ------------------------------------------------------------------- ties
-    def performance_notes(self) -> tuple[MusicNote, ...]:
+    def performance_notes(self, warnings: list[str] | None = None) -> tuple[MusicNote, ...]:
         """Merge tied notes into one sounding note per chain.
 
         A chain is matched by part/staff/voice/pitch and by adjacent
         ``start_beat`` values. Ties that do not match stay as separate notes so
-        that parsing never silently drops data.
+        that parsing never silently drops data; when ``warnings`` is provided,
+        every unmatched start/stop is recorded there.
         """
         ordered = sorted(
             self.all_notes,
@@ -514,7 +520,20 @@ class SongScore:
             else:
                 result.append(note)
         result.extend(open_by_key.values())
-        return tuple(sorted(result, key=lambda note: (note.start_beat, note.pitch, note.voice)))
+        merged = tuple(sorted(result, key=lambda note: (note.start_beat, note.pitch, note.voice)))
+        if warnings is not None:
+            for note in merged:
+                if note.tie in (TieState.START, TieState.CONTINUE):
+                    warnings.append(
+                        f"tie start on pitch {note.pitch} at beat {note.start_beat:g} "
+                        "has no matching continuation"
+                    )
+                elif note.tie is TieState.STOP:
+                    warnings.append(
+                        f"tie stop on pitch {note.pitch} at beat {note.start_beat:g} "
+                        "has no matching start"
+                    )
+        return merged
 
     # -------------------------------------------------------------- validation
     def validate(self) -> None:

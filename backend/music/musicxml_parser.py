@@ -112,15 +112,17 @@ def parse_musicxml(
     key_signature_events = _key_signature_events(parsed, warnings)
     tempo_map = _tempo_map(parsed, warnings)
     notes, rests = _notes_and_rests(parsed, warnings)
-    warnings.extend(_tie_warnings(notes))
 
     measures = with_measure_notes(measures, notes)
     time_signature = time_signature_events[0].time_signature
 
+    key_label = _key_label(key_signature_events[0])
     score = SongScore(
         song_id=song_id or f"musicxml-{source.stem}",
         title=_title(parsed, source),
-        key=_key_label(key_signature_events[0]),
+        key=key_label,
+        key_signature=key_label,
+        tonal_center=key_label,
         tempo=tempo_map[0].bpm,
         time_signature=time_signature,
         tempo_map=tempo_map,
@@ -149,6 +151,10 @@ def parse_musicxml(
         score.validate()
     except ValueError as exc:
         errors.append(f"parsed score is inconsistent: {exc}")
+
+    # Tie chains are validated by the shared model so the parser and other
+    # callers report exactly the same unmatched-start/stop cases.
+    score.performance_notes(warnings)
 
     statistics = ParseStatistics(
         part_count=len(parts),
@@ -404,29 +410,6 @@ def _voice_id(element: stream.Music21Object) -> int:
     return int(text) if text.isdigit() else 1
 
 
-def _tie_warnings(notes: Sequence[MusicNote]) -> list[str]:
-    """Flag tie chains that cannot be completed; never drop the notes."""
-    warnings: list[str] = []
-    for note in notes:
-        if note.tie is not TieState.START:
-            continue
-        expected = (note.part_id, note.staff_id, note.voice_id, note.pitch)
-        match = next(
-            (
-                candidate
-                for candidate in notes
-                if (candidate.part_id, candidate.staff_id, candidate.voice_id, candidate.pitch)
-                == expected
-                and abs(candidate.start_beat - note.end_beat) <= EPS
-                and candidate.tie in (TieState.CONTINUE, TieState.STOP)
-            ),
-            None,
-        )
-        if match is None:
-            warnings.append(
-                f"tie start on pitch {note.pitch} at beat {note.start_beat} has no matching continuation"
-            )
-    return warnings
 
 
 # ---------------------------------------------------------------- misc

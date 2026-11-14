@@ -1,28 +1,32 @@
-# 测试报告（阶段一 PoC + 阶段二 MusicXML）
+# 测试报告（阶段一 PoC + 阶段二 MusicXML + 阶段三准备）
 
-- 阶段一执行日期：2026-11-12；阶段二执行日期：2026-11-13
-- 执行环境：Windows x64；Python 3.11.18（conda 环境 `.conda\envs\midi`，
-  由 `environment.yml` 管理；2026-11-13 在该环境完整复跑）
+- 阶段一执行日期：2026-11-12；阶段二执行日期：2026-11-13；阶段三准备执行日期：2026-11-14
+- 执行环境：Windows x64；Python 3.11.18（conda 环境 `.conda\envs\midi` 与 uv 环境 `.venv`，
+  由 `environment.yml` / `pyproject.toml` 管理）
 - 依赖版本：pretty_midi 0.2.11.post0、mido 1.3.3、numpy 2.4.6、scipy 1.17.1、
-  soundfile 0.14.0、pytest 9.2.0、PyYAML 6.0.3、music21 10.5.2、ruff 0.17.5
+  soundfile 0.14.0、pytest 9.2.0、PyYAML 6.0.3、music21 10.5.2、ruff 0.17.5、uv 0.13.8
 - 音频环境：FluidSynth 2.6.2（`tools\fluidsynth\...\bin\fluidsynth.exe`）、
   FluidR3Mono_GM.sf3（23,712,790 字节，MIT）
 
-## 1. 自动化测试（阶段二，2026-11-13）
+## 1. 自动化测试（2026-11-14，uv 干净环境）
 
 ```powershell
-python -m pytest
+python tools/check.py
 ```
 
 实际输出（最后一次执行）：
 
 ```
-........................................................................ [ 62%]
-............................................                             [100%]
-116 passed
+All checks passed!
+........................................................................ [ 52%]
+................................................................         [100%]
+
+[ruff] ok
+[compileall] ok
+[pytest] ok
 ```
 
-按文件分布（`pytest --collect-only -q`）：
+共 136 个用例。按文件分布（`pytest --collect-only -q` 汇总）：
 
 | 测试文件 | 用例数 | 覆盖内容 |
 | --- | --- | --- |
@@ -32,7 +36,10 @@ python -m pytest
 | test_model_v2.py | 10 | 音符归属字段、TieState、跨小节音符、小节连续性、拍号上限、Tie 合并、跨小节分桶 |
 | test_musicxml_parser.py | 12 | 11 份 fixtures：基础音阶、休止符/附点、升降号、3/4、6/8、大谱表、跨小节 Tie、小调、速度变化、弱起、三连音、缺失文件 |
 | test_chord_analysis.py | 5 | C 大调音阶→C/G、调内候选、小调拒绝、调性解析、级数罗马数字 |
+| test_chord_evaluation.py | 7 | 标注集完整性、三项指标 1.00、Top-K 排序、可接受替代答案、窗口数不匹配、小调拒绝、miss 输出 |
 | test_musicxml_integration.py | 6 | 前奏/主歌/尾奏包装、速度变化移位、小调拒绝、弱起拒绝、MIDI 落盘、多速度 MIDI 回读 |
+| test_tempo_map.py | 6 | 变速点规范化、同拍去重、拍/秒/tick 换算、微秒值、插曲后速度点移位与 MIDI 回读 |
+| test_ties.py | 7 | START→STOP、START→CONTINUE→STOP、无 Tie 不合并、换音高警告、跨声部不合并、时间断档、未闭合 Tie |
 | test_midi.py | 5 | pretty_midi 回读、mido 独立解析、轨道/通道、音符一一对应、速度与时长、目录创建 |
 | test_audio.py | 9 | FluidSynth/SoundFont 存在性、WAV 头与 PCM 数据、静音/截断拒绝、归一化峰值 |
 | test_pipeline.py | 16 | 16 小节结构、段落边界、力度分层、和弦进行、终止和弦、3/4 拍、无前奏/尾奏、MIDI 输出 |
@@ -44,13 +51,15 @@ python -m pytest
 ## 2. 静态检查
 
 ```powershell
-python -m compileall -q backend
+python tools/check.py --skip-tests
+# 等价于：
+python -m compileall -q backend tools
 ruff check backend tools
 ```
 
-结果：`compileall` 通过（已移除旧的 `backend\.venv`，它曾把 Python 3.12 的
-numpy 类型语法带进 3.11 的编译范围）。`ruff` 0.17.5 全部通过（0 findings；
-配置见根目录 `ruff.toml`）。
+结果：`compileall` 通过（排除 `.venv`、`.conda`、`__pycache__`）；`ruff` 0.17.5
+全部通过（0 findings；配置见根目录 `ruff.toml`）。`tools/check.py` 是统一入口，
+也用于干净环境验收。
 
 ## 3. MusicXML 解析验证（人工校验 fixtures）
 
@@ -133,14 +142,77 @@ MIDI 为 type 1、480 PPQ、80 BPM；WAV 比 MIDI 长 2.887 秒，是 SoundFont 
 | 集成测试 | 通过 | MusicXML → SongScore → 伴奏 → MIDI → WAV |
 | 异常处理 | 通过 | 缺失文件、无法解析、小调编曲、弱起编曲均有明确错误/警告 |
 
-## 7. 未解决问题与技术风险
+## 7. 第三阶段准备验收（2026-11-14）
+
+### 7.1 干净环境重建（uv）
+
+从空目录执行 `uv lock` + `uv sync`：解析 44 个包，创建 `.venv` 并安装成功；
+Python 3.11.18、music21 10.5.2、pretty_midi 0.2.11.post0、mido 1.3.3、
+soundfile 0.14.0（libsndfile 1.2.2）。在该环境中 136 个测试全部通过。
+
+`python tools/check.py --render` 追加一次真实的 MIDI → WAV：
+
+```
+[render] python -m backend.cli.main --pattern arpeggio --json
+[render] ok
+```
+
+结果：16 小节 / 64 拍 / 48.0 s；MIDI 2 轨、480 PPQ、80 BPM；WAV 50.887 s、
+44.1 kHz、peak 0.890、RMS 0.1520、clipping 0。与阶段一基线一致。
+
+结论：**依赖复现验收通过**（uv 路径）。conda 与离线 wheel 路径保留为备选。
+
+### 7.2 MIDI Tempo Map
+
+- `set_tempo` 由 mido 写入，拍位经 `TempoMap` 换算为 tick，不再使用 pretty_midi
+  私有字段；`grep` 结果仅剩文档字符串说明。
+- `tempo_changes.musicxml`（4 拍处 120→60 BPM）解析为 `[(0,120),(4,60)]`，
+  插入 4 小节前奏后移位为 `[(0,120),(20,60)]`，写出的 `set_tempo` tick 为
+  `[0, 9600]`，pretty_midi 回读时间为 `[0.0, 10.0]`。
+- 同拍重复变速点保留后一个并产生 warning；负数拍位/非法 BPM 被拒绝。
+
+### 7.3 Tie 边界
+
+| 场景 | 结果 |
+| --- | --- |
+| C4 START → C4 STOP | 合并为 1 个音符，时值 2 拍 |
+| START → CONTINUE → STOP | 合并为 1 个音符，时值 3 拍 |
+| C4 → C4 无 Tie | 保持 2 个音符 |
+| C4 START → D4 STOP | 不合并，2 个音符 + 两条 warning |
+| 同音高不同声部 | 不合并 + warning |
+| 时间不连续 | 不合并 + warning |
+| 只有 START | 保留原音符 + warning |
+
+### 7.4 和弦评测集
+
+| 数据集 | 小节 | Top-1 | Top-3 | 根音 | 品质 | 转位 |
+| --- | --- | --- | --- | --- | --- | --- |
+| c_major_progression | 4 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
+| f_major_progression | 4 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
+| g_major_cadence | 4 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
+
+数据集仅 12 个窗口、均为原位三和弦分解进行，只能防回归，不能代表真实精度。
+A 小调样本用于确认“可解析、编曲明确拒绝”。
+
+### 7.5 人工试听：**未执行（待人工）**
+
+已确认：WAV 为有效 16-bit PCM、时长正确、无削波、RMS 在合理范围。尚未由人耳试听
+以下文件，因此“听感自然”不作为已通过项：
+
+- `storage/audio/poc-block-C-80bpm.wav`
+- `storage/audio/poc-arpeggio-C-80bpm.wav`
+- `storage/audio/poc-bass_chord-C-80bpm.wav`
+
+请人工播放并记录：节奏是否稳定、和弦是否浑浊、左右手音量比例、尾奏是否自然收束。
+
+## 8. 未解决问题与技术风险
 
 1. **编曲范围受限**：弱起/不规则小节、同曲变拍号、小调只能解析，不能直接编曲；
    集成层会明确报错，后续阶段扩展。
 2. **和弦推断较简单**：只覆盖大调自然音阶三和弦，未做转位、七和弦、借用和弦和
    人工校正接口；后续阶段三处理。
-3. **多速度 MIDI 依赖私有 API**：使用 pretty_midi 的 `_tick_scales` 与
-   `_update_tick_to_time`，升级库版本时需要回归。
+3. **MIDI 时间轴为自研实现**：pretty_midi 私有 API 已移除，改为 mido + `tempo_map`；
+   新风险是自研 tick 换算与 mido 版本兼容，需持续用 `tempo_changes` 回读测试覆盖。
 4. **WAV 尾部混响约 2–3 秒**：刻意保留；若需要精确对齐，后续增加可配置裁剪。
 5. **pytest 临时目录受限**：继续使用 `storage/test-artifacts/`；沙箱遗留的
    `.pytest_tmp`、`.tmp`、`pytest-cache-files-*` 无法删除，已在 `.gitignore` 排除。
@@ -150,5 +222,5 @@ MIDI 为 type 1、480 PPQ、80 BPM；WAV 比 MIDI 长 2.887 秒，是 SoundFont 
 7. **pyfluidsynth 仅在 DLL 可见时可用**：把 FluidSynth 的 `bin` 目录加入 `PATH` 后，
    `import fluidsynth`、加载 SoundFont、`get_samples()` 均已验证通过；音频渲染仍走
    CLI，避免运行时依赖 DLL 搜索路径。
-8. **未做人工试听**：音频质量通过 PCM 数据、MIDI 回读与时长校验确认，尚未在播放器中
-   人工验收音质。
+8. **未做人工试听**：音频质量通过 PCM 数据、MIDI 回读与时长校验确认，但尚未由人耳
+   验收三种伴奏型的听感；该项保持“待人工”，不计入已通过。

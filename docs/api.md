@@ -13,9 +13,15 @@
 | `backend.music.pipeline.build_score_from_musicxml(parsed, pattern=...)` | 解析结果 + 前奏/尾奏 + 和弦推断 → 可演奏 `SongScore` |
 | `backend.music.pipeline.generate_from_musicxml(path, pattern=..., render=True)` | MusicXML → MIDI（→ WAV）一条龙 |
 | `backend.music.musicxml_parser.parse_musicxml(path)` | MusicXML → `MusicXMLParseResult(song_score, warnings, errors, statistics)` |
-| `backend.music.chord_analysis.infer_chords(score)` | 大调自然音阶和弦推断；小调抛 `UnsupportedHarmonyError` |
-| `backend.music.midi_generator.write_midi(score, path)` | `SongScore` → MIDI 文件（含 Tempo Map / 拍号 / 调号） |
+| `backend.music.chord_analysis.infer_chords(score)` | 大调自然音阶和弦推断（首选）；小调抛 `UnsupportedHarmonyError` |
+| `backend.music.chord_analysis.analyze_chords(score, top_k=3)` | 返回 `ChordAnalysis`，每个窗口带 Top-K `ChordCandidate` |
+| `backend.models.chord_event.ChordEvent.manually_edited(**changes)` | 人工修改和弦并锁定（`source="manual"`）；`ArrangementVersion.is_stale()` 判断旧渲染是否过期 |
+| `backend.music.chord_evaluation.evaluate_dataset(dir)` | 标注集评测（Top-1/Top-3/根音/品质/转位） |
+| `backend.music.tempo_map.TempoMap.from_marks(marks)` | 拍位 ↔ 秒 ↔ tick 换算，供 MIDI 写入与测试 |
+| `backend.music.midi_generator.write_midi(score, path)` | `SongScore` → MIDI 文件（mido 写入，含 Tempo Map / 拍号 / 调号） |
 | `backend.audio.audio_renderer.render_midi_to_wav(...)` | MIDI → WAV（FluidSynth CLI） |
+| `backend.music.pipeline.generate_from_musicxml(path, pattern=..., render=True)` | MusicXML → MIDI（→ WAV）一条龙 |
+| `python tools/check.py [--render]` | ruff + compileall + pytest（可选 MIDI→WAV 验收） |
 | `python -m backend.cli.main [--musicxml PATH]` | 一条命令完成生成与渲染 |
 
 命令行参数（阶段二新增）：

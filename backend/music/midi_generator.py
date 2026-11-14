@@ -1,8 +1,11 @@
-"""MIDI serialization for :class:`~backend.models.song_score.SongScore`.
+"""MIDI serialization and read-back for :class:`~backend.models.song_score.SongScore`.
 
-``pretty_midi`` is the writer required by the project's technology table. Beats
-are converted to seconds through the score's tempo map, so a future tempo change
-does not require touching this module.
+Writing is delegated to :mod:`backend.music.midi_timeline` (mido + public
+tempo-map arithmetic).  Reading uses pretty_midi, which doubles as an
+independent validator of the bytes the writer produced: a file that pretty_midi
+cannot parse is not a usable MIDI file.
+
+No private attributes of either library are used here.
 """
 
 from __future__ import annotations
@@ -13,8 +16,9 @@ from typing import Any
 import pretty_midi
 
 from backend.models.song_score import SongScore
+from backend.music.midi_timeline import DEFAULT_PPQ, build_midi
 
-DEFAULT_RESOLUTION = 480
+DEFAULT_RESOLUTION = DEFAULT_PPQ
 DEFAULT_PROGRAM = 0  # General MIDI acoustic grand piano
 
 
@@ -22,69 +26,9 @@ def write_midi(score: SongScore, path: str | Path) -> Path:
     """Write ``score`` as a type-1 MIDI file and return the resulting path."""
     if not score.tracks:
         raise ValueError("cannot write MIDI: the score has no tracks")
-
     destination = Path(path)
     destination.parent.mkdir(parents=True, exist_ok=True)
-
-    score.validate()
-    midi = pretty_midi.PrettyMIDI(initial_tempo=float(score.tempo), resolution=DEFAULT_RESOLUTION)
-
-    # ``pretty_midi`` has no public API for adding tempo events, but its writer
-    # serializes ``_tick_scales`` directly, so tempo changes can be expressed at
-    # exact beat positions: one beat is always ``resolution`` ticks regardless
-    # of the tempo in force.
-    tick_scales: list[tuple[int, float]] = [(0, 60.0 / (float(score.tempo) * DEFAULT_RESOLUTION))]
-    for mark in score.tempo_map[1:]:
-        tick = round(mark.beat * DEFAULT_RESOLUTION)
-        tick_scales.append((tick, 60.0 / (float(mark.bpm) * DEFAULT_RESOLUTION)))
-    midi._tick_scales = sorted(tick_scales, key=lambda item: item[0])
-    midi._update_tick_to_time(round(score.total_beats * DEFAULT_RESOLUTION) + 2)
-
-    if score.time_signature_events:
-        midi.time_signature_changes = [
-            pretty_midi.TimeSignature(
-                event.time_signature.numerator,
-                event.time_signature.denominator,
-                score.beat_to_seconds(event.beat),
-            )
-            for event in score.time_signature_events
-        ]
-    else:
-        midi.time_signature_changes = [
-            pretty_midi.TimeSignature(
-                score.time_signature.numerator,
-                score.time_signature.denominator,
-                score.beat_to_seconds(0.0),
-            )
-        ]
-
-    if score.key_signature_events:
-        midi.key_signature_changes = [
-            pretty_midi.KeySignature(
-                event.tonic + (12 if event.mode == "minor" else 0),
-                score.beat_to_seconds(event.beat),
-            )
-            for event in score.key_signature_events
-        ]
-
-    for track in score.tracks:
-        instrument = pretty_midi.Instrument(
-            program=int(track.program),
-            is_drum=False,
-            name=track.name,
-        )
-        for note in track.notes:
-            instrument.notes.append(
-                pretty_midi.Note(
-                    velocity=int(note.velocity),
-                    pitch=int(note.pitch),
-                    start=score.beat_to_seconds(note.start_beat),
-                    end=score.beat_to_seconds(note.end_beat),
-                )
-            )
-        midi.instruments.append(instrument)
-
-    midi.write(str(destination))
+    build_midi(score).save(str(destination))
     return destination
 
 

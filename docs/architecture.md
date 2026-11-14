@@ -44,11 +44,15 @@ CLI `backend.cli.main` 把两条路径都串起来，一次处理
 | 模块 | 职责 | 主要接口 |
 | --- | --- | --- |
 | `backend/models/song_score.py` | 全项目唯一音乐数据结构 | `SongScore`、`MusicNote`、`Rest`、`Part`、`Chord`、`Measure`、`Section`、`Track`、`KeySignatureEvent`、`TimeSignatureEvent`、`TieState`、`SongScore.validate()`、`performance_notes()` |
+| `backend/models/chord_event.py` | 和弦事件 / 候选 / 人工校正 / 编排版本 | `ChordEvent`、`ChordCandidate`、`ChordAnalysis`、`ArrangementVersion`、`chord_digest` |
 | `backend/music/theory.py` | 乐理计算 | `pitch_class`、`midi_pitch`、`major_scale`、`diatonic_chord`、`parse_chord`、`parse_key_name`、`key_tonic_from_fifths` |
 | `backend/music/section_generator.py` | 规则前奏/尾奏 | `build_intro`、`build_outro` |
 | `backend/music/piano_arranger.py` | 三种伴奏型 | `arrange_chord`、`arrange_progression`、`arrange_final_chord`、`split_by_hand` |
-| `backend/music/chord_analysis.py` | 大调自然音阶和弦推断 | `infer_chords`、`resolve_key`、`diatonic_candidates`、`score_candidate`、`roman_numeral` |
+| `backend/music/chord_analysis.py` | 大调自然音阶和弦推断 | `analyze_chords`、`infer_chords`、`resolve_key`、`diatonic_candidates`、`score_candidate`、`roman_numeral` |
+| `backend/music/chord_evaluation.py` | 标注集评测 | `evaluate_annotation`、`evaluate_dataset`、`format_evaluations` |
 | `backend/music/musicxml_parser.py` | MusicXML → `SongScore` | `parse_musicxml`、`MusicXMLParseResult`、`ParseStatistics` |
+| `backend/music/tempo_map.py` | 拍位 ↔ 秒 ↔ tick | `TempoMap`、`TempoSegment`、`beat_to_tick`、`tempo_to_microseconds` |
+| `backend/music/midi_timeline.py` | mido 文件写入 | `build_midi`、`write_midi`、`key_name` |
 | `backend/music/midi_generator.py` | MIDI 写入/检查 | `write_midi(score, path)`、`inspect_midi(path)` |
 | `backend/audio/audio_renderer.py` | 原生渲染与音频校验 | `render_midi_to_wav`、`inspect_wav`、`find_fluidsynth`、`find_soundfont` |
 | `backend/music/pipeline.py` | 编排 | `PocConfig`、`build_score`、`generate`、`build_score_from_musicxml`、`generate_from_musicxml`、`summarize` |
@@ -116,24 +120,44 @@ CLI `backend.cli.main` 把两条路径都串起来，一次处理
 
 ### 4.5 和弦推断（`chord_analysis`）
 
-- 以每个小节为一个窗口，候选为调内七个三和弦（自然音阶）。
+- 以每个小节为一个窗口，候选为调内七个三和弦（自然音阶）；`analyze_chords` 保留
+  每个窗口的 Top-K 候选（默认 3 个），`infer_chords` 返回首选和弦。
 - 评分 = 和弦音覆盖率 − 非和弦音惩罚（0.6/音） + 强拍匹配（起始拍在小节第一拍，
   权重 1.6） + 低音根音奖励（0.8） + 进行奖励（V–I 1.5、IV–I 1.2、ii–V 1.0 等）
   + 首小节主和弦奖励（0.4） + 终止奖励（末小节 I 1.5、V 0.5） − 减三和弦惩罚 0.2。
+- 评分是启发式排序，不是概率；同分时按级数从小到大稳定排序。
 - 小调直接抛 `UnsupportedHarmonyError("Unsupported harmony mode: minor key")`，
   这是「解析能力」与「编曲能力」解耦的边界。
 
-### 4.6 MIDI 生成
+### 4.6 MIDI 生成（mido + 自研时间轴）
 
-- `pretty_midi.PrettyMIDI(initial_tempo=..., resolution=480)`。
-- 每个 `Track` 对应一个 `Instrument`（program 0，Acoustic Grand Piano），
-  轨道名 `right_hand` / `left_hand`。
-- 拍位通过 `SongScore.beat_to_seconds()` 转换。
-- 多速度：pretty_midi 没有公开的 tempo-change API，写入器直接序列化
-  `midi._tick_scales`；`write_midi` 按 `(tick, seconds-per-tick)` 构造该列表并调用
-  `_update_tick_to_time()`，同时写入 `time_signature_changes` 与
-  `key_signature_changes`。`inspect_midi` 回读 `tempo_changes` 供测试校验。
-- 写入前调用 `score.validate()`。
+MIDI 写入拆成三层，避免依赖 pretty_midi 的私有 API：
+
+1. `tempo_map.TempoMap`：保存按拍位排序的 `TempoMark`，提供
+   `beat_to_seconds` / `seconds_to_beat` / `beat_to_tick` / `tick_to_beat`；
+   同一拍位重复的变速点保留后一个并给出 warning；`tempo_to_microseconds(bpm)` 生成
+   `set_tempo` 的微秒值。
+2. `midi_timeline`：把绝对 tick 事件按优先级排成 delta-time 序列
+   （`set_tempo` → `time_signature` → `key_signature` → `track_name` →
+   `program_change` → `note_off` → `note_on` → `end_of_track`）。
+   - conductor 轨道：变速、拍号、调号事件；
+   - 每个 `Track` 一条音符轨道：`track_name`、`program_change`、note on/off，
+     结束 tick 至少为起始 +1。
+   - `build_midi(score, ppq=480)` 写入 Type-1 文件，轨道通道号等于轨道索引（最多 16 轨）。
+3. `midi_generator.write_midi(score, path)` 只做校验与委托；`inspect_midi` 用
+   pretty_midi 的公开读取接口回读音高、时长、轨道与 `tempo_changes`，供测试比对。
+
+拍位一律先经 `TempoMap` 转 tick，再按 delta 写出；因此多段变速、变速点插值、
+弱起与跨小节音符都不再依赖库内部状态。
+
+### 4.8 和弦评测（`chord_evaluation`）
+
+- 标注文件（`backend/tests/fixtures/chords/expected/*.json`）由人工填写：
+  每个窗口的 `start_beat` / `duration` / `root_pc` / `quality` / `bass_pc`，
+  以及允许的 `acceptable` 候选集合（处理有歧义的旋律）。
+- `evaluate()` 对齐窗口数量与起始拍，计算 Top-1、Top-3 召回、根音、品质、转位五项
+  准确率，并输出可读的 miss 列表。
+- 指标只用于回归与横向比较；数据集规模小，不能当作产品精度承诺。
 
 ### 4.7 WAV 渲染与校验
 
@@ -163,6 +187,9 @@ CLI `backend.cli.main` 把两条路径都串起来，一次处理
 
 - 编曲器暂不支持弱起 / 不规则小节、同曲中途变拍号；解析器可以读，但集成会明确报错。
 - 和弦推断只覆盖大调自然音阶三和弦，未做转位、借用和弦、七和弦与人工校正 UI。
-- 多速度 MIDI 依赖 pretty_midi 私有字段（`_tick_scales`），升级 pretty_midi 时需回归。
+- 和弦评测集只有 3 条简单进行（12 个窗口），指标存在过拟合样本难度的风险。
+- 三种参考伴奏尚未完成人工试听；PCM 有效性检查不能证明听感自然。
+- 依赖复现有三条路径（uv / conda / 离线 wheel），路径越多越需要 `tools/check.py`
+  在干净环境中持续回归。
 - SoundFont 依赖音色质量；换 SF2/SF3 后响度由归一化兜底，但音色本身不受控。
 - Windows 音频渲染依赖本地原生二进制，不具备跨平台可移植性（代码本身跨平台）。

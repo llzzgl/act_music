@@ -1,8 +1,11 @@
 # AI 智能钢琴伴奏系统（AI-Piano）
 
 第一阶段（Python 钢琴伴奏引擎 PoC）已完成：把「结构化音乐数据 → MIDI → FluidSynth 渲染 WAV」
-链路真实跑通，并用自动化测试固定行为。第二阶段正在建设 MusicXML 解析与统一音乐数据模型，
-当前版本已经可以把 MusicXML 解析成 `SongScore v2`，并直接交给伴奏引擎生成 MIDI / WAV。
+链路真实跑通，并用自动化测试固定行为。第二阶段已完成 MusicXML 解析与 `SongScore v2` 统一数据模型，
+现在可以把 MusicXML 解析成结构化乐谱，直接交给伴奏引擎生成 MIDI / WAV。
+
+当前处于第三阶段准备期：依赖已分层并可复现（uv / conda / 离线 wheel 三条路径），MIDI 写入已
+脱离 pretty_midi 私有 Tempo API，Tie 边界、Top-K 和弦候选、人工校正与编排版本结构已就位。
 
 不包含 Web 前端、乐谱图片识别和大型音乐生成模型。
 
@@ -14,11 +17,16 @@
 - 规则生成的四小节前奏和四小节尾奏（按调性取和弦，不复制主歌进行）。
 - 测试和弦进行 `C → G → Am → F`，4/4 拍、80 BPM，共 16 小节。
 - 左右手分轨的 MIDI（两个乐器轨道，program 0 原声钢琴）。
+- 自研 MIDI 写入层：mido 负责文件级事件，`tempo_map` / `midi_timeline` 负责拍位与 tick 换算，
+  不再依赖 pretty_midi 私有 `_tick_scales` API；支持多段变速与变速点往返校验。
 - FluidSynth CLI 渲染 44.1 kHz / 16-bit / 立体声 WAV，并做峰值归一化与音频数据校验。
 - MusicXML 解析（music21）：绝对拍位、跨小节音符、休止符、Tie、多声部 / 多谱表、
   调号（含小调读取）、拍号、Tempo Map、原始小节编号。
-- 规则和弦推断（大调自然音阶），以及 MusicXML → `SongScore` → 伴奏 → MIDI / WAV 集成。
-- 116 个 pytest 自动化测试。
+- Tie 合并边界处理：合并 START→CONTINUE→STOP，断开的 Tie 保留为独立音符并产生警告。
+- 和弦分析返回 Top-K 候选（`ChordEvent` / `ChordCandidate`），支持人工修改与锁定、
+  编排版本 `ArrangementVersion`（按和弦摘要判定过期）。
+- 带人工标注的和弦评测集 + Top-1 / Top-3 / 根音 / 品质 / 转位五项指标。
+- 136 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
 
 ## 目录结构
 
@@ -26,38 +34,47 @@
 MIDI/
 ├── AGENTS.md
 ├── README.md
+├── pyproject.toml / uv.lock / .python-version   # uv 依赖声明与锁文件
+├── environment.yml                              # conda-forge 环境
 ├── pytest.ini
 ├── .gitignore / .env.example
 ├── config/
 │   ├── agent_models.yaml        # 开发智能体模型清单（声明用）
 │   └── runtime_models.yaml      # 产品运行时功能引擎开关
 ├── backend/
-│   ├── requirements.txt
-│   ├── models/song_score.py     # SongScore v2 与全部公共数据结构
+│   ├── requirements.txt / requirements-dev.txt
+│   ├── models/
+│   │   ├── song_score.py        # SongScore v2 与全部公共数据结构
+│   │   └── chord_event.py       # ChordEvent / 候选 / 人工校正 / 编排版本
 │   ├── music/
 │   │   ├── theory.py            # 音高、音阶、和弦、调名
 │   │   ├── piano_arranger.py    # 三种伴奏型
 │   │   ├── section_generator.py # 前奏 / 尾奏和弦
-│   │   ├── chord_analysis.py    # 大调自然音阶和弦推断
+│   │   ├── chord_analysis.py    # 大调自然音阶和弦推断与 Top-K 候选
+│   │   ├── chord_evaluation.py  # 标注集评测与指标
 │   │   ├── musicxml_parser.py   # MusicXML → SongScore
-│   │   ├── midi_generator.py    # pretty_midi 写入与检查
+│   │   ├── tempo_map.py         # 拍位 ↔ 秒 ↔ tick
+│   │   ├── midi_timeline.py     # mido 写入（conductor + 声部轨道）
+│   │   ├── midi_generator.py    # MIDI 写出与检查
 │   │   └── pipeline.py          # 歌曲构建、MusicXML 集成、渲染编排
 │   ├── audio/audio_renderer.py  # FluidSynth 调用、WAV 校验与归一化
 │   ├── cli/main.py              # 一条命令完成生成 + 渲染
 │   └── tests/
 │       ├── fixtures/musicxml/   # 人工校验过的 MusicXML 样本
+│       ├── fixtures/chords/     # 和弦评测集（major/minor/expected）
 │       └── test_*.py
 ├── assets/soundfonts/           # 本地 SoundFont（不提交二进制）
 ├── storage/{midi,audio,...}/    # 生成物
-├── tools/                       # 本地 FluidSynth、wheel bootstrap、解析探针
-└── docs/                        # 架构、数据模型、开发日志、测试报告
+├── tools/                       # check.py、FluidSynth、wheel bootstrap、探针
+└── docs/                        # 架构、数据模型、依赖、开发日志、测试报告
 ```
 
 ## 环境要求
 
 | 组件 | 已验证版本 | 说明 |
 | --- | --- | --- |
-| Python | 3.11.18 | 由 conda 环境 `midi` 管理 |
+| Python | 3.11.18 | 由 conda 环境 `midi` 或 uv 的 `.venv` 管理 |
+| uv | 0.13.8 | 依赖锁定与干净环境重建（`tools/uv/uv.exe`） |
 | NumPy | 2.4.6 | WAV 采样检查与归一化 |
 | SciPy | 1.17.1 | 后续信号处理预留 |
 | music21 | 10.5.2 | MusicXML 解析与音乐理论对象 |
@@ -79,6 +96,22 @@ FluidSynth 的可执行文件和 SoundFont 不随仓库提供，需要本机安�
 `pyfluidsynth` 是可选的 Python 绑定：把 FluidSynth 的 `bin` 目录加入 `PATH` 后可以
 正常 `import fluidsynth` 并加载 SoundFont（已验证导入、加载 SoundFont 与合成输出）。但本项目
 的音频渲染仍直接调用 `fluidsynth` 命令行，不依赖该绑定，避免 DLL 搜索路径问题。
+
+### 用 uv 创建干净环境（推荐）
+
+`pyproject.toml` 声明全部版本，`uv.lock` 锁定 44 个包。干净环境重建步骤：
+
+```powershell
+$env:UV_CACHE_DIR = ".uv-cache"
+$env:TMP = ".uv-tmp"; $env:TEMP = ".uv-tmp"
+tools\uv\uv.exe lock      # 首次或依赖变化时
+tools\uv\uv.exe sync      # 从空目录创建 .venv 并安装
+.venv\Scripts\python.exe tools\check.py --render
+```
+
+`tools/check.py` 依次执行 ruff、compileall、pytest，`--render` 额外生成一份 MIDI 并
+调用 FluidSynth 渲染 WAV，作为干净环境验收的最后一步。`.uv-cache/`、`.uv-tmp/`、
+`tools/uv/` 不提交；`uv.lock` 必须提交。
 
 ### 用 conda 创建 Python 环境
 
@@ -167,10 +200,11 @@ python -m backend.cli.main --musicxml .\score.musicxml --pattern all --json
 - music21 会向临时目录写解析缓存；本机沙箱禁止写系统临时目录，因此解析器在导入后把
   `freezeThaw` 的 scratch 目录固定到 `storage/worktmp/music21`（需可写）。
 
-运行测试：
+统一检查（ruff + compileall + pytest，共 136 个测试）：
 
 ```powershell
-python -m pytest
+python tools\check.py
+python tools\check.py --render   # 追加一次 MIDI → WAV 验收
 ```
 
 ## 生成结果（2026-11-12 实测）
@@ -197,6 +231,27 @@ MIDI 为 48.0 秒（16 小节 × 4 拍 @ 80 BPM）；WAV 比 MIDI 长约 2.9 秒
 
 同一份输入经 `--pattern arpeggio` 渲染的 WAV 为 22.89 秒、peak 0.890、RMS 0.1356（含混响尾音）。
 
+## 和弦推断评测（第三阶段准备）
+
+带人工标注的评测集位于 `backend/tests/fixtures/chords/`：
+
+- `major/`：C 大调 I–IV–V–I、F 大调 I–IV–V–I、G 大调 I–IV–V–I 三条分解和弦进行。
+- `minor/`：A 小调进行（当前用于验证“可解析但编曲明确拒绝”）。
+- `expected/`：逐小节标注 root / quality / bass / 可接受候选集合的 JSON。
+
+指标由 `backend/music/chord_evaluation.py` 计算：Top-1 命中率、Top-3 召回、根音准确率、
+和弦品质准确率、转位准确率。得分是启发式评分，不是概率。
+
+| 数据集 | 小节 | Top-1 | Top-3 | 根音 | 品质 | 转位 |
+| --- | --- | --- | --- | --- | --- | --- |
+| c_major_progression | 4 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
+| f_major_progression | 4 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
+| g_major_cadence | 4 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
+
+当前数据集只有 3 条、12 个和弦窗口，且都是原位三和弦的分解和弦，**不能**据此宣称
+“和弦分析已达到实用精度”。它只用于防止回归，后续需要加入转位、七和弦、密集柱式、
+旋律音与和弦外音混合、歧义窗口等更难的样本。
+
 ## 数据约定
 
 - 音高统一使用 MIDI pitch number（C4 = 60）。
@@ -215,7 +270,12 @@ MIDI 为 48.0 秒（16 小节 × 4 拍 @ 80 BPM）；WAV 比 MIDI 长约 2.9 秒
 - 编曲器暂不支持弱起 / 不规则小节、同曲中途变拍号；遇到时会给出明确错误。
   解析器本身可以读取这些信息。
 - 和弦类型限于大三、小三、减、增、属七、大七、小七；C 大调四个基础和弦已覆盖。
-- 和弦推断当前只用大调自然音阶 + 简单评分，不做转位、借用和弦或人工校正界面。
+- 和弦推断当前只用大调自然音阶 + 简单评分，可返回 Top-K 候选与人工修改/锁定结构，
+  但还没有人工校正界面，也不支持转位、七和弦、借用和弦或转调。
+- 和弦评测集只有 3 条简单进行，指标不能代表真实乐谱难度。
+- 三种参考伴奏（block / arpeggio / bass_chord）的**人工试听尚未执行**：WAV 已通过
+  时长、峰值、RMS、削波与 PCM 有效性检查，但“听起来是否自然”必须由人耳确认。
+  试听步骤见 `docs/test-report.md`。
 - 前奏/尾奏使用固定级数模板（IV–V–I–V / IV–V–I–I），换调会换和弦，但模板本身固定。
 - 尚无 Web 界面、五线谱/简谱图片识别；Tone.js 播放属于后续阶段。
 - FluidSynth 渲染使用单 SoundFont 的 program 0；换音色需要另配 SoundFont。

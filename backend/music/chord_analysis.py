@@ -15,6 +15,12 @@ explicit (AGENTS.md 5.3 and the phase-2 plan).
 
 from __future__ import annotations
 
+from backend.models.chord_event import (
+    ChordAnalysis,
+    ChordCandidate,
+    ChordEvent,
+    ChordSource,
+)
 from backend.models.song_score import EPS, Chord, MusicNote, SongScore
 from backend.music.theory import (
     CHORD_INTERVALS,
@@ -131,12 +137,21 @@ def score_candidate(
     return total + _context_bonus(spec, degree, previous_degree, first_window, last_window)
 
 
-def infer_chords(
+def analyze_chords(
     score: SongScore,
     *,
     window_beats: float | None = None,
-) -> tuple[Chord, ...]:
-    """Infer one diatonic chord per window (one bar unless overridden)."""
+    top_k: int = 3,
+) -> ChordAnalysis:
+    """Infer ranked, editable chord events (one window per bar by default).
+
+    Every window keeps its top ``top_k`` candidates so a user interface can show
+    alternatives and let the user override the automatic choice.  ``score``
+    values are heuristic and uncalibrated; they are not probabilities.
+    """
+    if top_k < 1:
+        raise ValueError(f"top_k must be >= 1, got {top_k}")
+
     tonic, mode = resolve_key(score)
     if mode != "major":
         raise UnsupportedHarmonyError(MINOR_KEY_MESSAGE)
@@ -159,7 +174,7 @@ def infer_chords(
             windows.append((start, min(start + window_beats, total_beats)))
             start += window_beats
 
-    chords: list[Chord] = []
+    events: list[ChordEvent] = []
     previous_degree: int | None = None
     for index, (start, end) in enumerate(windows):
         scored = [
@@ -179,21 +194,50 @@ def infer_chords(
             )
             for degree, spec in enumerate(candidates, start=1)
         ]
-        _, degree, spec = max(scored, key=lambda item: (item[0], -item[1]))
-        chords.append(
-            Chord(
-                symbol=chord_symbol(spec.root_pc, spec.quality),
+        # Highest score wins; ties fall back to the lower scale degree so the
+        # result is deterministic across Python versions.
+        ranked = sorted(scored, key=lambda item: (item[0], -item[1]), reverse=True)
+        _, _, spec = ranked[0]
+        events.append(
+            ChordEvent(
                 root_pc=spec.root_pc,
                 quality=spec.quality,
                 start_beat=start,
                 duration=end - start,
+                symbol=chord_symbol(spec.root_pc, spec.quality),
+                candidates=tuple(
+                    ChordCandidate(
+                        root_pc=candidate_spec.root_pc,
+                        quality=candidate_spec.quality,
+                        score=round(float(candidate_score), 6),
+                        symbol=chord_symbol(candidate_spec.root_pc, candidate_spec.quality),
+                    )
+                    for candidate_score, _, candidate_spec in ranked[:top_k]
+                ),
+                confidence=None,
+                source=ChordSource.INFERRED,
             )
         )
-        previous_degree = degree
+        previous_degree = ranked[0][1]
 
-    if not chords:  # pragma: no cover - guarded by total_beats
+    if not events:  # pragma: no cover - guarded by total_beats
         raise ValueError("chord inference produced no chords")
-    return tuple(chords)
+
+    key_signature = score.key_signature or score.key
+    return ChordAnalysis(
+        key_signature=key_signature,
+        tonal_center=score.tonal_center or key_signature,
+        events=tuple(events),
+    )
+
+
+def infer_chords(
+    score: SongScore,
+    *,
+    window_beats: float | None = None,
+) -> tuple[Chord, ...]:
+    """Infer one diatonic chord per window (one bar unless overridden)."""
+    return analyze_chords(score, window_beats=window_beats).to_chords()
 
 
 def roman_numeral(degree: int) -> str:

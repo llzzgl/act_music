@@ -1,5 +1,13 @@
 """Public data model exports."""
 
+from .chord_event import (
+    ArrangementVersion,
+    ChordAnalysis,
+    ChordCandidate,
+    ChordEvent,
+    ChordSource,
+    chord_digest,
+)
 from .song_score import (
     EPS,
     KEY_MODES,
@@ -35,7 +43,12 @@ __all__ = [
     "VOICE_LEFT",
     "VOICE_RIGHT",
     "ArrangementConfig",
+    "ArrangementVersion",
     "Chord",
+    "ChordAnalysis",
+    "ChordCandidate",
+    "ChordEvent",
+    "ChordSource",
     "Hand",
     "KeySignatureEvent",
     "Measure",
@@ -50,6 +63,7 @@ __all__ = [
     "TimeSignature",
     "TimeSignatureEvent",
     "Track",
+    "chord_digest",
     "measure_at_beat",
     "notes_by_measure",
     "parse_progression",

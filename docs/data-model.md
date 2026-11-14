@@ -162,8 +162,13 @@ ArrangementConfig(pattern: str, intro_bars=4, body_bars=8, outro_bars=4,
 SongScore(song_id, title, key, tempo, time_signature, tempo_map,
           measures, sections, chords, tracks, arrangement, metadata={},
           notes=(), rests=(), parts=(),
-          key_signature_events=(), time_signature_events=())
+          key_signature_events=(), time_signature_events=(),
+          key_signature=None, tonal_center=None)
 ```
+
+`key_signature` 是乐谱实际写出的调号，`tonal_center` 是分析或人工确认的调性中心。
+两者必须分开：只看调号无法区分 C 大调与 A 小调，解析器默认把两者都填成同一个标签，
+第三阶段可以由分析或用户分别修改。
 
 派生属性 / 方法：
 
@@ -172,7 +177,8 @@ SongScore(song_id, title, key, tempo, time_signature, tempo_map,
 - `key_event`：第一个调号事件或 `None`。
 - `beat_to_seconds(beat)`：按 `tempo_map` 分段积分。
 - `duration_seconds`：全曲理论时长。
-- `performance_notes()`：合并 Tie 链，返回真正需要发声的音符。
+- `performance_notes(warnings=None)`：合并 Tie 链，返回真正需要发声的音符；传入
+  `warnings` 列表时会追加断开的 START / STOP 诊断信息。
 - `validate()`：见下一节。
 
 ## 4. `validate()` 校验内容
@@ -206,7 +212,27 @@ warning，不会静默丢弃。
   内部委托给 `with_measure_notes`。
 - `parse_progression(progression)`：去空格、去空项，返回非空和弦符号元组。
 
-## 7. MusicXML 映射（`backend/music/musicxml_parser.py`）
+## 7. 和弦分析结构（`backend/models/chord_event.py`）
+
+```python
+ChordCandidate(root_pc, quality, score, bass_pc=None, inversion=0, symbol="")
+ChordEvent(root_pc, quality, start_beat, duration, bass_pc=None, inversion=0,
+           symbol="", candidates=(), confidence=None,
+           source=ChordSource.INFERRED, is_locked=False)
+ChordAnalysis(key_signature, tonal_center, events, warnings=())
+ArrangementVersion(version, chords_digest, midi_path, wav_path=None, created_at="")
+```
+
+- `ChordSource ∈ {inferred, musicxml, manual}`；`manual_edited(**changes)` 会把 `source`
+  置为 `manual` 并锁定，自动分析不得覆盖锁定事件。
+- `candidates` 是 Top-K 候选，`score` 是启发式评分，`confidence` 默认 `None`；
+  任何界面都不能把评分显示为概率。
+- `ChordAnalysis.to_chords()` 产出编曲器使用的 `Chord`；`chord_digest(events)` 对
+  规范化 JSON 做 SHA-256，`ArrangementVersion.is_stale(digest)` 判断旧 MIDI/WAV 是否过期。
+- 和弦事件带 `bass_pc` / `inversion` 字段，但当前推断器只产出原位三和弦；转位属于
+  第三阶段 P0 的待实现项。
+
+## 8. MusicXML 映射（`backend/music/musicxml_parser.py`）
 
 | 音乐信息 | 来源 | SongScore 字段 |
 | --- | --- | --- |
@@ -225,8 +251,9 @@ warning，不会静默丢弃。
 music21 的 `KeySignature.asKey()` 对小调并不可靠（会把 A 小调报成 C 大调），解析器
 统一用 `(7 * fifths) % 12`（大调）与 `(7 * fifths + 9) % 12`（小调）计算主音。
 
-## 8. 阶段衔接
+## 9. 阶段衔接
 
-- 第三阶段和弦推断写入 `SongScore.chords`，人工修正也修改该字段。
+- 第三阶段和弦分析写入 `ChordAnalysis` / `SongScore.chords`，人工修正修改
+  `ChordEvent`（`source="manual"`、`is_locked=True`）后再编曲。
 - 第四阶段段落控制使用 `Section` 的包含式边界和 `tempo_map`。
 - 前端展示与播放使用同一份 `SongScore` 的 JSON 序列化结果。

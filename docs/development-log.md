@@ -146,4 +146,47 @@
 - 后续阶段的 Web/OMR 依赖（fastapi、uvicorn、python-multipart、pydantic-settings、
   opencv-python-headless、pyfluidsynth）尚未安装，留到对应阶段再补。
 
+## 2026-11-14 —— 第三阶段准备：依赖复现、MIDI 时间轴去私有 API、Tie 与和弦评测
+
+### 依赖
+
+- 新增 `pyproject.toml`（运行时 + `[dependency-groups] dev`）与 `.python-version=3.11`；
+  `uv lock` 解析 44 个包并生成 `uv.lock`（提交），`uv sync` 从空目录创建 `.venv` 成功。
+- 依赖文档拆成四类：`docs/dependencies.md`（运行时 / 开发 / 原生 FluidSynth + Audiveris /
+  SoundFont 资源）；明确 `pyfluidsynth` 不等于原生 FluidSynth。
+- `backend/requirements.txt` 只保留运行时依赖，新增 `backend/requirements-dev.txt`
+  （pytest、ruff、httpx）。
+- 新增统一检查入口 `tools/check.py`：ruff、compileall（排除 `.venv`/`.conda`）、pytest，
+  `--render` 追加一次 MIDI → WAV。干净 uv 环境中 136 个用例通过，渲染数值与阶段一一致。
+
+### 代码
+
+- 新增 `backend/music/tempo_map.py`：`TempoMap` / `TempoSegment`，统一拍位 ↔ 秒 ↔ tick，
+  同拍变速去重并 warning，`tempo_to_microseconds`。
+- 新增 `backend/music/midi_timeline.py`：mido 写入 Type-1 MIDI，conductor 轨道负责
+  set_tempo / 拍号 / 调号，每个声部一条轨道；`midi_generator.write_midi` 改为委托。
+- `backend/models/song_score.py`：`performance_notes(warnings=None)` 增加断 Tie 诊断；
+  `SongScore` 增加 `key_signature` / `tonal_center`。
+- 新增 `backend/models/chord_event.py`：`ChordEvent` / `ChordCandidate` / `ChordAnalysis` /
+  `ArrangementVersion` / `chord_digest`，支持人工修改锁定与旧渲染过期判定。
+- `backend/music/chord_analysis.py`：新增 `analyze_chords`（Top-K 候选），
+  `infer_chords` 返回首选和弦；小调仍明确拒绝。
+- 新增 `backend/music/chord_evaluation.py`：标注集加载、Top-1/Top-3/根音/品质/转位指标。
+- `backend/music/musicxml_parser.py`：删除手写 Tie 警告，改用 `performance_notes(warnings)`。
+
+### 测试与数据
+
+- 新增 `test_tempo_map.py`（6）、`test_ties.py`（7）、`test_chord_evaluation.py`（7），
+  全量 136 passed；`ruff check backend tools` 0 findings。
+- 新增和弦评测集 `backend/tests/fixtures/chords/{major,minor,expected}/`：
+  C/F/G 大调三条进行 + A 小调对照 + 逐窗口人工标注 JSON。
+- 三种参考 WAV 的人工试听**尚未执行**，在测试报告中保持“待人工”。
+
+### 遗留
+
+- 和弦推断未做转位、七和弦、借用和弦与转调；评测集只有 12 个简单窗口。
+- 编曲仍拒绝小调、弱起、变拍号（解析层可读）。
+- 人工试听待完成；`tools/check.py --render` 只能证明链路与数据有效。
+
+
 
