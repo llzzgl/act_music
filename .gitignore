@@ -40,6 +40,7 @@ storage/app/
 
 # Downloaded tool binaries
 tools/downloads/
+tools/node/
 tools/fluidsynth/
 # OMR toolchain extracted into the workspace (see docs/omr.md)
 tools/audiveris/
@@ -50,5 +51,9 @@ tools/lilypond/
 # SoundFont binaries are large; keep the directory documented in README instead
 assets/soundfonts/*
 !assets/soundfonts/.gitkeep
+
+# Frontend dependencies (install with npm); the built dist/ is committed so the
+# workbench runs immediately after clone
+frontend/node_modules/
 
 .dsh-project-memory/

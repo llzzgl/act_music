@@ -35,6 +35,7 @@ class SongOut(BaseModel):
 
 class SongDetail(SongOut):
     current_revision: RevisionSummary | None = None
+    latest_recognition: RecognitionOut | None = None
 
 
 class ScoreResponse(BaseModel):
@@ -75,9 +76,13 @@ class RecognitionOut(BaseModel):
     mxl_asset_id: str | None = None
     warnings: list[str] = Field(default_factory=list)
     errors: list[str] = Field(default_factory=list)
+    issues: list[dict[str, Any]] = Field(default_factory=list)
     statistics: dict[str, Any] = Field(default_factory=dict)
     quality: dict[str, Any] = Field(default_factory=dict)
     created_at: str
     started_at: str | None = None
     finished_at: str | None = None
+
+
+SongDetail.model_rebuild()
 

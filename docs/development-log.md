@@ -455,3 +455,22 @@ P0/P1 的和弦模型只处理“单一调性 + 调内和弦”。真实乐谱�
 - 依赖：fastapi 0.162.7、starlette 1.10.0、pydantic 2.14.3、uvicorn 0.54.0、
   python-multipart、pydantic-settings；测试客户端使用 `httpx2`（starlette 1.10 要求）。
 - 全量测试 216 passed；ruff、compileall 通过。
+
+## 2026-11-14 阶段五 M5.2：Web 乐谱工作台（原图 + OSMD 对照）
+
+- 后端新增 `GET /assets/{asset_id}/file`、`GET /songs/{song_id}/score/musicxml`，
+  `SongDetail.latest_recognition` 返回分级/警告/逐小节问题；`recognition_runs`
+  增加 `issues_json`（含 `measure_duration` / `empty_measure` / `missing_staff`）。
+- `app.py` 静态挂载 `frontend/dist` 到 `/app/`，默认数据库路径修正为工作区
+  `storage/app/midi.sqlite3`（此前误落到 `backend/storage/app`）。
+- 前端新建 `frontend/`：React 19 + TypeScript + Vite 7 + OpenSheetMusicDisplay；
+  拖拽/选择图片 → 创建歌曲 → 上传 → 后台识别轮询 → 原图与 OSMD 乐谱并排展示，
+  显示 A/B/C/D 分级、逐小节问题、警告与错误。
+- 构建：`tsc --noEmit` 通过；`vite build` 生成 `dist/assets/index-B87NuXm5.js`
+  (1,458,019 B) 与 `index-s_ZZhn7t.css` (3,218 B)。沙箱禁止 Node 管道 spawn，
+  安装需 `npm install --ignore-scripts`，构建需一次 `danger-full-access`。
+- 端到端冒烟 `tools/smoke_m52.py`：`needs_review` / grade B / manual true /
+  `measure_duration` / MusicXML 5,933 字符 / `/app/` 200。
+- 全量测试 216 passed，ruff 0，compileall 通过。
+- 未完成：Edge headless 在沙箱内无法创建 profile（ACL / mojo 拒绝访问），
+  OSMD 的实际视觉效果尚未截图确认，需在普通桌面环境补做。

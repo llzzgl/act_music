@@ -9,12 +9,14 @@ from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from backend.api.routes import router
 from backend.storage.db import Store, connect
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DB_PATH = PROJECT_ROOT / "storage" / "app" / "midi.sqlite3"
+FRONTEND_DIST = PROJECT_ROOT / "frontend" / "dist"
 
 
 def create_app(
@@ -40,6 +42,8 @@ def create_app(
     app.state.store = active_store
     app.state.db_path = str(resolved_db)
     app.include_router(router)
+    if FRONTEND_DIST.is_dir():
+        app.mount("/app", StaticFiles(directory=FRONTEND_DIST, html=True), name="workbench")
 
     @app.exception_handler(ValueError)
     async def value_error_handler(_: Request, exc: ValueError) -> JSONResponse:
@@ -53,7 +57,8 @@ def create_app(
         return {
             "name": "AI Piano Workbench",
             "phase": "5",
-            "milestone": "M5.0",
+            "milestone": "M5.2",
+            "workbench": "/app/",
             "docs": "/docs",
             "health": "/api/v1/health",
         }

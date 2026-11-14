@@ -38,7 +38,11 @@
   `manual_review_required=true`，不再仅凭 Audiveris 退出码判定成功。
 - 独立和弦 Dev/Held-out 评测集（30 乐句 / 124 窗口），转调单独统计
   precision / recall / 边界误差。
-- 204 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
+- 阶段五 Web 乐谱工作台（M5.0–M5.2）：FastAPI + SQLite 的数据模型与版本链
+  （songs / assets / recognition_runs / score_revisions / chord_analyses /
+  arrangements / jobs），上传与后台识别分离，识别进度可轮询；React 工作台
+  左侧原图、右侧 OSMD 乐谱，展示 A/B/C/D 分级、逐小节问题、警告与错误。
+- 216 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
 
 ## 目录结构
 
@@ -71,14 +75,21 @@ MIDI/
 │   │   ├── midi_generator.py    # MIDI 写出与检查
 │   │   └── pipeline.py          # 歌曲构建、MusicXML 集成、渲染编排
 │   ├── audio/audio_renderer.py  # FluidSynth 调用、WAV 校验与归一化
-│   ├── evaluation/              # 自动质量评价（结构/MIDI/和声/编曲/音频）
+│   ├── evaluation/              # 自动质量评价（结构/MIDI/和声/编曲/音频/识别）
 │   ├── omr/                     # 阶段四图片识别：预处理 / Audiveris / 结果 / 质量
+│   ├── api/                     # 阶段五 FastAPI：schemas / routes / app
+│   ├── services/                # 资产保存、后台识别任务
+│   ├── storage/                 # SQLite Store、SongScore 编解码
 │   ├── cli/main.py              # 一条命令完成生成 + 渲染 + 评价报告
 │   └── tests/
 │       ├── fixtures/musicxml/   # 人工校验过的 MusicXML 样本
 │       ├── fixtures/chords/     # 和弦评测集（major/minor/expected）
 │       ├── fixtures/score_images/ # 由参考 MusicXML 排版的谱面图片 + manifest
 │       └── test_*.py
+├── frontend/                     # 阶段五工作台（React + TS + Vite + OSMD）
+│   ├── src/{App.tsx,api.ts,main.tsx,styles.css}
+│   ├── dist/                     # 已构建产物，`/app/` 直接可用
+│   └── package.json / vite.config.ts / tsconfig.json
 ├── assets/soundfonts/           # 本地 SoundFont（不提交二进制）
 ├── storage/{midi,audio,...}/    # 生成物
 ├── tools/                       # check.py、FluidSynth、wheel bootstrap、探针
@@ -246,7 +257,24 @@ python -m backend.cli.main `
 识别链路与已知限制见 [`docs/omr.md`](docs/omr.md)：Audiveris 5.11.0（AGPL-3.0）以独立 CLI 子进程运行，
 参考真值始终是人工核对的 MusicXML；短小稀疏谱例可能返回 `No system found`，此时不会用猜测结果冒充成功。
 
-统一检查（ruff + compileall + pytest，共 204 个测试）：
+## 阶段五 Web 乐谱工作台（M5.2）
+
+```powershell
+# 启动 API 与工作台（frontend/dist 已构建并提交，无需 Node 即可打开页面）
+.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
+```
+
+打开 <http://127.0.0.1:8000/app/>：拖入 PNG/JPG/PDF（≤20 MB）→ 创建歌曲 → 上传 →
+后台识别（`queued → processing → needs_review/complete/failed`）→ 左侧原图、右侧
+OSMD 乐谱、逐小节问题与 A/B/C/D 分级。识别不到可信结果时显示 `failed`，不会伪造成功。
+
+- 数据库与上传文件：`storage/app/midi.sqlite3`、`storage/app/assets/`（均不提交）。
+- 前端开发模式：`cd frontend; npm run dev`（Vite 代理 `/api` 到 8000 端口）。
+- 重新构建：`npm run build`；本沙箱内 esbuild 需要一次 `danger-full-access` 才能 spawn。
+- 接口、版本链与状态机见 [`docs/phase5-data-model.md`](docs/phase5-data-model.md)，
+  页面与校正范围见 [`docs/web-workbench-architecture.md`](docs/web-workbench-architecture.md)。
+
+统一检查（ruff + compileall + pytest，共 216 个测试）：
 
 ```powershell
 python tools\check.py
@@ -340,8 +368,8 @@ MIDI 为 48.0 秒（16 小节 × 4 拍 @ 80 BPM）；WAV 比 MIDI 长约 2.9 秒
 - 五线谱图片识别已接入 Audiveris，但短小稀疏谱例（2–5 个音）会返回
   `No system found`；大谱表可能漏低音声部。10 张图片中 6 张有 MusicXML、
   5 张能形成可用 SongScore。简谱识别目前只有设计文档，没有实现。
-- 尚无 Web 界面；Tone.js 播放属于后续阶段。Web 工作台的页面/接口/校正边界见
-  `docs/web-workbench-architecture.md`。
+- 工作台 M5.2 目前只做“上传 → 识别 → 对照查看”（原图 + OSMD 只读乐谱 + 分级/告警）；
+  音符修正（M5.3）、和弦编辑（M5.4）与 Tone.js 播放（M5.5）尚未实现。
 - FluidSynth 渲染使用单 SoundFont 的 program 0；换音色需要另配 SoundFont。
 - WAV 尾部混响约 2–3 秒未裁剪，属于刻意保留的自然尾音。
 
@@ -354,23 +382,26 @@ MIDI 为 48.0 秒（16 小节 × 4 拍 @ 80 BPM）；WAV 比 MIDI 长约 2.9 秒
 - `docs/omr.md` — 五线谱图片识别（Audiveris）链路、数据集、质量分级与限制
 - `docs/chord-hard-dataset.md` — 独立和弦 Dev/Held-out 评测集与基线指标
 - `docs/web-workbench-architecture.md` — 阶段五 Web 音乐工作台方案
+- `docs/phase5-data-model.md` — 阶段五数据库表、API、状态机与版本链
 - `docs/jianpu-recognition-design.md` — 简谱识别设计（未实现）
 - `docs/development-log.md` — 开发记录
 - `docs/test-report.md` — 实际执行的测试与验收结果
 
-## 阶段五：Web 乐谱工作台（M5.0 / M5.1）
-
-后端 API 已可用（前端尚未开始）：
+## 阶段五：Web 乐谱工作台（M5.0 / M5.1 / M5.2）
 
 ```powershell
 .venv\Scripts\python.exe -m uvicorn backend.main:app --port 8000
+# 工作台：http://127.0.0.1:8000/app/
 ```
 
 - `POST /api/v1/songs` 创建歌曲
 - `POST /api/v1/songs/{id}/assets` 上传 PNG/JPG/PDF（≤ 20 MB）
 - `POST /api/v1/songs/{id}/recognitions` 后台排队识别
-- `GET /api/v1/recognitions/{run_id}` 轮询状态与 A/B/C/D 分级
+- `GET /api/v1/recognitions/{run_id}` 轮询状态、A/B/C/D 分级与逐小节问题
+- `GET /api/v1/songs/{id}/score/musicxml` 返回识别出的 MusicXML（供 OSMD 渲染）
+- `GET /api/v1/assets/{asset_id}/file` 返回原图
 
 识别在工作线程中执行（SQLite job 表 + 单 worker，无 Redis/Celery），
 API 不会把 Audiveris 退出码当作成功；`needs_review` 会在 `GET /songs/{id}` 与
-`GET /recognitions/{run_id}` 中明确返回。数据模型见 `docs/phase5-data-model.md`。
+`GET /recognitions/{run_id}` 中明确返回。数据模型见 `docs/phase5-data-model.md`，
+接口与页面设计见 `docs/web-workbench-architecture.md`。

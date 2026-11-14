@@ -116,3 +116,16 @@
 
 参数/业务错误统一 `{"error": {"code": "invalid_request", "message": "..."}}`，
 资源不存在返回 404，上传内容问题返回 400。
+
+### M5.2 对照查看接口
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/assets/{asset_id}/file` | 返回上传的原图/PDF（`FileResponse`） |
+| GET | `/songs/{song_id}/score/musicxml` | 解压最新 `.mxl` 并返回 MusicXML 文本，供 OSMD 渲染 |
+| GET | `/app/` | 构建后的 React 工作台（`frontend/dist` 静态挂载） |
+
+`GET /songs/{song_id}` 的 `SongDetail` 新增 `latest_recognition`（与 `/recognitions/{run_id}`
+同结构）。`RecognitionOut` 新增 `issues: [{measure, kind, message}]`：`measure_duration`
+表示某小节时值与拍号不符，`empty_measure` 表示空小节，`missing_staff` 表示原图疑似多谱表
+但识别结果缺声部。识别失败时 `status="failed"`、`issues` 仍保留可读原因。

@@ -263,4 +263,37 @@ MIDI 写入拆成三层，避免依赖 pretty_midi 的私有 API：
 - 大谱表合并为单 Part，低音声部可能漏音；
 - Audiveris 的量化误差会进入 `SongScore`，不做猜测性修正；
 - AGPL-3.0 合规评估尚未完成；
-- 尚无识别结果的人工校正界面（下一阶段 Web 工作台再做）。
+- 识别结果的人工校正编辑在 M5.3 / M5.4 实现（M5.2 只读展示）。
+
+## 8. 阶段五：Web 工作台层（M5.0–M5.2）
+
+```
+React + TypeScript + Vite + OSMD (frontend/)
+        │  /api/v1
+        ▼
+FastAPI (backend/api: app.py / routes.py / schemas.py)
+        │            │
+        │            └─ services/recognition_service.py  单 worker 线程 + jobs 表
+        ▼
+Store (backend/storage/db.py) ── SQLite storage/app/midi.sqlite3
+        │
+        ├─ assets（原图 / .mxl，内容寻址）
+        ├─ recognition_runs（status / grade / issues / warnings）
+        ├─ score_revisions（不可变 SongScore v2 快照，codec 编解码）
+        ├─ chord_analyses / arrangements（编辑后标记 stale）
+        └─ jobs（queued / running / done / failed）
+```
+
+关键边界：
+
+1. 上传与识别分离：`POST /songs/{id}/assets` 只落盘；`POST /songs/{id}/recognitions`
+   建 job + run 后立即返回 202；调用方轮询 `GET /recognitions/{run_id}`。
+2. 识别在独立线程中用独立 `Store` 连接执行，WAL 允许 API 同时读；API 路由不直接调
+   Audiveris，避免请求超时与进程状态泄漏。
+3. 识别成功标准不是退出码：只有产生可解析 `SongScore` 才写 revision；grade A 为
+   `completed`，B/C 为 `needs_review`，无乐谱为 `failed`。
+4. `frontend/dist` 由 FastAPI 挂到 `/app/`，因此克隆后只需启动 uvicorn 即可打开工作台；
+   前端开发模式走 Vite 代理。
+5. 工作台当前是只读对照：原图、OSMD 乐谱、分级、逐小节问题、警告/错误；音符与和弦
+   编辑、播放/导出分别在 M5.3–M5.5 实现。
+

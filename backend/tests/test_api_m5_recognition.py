@@ -61,6 +61,17 @@ def test_upload_then_recognition_needs_review(work_dir: Path) -> None:
         detail = client.get(f"/api/v1/songs/{song['id']}").json()
         assert detail["status"] == "needs_review"
         assert detail["current_revision"]["source"] == "omr"
+        assert detail["latest_recognition"]["grade"] == "B"
+        assert detail["latest_recognition"]["manual_review_required"] is True
+        assert any(issue["kind"] == "measure_duration" for issue in detail["latest_recognition"]["issues"])
+
+        original = client.get(f"/api/v1/assets/{asset['id']}/file")
+        assert original.status_code == 200
+        assert original.headers["content-type"].startswith("image/")
+
+        musicxml = client.get(f"/api/v1/songs/{song['id']}/score/musicxml")
+        assert musicxml.status_code == 200
+        assert "<score-partwise" in musicxml.text
 
         score = client.get(f"/api/v1/songs/{song['id']}/score")
         assert score.status_code == 200

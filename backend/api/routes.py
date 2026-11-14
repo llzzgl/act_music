@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import zipfile
+from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, PlainTextResponse
 
 from backend.api.schemas import (
     AssetOut,
@@ -47,9 +50,15 @@ def _revision_summary(row: dict[str, Any]) -> RevisionSummary:
 
 def _detail(store: Store, song: dict[str, Any]) -> SongDetail:
     current = store.current_score(song["id"])
+    latest = None
+    if song.get("latest_recognition_run_id"):
+        row = store.get_recognition_run(song["latest_recognition_run_id"])
+        if row is not None:
+            latest = _recognition_out(row)
     return SongDetail(
         **SongOut(**song).model_dump(),
         current_revision=_revision_summary(current[0]) if current else None,
+        latest_recognition=latest,
     )
 
 
@@ -120,6 +129,7 @@ def _recognition_out(row: dict[str, Any]) -> RecognitionOut:
         mxl_asset_id=row.get("mxl_asset_id"),
         warnings=load("warnings_json", []),
         errors=load("errors_json", []),
+        issues=load("issues_json", []),
         statistics=load("statistics_json", {}),
         quality=load("quality_json", {}),
         created_at=row["created_at"],
@@ -179,3 +189,53 @@ def get_recognition(run_id: str, store: StoreDep) -> RecognitionOut:
     if row is None:
         raise HTTPException(status_code=404, detail=f"recognition run not found: {run_id}")
     return _recognition_out(row)
+
+
+@router.get("/assets/{asset_id}/file", response_class=FileResponse)
+def get_asset_file(asset_id: str, store: StoreDep) -> FileResponse:
+    asset = store.get_asset(asset_id)
+    if asset is None:
+        raise HTTPException(status_code=404, detail=f"asset not found: {asset_id}")
+    path = Path(asset["path"])
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="asset file is missing on disk")
+    return FileResponse(
+        path,
+        media_type=asset.get("content_type") or "application/octet-stream",
+        filename=path.name,
+    )
+
+
+def _mxl_to_xml(path: Path) -> str:
+    if zipfile.is_zipfile(path):
+        with zipfile.ZipFile(path) as archive:
+            names = [name for name in archive.namelist() if name.lower().endswith((".xml", ".musicxml"))]
+            if not names:
+                raise ValueError("compressed MusicXML contains no XML part")
+            preferred = [name for name in names if not name.startswith("META-INF/")]
+            return archive.read(preferred[0] if preferred else names[0]).decode("utf-8")
+    return path.read_text(encoding="utf-8")
+
+
+@router.get("/songs/{song_id}/score/musicxml", response_class=PlainTextResponse)
+def get_score_musicxml(song_id: str, store: StoreDep) -> PlainTextResponse:
+    if store.get_song(song_id) is None:
+        raise HTTPException(status_code=404, detail=f"song not found: {song_id}")
+    current = store.current_score(song_id)
+    if current is None:
+        raise HTTPException(status_code=404, detail="song has no confirmed score revision")
+    revision = current[0]
+    run_id = revision.get("recognition_run_id")
+    if not run_id:
+        raise HTTPException(status_code=404, detail="current revision has no recognition run")
+    run = store.get_recognition_run(run_id)
+    if run is None or not run.get("mxl_asset_id"):
+        raise HTTPException(status_code=404, detail="recognition run has no MusicXML asset")
+    asset = store.get_asset(run["mxl_asset_id"])
+    if asset is None:
+        raise HTTPException(status_code=404, detail="MusicXML asset not found")
+    try:
+        xml = _mxl_to_xml(Path(asset["path"]))
+    except (OSError, ValueError, zipfile.BadZipFile) as exc:
+        raise HTTPException(status_code=422, detail=f"cannot read MusicXML: {exc}") from exc
+    return PlainTextResponse(xml, media_type="application/vnd.recordare.musicxml+xml")

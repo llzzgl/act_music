@@ -1,0 +1,87 @@
+export type Issue = {
+  measure: number | null;
+  kind: string;
+  message: string;
+};
+
+export type Recognition = {
+  id: string;
+  song_id: string;
+  status: "queued" | "processing" | "needs_review" | "completed" | "failed";
+  grade: string | null;
+  manual_review_required: boolean;
+  engine: string;
+  engine_version: string;
+  warnings: string[];
+  errors: string[];
+  issues: Issue[];
+  statistics: Record<string, number | string>;
+  quality: Record<string, unknown>;
+};
+
+export type Song = {
+  id: string;
+  title: string;
+  status: string;
+  latest_recognition_run_id: string | null;
+  latest_score_revision_id: string | null;
+  current_revision: { revision_no: number; note_count: number; measure_count: number; key_label: string } | null;
+  latest_recognition: Recognition | null;
+};
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`/api/v1${path}`, init);
+  if (!response.ok) {
+    let message = `${response.status} ${response.statusText}`;
+    try {
+      const body = await response.json();
+      message = body.detail ?? body.error?.message ?? message;
+    } catch {
+      /* keep status text */
+    }
+    throw new Error(message);
+  }
+  return (await response.json()) as T;
+}
+
+export async function createSong(title: string): Promise<Song> {
+  return request<Song>("/songs", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title }),
+  });
+}
+
+export async function uploadAsset(songId: string, file: File): Promise<{ id: string }> {
+  const form = new FormData();
+  form.append("file", file);
+  return request<{ id: string }>(`/songs/${songId}/assets`, { method: "POST", body: form });
+}
+
+export async function startRecognition(songId: string, assetId: string): Promise<Recognition> {
+  return request<Recognition>(`/songs/${songId}/recognitions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ asset_id: assetId }),
+  });
+}
+
+export async function getRecognition(runId: string): Promise<Recognition> {
+  return request<Recognition>(`/recognitions/${runId}`);
+}
+
+export async function getSong(songId: string): Promise<Song> {
+  return request<Song>(`/songs/${songId}`);
+}
+
+export async function getMusicXml(songId: string): Promise<string> {
+  const response = await fetch(`/api/v1/songs/${songId}/score/musicxml`);
+  if (!response.ok) {
+    throw new Error(`无法读取识别后的 MusicXML (${response.status})`);
+  }
+  return response.text();
+}
+
+export function assetFileUrl(assetId: string): string {
+  return `/api/v1/assets/${assetId}/file`;
+}

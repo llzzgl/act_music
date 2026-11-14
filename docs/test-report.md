@@ -26,7 +26,7 @@ All checks passed!
 [pytest] ok
 ```
 
-共 204 个用例。按文件分布（`pytest --collect-only -q` 汇总）：
+共 216 个用例。按文件分布（`pytest --collect-only -q` 汇总）：
 
 | 测试文件 | 用例数 | 覆盖内容 |
 | --- | --- | --- |
@@ -382,8 +382,8 @@ python -m backend.cli.main --image backend\tests\fixtures\score_images\c_major_b
 9. **OMR 边界**：6/10 图片产出 MusicXML、5/10 可形成 SongScore；短小稀疏谱例
    `No system found` 经 20 次变体实验仍无改善，归类为引擎限制；大谱表低音丢失在
    Audiveris 导出阶段，需等引擎升级或换 OMR 才能根治。
-10. **识别校正 UI 未实现**：阶段五点一才进入 Web 工作台；当前只能通过 JSON/MusicXML
-    人工修改，`ScoreRecognitionResult` 已带 `manual_review_required` 与分级。
+10. **识别校正编辑未实现**：M5.2 提供原图/乐谱对照与 A/B/C/D 分级，尚不能在页面上
+    修改音符或和弦（M5.3 / M5.4）；当前修改仍通过 JSON/MusicXML 完成。
 
 ## 10. 阶段五 M5.0 / M5.1（2026-11-14）
 
@@ -398,3 +398,47 @@ python -m backend.cli.main --image backend\tests\fixtures\score_images\c_major_b
 验收点：warning 链路 `ScoreRecognitionResult → recognition_validator →
 MusicEvaluationReport → evaluation JSON → API` 均有断言；`c_major_basic` 仍为
 grade B，不会被改写为 A。
+
+## 11. 阶段五 M5.2（2026-11-14）
+
+### 11.1 自动化测试
+
+`test_api_m5_recognition.py` 的 3 个用例已扩展到 M5.2 接口：识别完成后
+`GET /songs/{id}` 的 `latest_recognition.grade == "B"`、`manual_review_required` 为真、
+`issues` 含 `measure_duration`；`GET /assets/{id}/file` 返回 `image/*`；
+`GET /songs/{id}/score/musicxml` 返回含 `<score-partwise` 的文本。
+
+全量：**216 passed**；`ruff check backend tools` 0；`compileall` 通过。
+
+### 11.2 前端构建
+
+| 检查 | 命令 | 结果 |
+| --- | --- | --- |
+| TypeScript | `tsc --noEmit` | 通过 |
+| 生产构建 | `vite build` | 通过：`index-B87NuXm5.js` 1,458,019 B、`index-s_ZZhn7t.css` 3,218 B，5.45 s |
+
+说明：本沙箱禁止 Node 以管道方式 spawn 子进程，`npm install` 需要
+`--ignore-scripts`，`vite build` 的 esbuild 需要一次 `danger-full-access` 才能完成；
+这是环境限制，不是前端代码错误。
+
+### 11.3 端到端冒烟（真实服务）
+
+`tools/smoke_m52.py` 对 `127.0.0.1:8000` 执行完整用户流程：
+
+| 项目 | 实际结果 |
+| --- | --- |
+| 识别状态 | `needs_review` |
+| 分级 | `B`，`manual_review_required=true` |
+| 逐小节问题 | `["measure_duration"]` |
+| 警告 | 无调号（按 C 大调）、无速度（按 120 BPM） |
+| MusicXML | 5,933 字符，`<?xml version="1.0" encoding="UTF-8"?>` 开头 |
+| 歌曲详情 | `latest_recognition.grade == "B"` |
+| 工作台页面 | `GET /app/` → 200（SPA 外壳） |
+
+### 11.4 未完成的验证
+
+Edge headless 截图在当前沙箱不可用（`Failed to grant sandbox access ... 拒绝访问 0x5`、
+`Lock file can not be created`、mojo `platform_channel` 检查失败），因此
+**OSMD 实际渲染效果尚未被浏览器截图确认**；已验证的是类型检查、构建产物、
+MusicXML 接口与页面 HTTP 200。视觉验收需在无沙箱的桌面环境补做。
+

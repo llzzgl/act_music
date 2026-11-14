@@ -5,6 +5,11 @@
 M5.1–M5.5。所有表结构以 SQLite 实现，路径默认为 `storage/app/midi.sqlite3`，
 测试使用临时目录。
 
+**实现状态（2026-11-14）**：M5.0 数据模型/API 骨架、M5.1 上传 + 后台识别、
+M5.2 原图对照 + OSMD 工作台均已实现；M5.1 见提交 `a4da2c2`，M5.2 见提交
+`feat: add M5.2 image/score workbench`。M5.3 音符修正、M5.4 和弦编辑、
+M5.5 播放/导出尚未实现。
+
 ## 1. 设计原则
 
 1. **原始文件不可变**：上传图片、Audiveris 输出、每次 SongScore 修订、MIDI/WAV

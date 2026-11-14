@@ -122,6 +122,24 @@ def _run_recognition(
                 validation={"ok": True, "warnings": list(result.warnings)},
             )
 
+        issues = _score_issues(result.song_score) if result.song_score is not None else []
+        if (
+            result.expected_staves
+            and result.song_score is not None
+            and _recognised_staves(result.song_score) < result.expected_staves
+        ):
+            issues.insert(
+                0,
+                {
+                    "measure": None,
+                    "kind": "missing_staff",
+                    "message": (
+                        f"图片疑似有 {result.expected_staves} 个谱表，识别结果只有 "
+                        f"{_recognised_staves(result.song_score)} 个，请检查低声部是否丢失"
+                    ),
+                },
+            )
+
         if result.song_score is None or result.status is RecognitionStatus.FAILED:
             run_status = "failed"
         elif assessment.grade == "A":
@@ -138,6 +156,7 @@ def _run_recognition(
             quality_json=_dump(assessment.quality_report),
             warnings_json=_dump(list(result.warnings)),
             errors_json=_dump(list(result.errors)),
+            issues_json=_dump(issues),
             mxl_asset_id=mxl_asset_id,
             finished_at=_now(),
         )
@@ -153,6 +172,39 @@ def _run_recognition(
         traceback.print_exc()
     finally:
         store.close()
+
+
+def _score_issues(score) -> list[dict]:
+    """Bar-level problems a non-expert should look at before arranging."""
+    issues: list[dict] = []
+    for measure in score.measures:
+        signature = measure.time_signature or score.time_signature
+        expected = signature.bar_beats
+        if abs(float(measure.duration) - float(expected)) > 1e-6:
+            issues.append(
+                {
+                    "measure": measure.measure_number,
+                    "kind": "measure_duration",
+                    "message": (
+                        f"第 {measure.measure_number} 小节时值为 {measure.duration:g} 拍，"
+                        f"按 {signature.numerator}/{signature.denominator} 应为 {expected:g} 拍"
+                    ),
+                }
+            )
+        if not measure.notes:
+            issues.append(
+                {
+                    "measure": measure.measure_number,
+                    "kind": "empty_measure",
+                    "message": f"第 {measure.measure_number} 小节没有识别到音符，请检查",
+                }
+            )
+    return issues
+
+
+def _recognised_staves(score) -> int:
+    staves = {note.staff_id for note in score.all_notes}
+    return len(staves) if staves else 0
 
 
 def _dump(value: object) -> str:

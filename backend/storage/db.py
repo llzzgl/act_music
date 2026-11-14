@@ -59,6 +59,7 @@ CREATE TABLE IF NOT EXISTS recognition_runs (
     quality_json TEXT NOT NULL DEFAULT '{}',
     warnings_json TEXT NOT NULL DEFAULT '[]',
     errors_json TEXT NOT NULL DEFAULT '[]',
+    issues_json TEXT NOT NULL DEFAULT '[]',
     mxl_asset_id TEXT,
     job_id TEXT,
     started_at TEXT,
@@ -152,6 +153,7 @@ def connect(path: str | Path) -> sqlite3.Connection:
 
 def init_db(conn: sqlite3.Connection) -> None:
     conn.executescript(_SCHEMA)
+    _ensure_column(conn, "recognition_runs", "issues_json", "TEXT NOT NULL DEFAULT '[]'")
     row = conn.execute("SELECT version FROM schema_meta").fetchone()
     if row is None:
         conn.execute("INSERT INTO schema_meta(version) VALUES (?)", (SCHEMA_VERSION,))
@@ -164,6 +166,12 @@ def init_db(conn: sqlite3.Connection) -> None:
 
 def _row(row: sqlite3.Row) -> dict[str, Any]:
     return {key: row[key] for key in row.keys()}
+
+
+def _ensure_column(conn: sqlite3.Connection, table: str, column: str, decl: str) -> None:
+    columns = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+    if column not in columns:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
 
 
 class Store:
@@ -274,6 +282,7 @@ class Store:
             "quality_json",
             "warnings_json",
             "errors_json",
+            "issues_json",
             "mxl_asset_id",
             "started_at",
             "finished_at",
