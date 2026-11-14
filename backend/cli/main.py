@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from backend.audio.audio_renderer import AudioRenderError, WavInfo, inspect_wav
+from backend.evaluation import evaluate_song
 from backend.music.midi_generator import inspect_midi
 from backend.music.piano_arranger import PATTERNS
 from backend.music.pipeline import (
@@ -31,6 +32,9 @@ from backend.music.pipeline import (
     generate_from_musicxml,
     summarize,
 )
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_REPORT_DIR = PROJECT_ROOT / "storage" / "reports"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -63,6 +67,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--soundfont", default=None, help="explicit .sf2/.sf3 path")
     parser.add_argument("--midi-dir", default=str(DEFAULT_MIDI_DIR))
     parser.add_argument("--wav-dir", default=str(DEFAULT_AUDIO_DIR))
+    parser.add_argument("--report-dir", default=str(DEFAULT_REPORT_DIR))
+    parser.add_argument(
+        "--no-evaluate",
+        action="store_true",
+        help="skip the automated music quality report",
+    )
     parser.add_argument(
         "--no-render",
         action="store_true",
@@ -115,6 +125,25 @@ def _result_payload(
     return payload
 
 
+def _attach_evaluation(
+    payload: dict[str, Any],
+    score: Any,
+    midi_path: str,
+    wav_path: str | None,
+    report_dir: str | Path,
+) -> None:
+    """Run the automated report and persist it next to the other artifacts."""
+    report = evaluate_song(score, midi_path=midi_path, wav_path=wav_path)
+    payload["evaluation"] = report.as_dict()
+    destination = Path(report_dir) / f"{score.song_id}-evaluation.json"
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(
+        json.dumps(report.as_dict(), indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    payload["evaluation_path"] = str(destination.resolve())
+
+
 def _musicxml_results(
     args: argparse.Namespace,
     patterns: Sequence[str],
@@ -134,6 +163,10 @@ def _musicxml_results(
         )
         payload = _result_payload(pattern, build.score, build.midi_path, build.wav_path)
         payload["source_warnings"] = list(build.score.metadata.get("source_warnings", []))
+        if not args.no_evaluate:
+            _attach_evaluation(
+                payload, build.score, build.midi_path, build.wav_path, args.report_dir
+            )
         results.append(payload)
     return results
 
@@ -190,7 +223,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                     midi_dir=args.midi_dir,
                     wav_dir=args.wav_dir,
                 )
-                results.append(_result_payload(pattern, build.score, build.midi_path, build.wav_path))
+                payload = _result_payload(pattern, build.score, build.midi_path, build.wav_path)
+                if not args.no_evaluate:
+                    _attach_evaluation(
+                        payload, build.score, build.midi_path, build.wav_path, args.report_dir
+                    )
+                results.append(payload)
             header = (
                 f"Phase 1 PoC - {len(results)} pattern(s), "
                 f"{base.key} major, {base.tempo:g} BPM, {','.join(base.progression)}"
@@ -244,6 +282,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         else:
             print("  WAV     : skipped (--no-render)")
+        evaluation = item.get("evaluation")
+        if evaluation:
+            summary = evaluation["summary"]
+            print(
+                f"  eval    : {summary['fail']} failed, {summary['warn']} warning(s), "
+                f"{summary['pass']} passed -> {item.get('evaluation_path')}"
+            )
+            for warning in evaluation["warnings"][:5]:
+                print(f"      {warning}")
     return 0
 
 

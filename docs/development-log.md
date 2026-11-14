@@ -188,5 +188,36 @@
 - 编曲仍拒绝小调、弱起、变拍号（解析层可读）。
 - 人工试听待完成；`tools/check.py --render` 只能证明链路与数据有效。
 
+## 2026-11-14 自动质量评价（三层评价体系）
+
+- 背景：项目开发者不具备专业乐理判断能力，人工试听不能作为唯一验收手段。用户提出
+  “自动化检测 + 普通人试听 + 少量专业抽检”三层评价体系，并写入 AGENTS.md 第十七章。
+- 新增 `backend/evaluation/`：
+  - `evaluation_report.py`：`CheckStatus` / `CheckResult` / `CheckSection` /
+    `MusicEvaluationReport` / `evaluate_song` / `format_report`。
+  - `score_validator.py`：音符时值、时间轴、小节绑定、轨道一致、段落、和弦、Tempo Map、事件。
+  - `midi_validator.py`：Note On/Off 配对、tempo tick 与微秒、拍号/调号、通道/音色、文件长度。
+  - `harmony_validator.py`：强拍和弦音比例、低音对齐、和弦覆盖、显示符号。
+  - `arrangement_validator.py`：左右手音域、低音跳进、密度、双手同音、段落、型态音数。
+  - `audio_validator.py`：解码、峰值、削波、DC、采样率、时长、静音、首尾空段、跳变。
+- `pipeline.build_score` 现在写入 `key_signature_events` / `time_signature_events`，
+  MIDI 调号不再缺失，结构检查中的 key/time 事件不再 SKIP。
+- CLI 新增 `--report-dir`、`--no-evaluate`；每次生成后写
+  `storage/reports/<song_id>-evaluation.json`，JSON 报告内嵌 `evaluation`，
+  人类输出打印失败/警告数量与前 5 条提示。
+- 关键原则：只有可证明的数据错误用 FAIL，音乐合理性问题用 WARN（风险提示），
+  不生成笼统的音乐质量分数；`manual_review_required` 只是复核提示。
+- 新增 `backend/tests/test_evaluation.py`（11 例）与
+  `backend/tests/fixtures/audio_reference/README.md`；全量 147 passed，ruff 0。
+- 用户已试听三份参考 WAV 并反馈无明显问题；专业抽检仍待安排，测试报告中
+  “和声与编曲合理性”继续标注为待专业评估。
+- AGENTS.md 新增第十七章“音乐质量评价机制”，原第十七/十八章顺延为第十八/十九章。
+
+### 遗留
+
+- 自动评价是规则启发式：阈值（音域、密度、低音跳进）需在更多真实乐谱上校准。
+- 和声检查只能提示“强拍和弦音比例低”，不能判断经过音/挂留音是否合理。
+- 专业抽检尚未执行；阶段三开始前应完成一次 5–10 份乐谱的集中抽检。
+
 
 

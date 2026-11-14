@@ -170,6 +170,20 @@ MIDI 写入拆成三层，避免依赖 pretty_midi 的私有 API：
 - `verify_expected_duration` 保证 WAV 不短于乐谱理论时长（容差 0.5–1.0 s）。
   SoundFont 混响会让 WAV 长于 MIDI，这是允许的。
 
+### 4.9 自动质量评价（`backend/evaluation/`）
+
+- 五组独立 validator，均返回 `CheckResult`（`pass` / `warn` / `fail` / `skip`）：
+  - `score_validator`：音符时值、时间轴、小节绑定、轨道一致、段落、和弦、Tempo Map、事件。
+  - `midi_validator`：Note On/Off 配对、tempo tick 与微秒、拍号/调号、通道与音色、文件长度。
+  - `harmony_validator`：强拍和弦音比例、低音与和弦根音、和弦覆盖、显示符号。
+  - `arrangement_validator`：左右手音域、低音跳进、音符密度、双手同音、段落、型态音数。
+  - `audio_validator`：解码、峰值、削波、DC、采样率、时长、静音比例、首尾空白、跳变。
+- 只有可证明的数据错误用 `FAIL`；音乐合理性问题一律用 `WARN`，避免把经过音、邻音、
+  挂留音误判为错误。`manual_review_required` 只表示"建议人工看一下"。
+- `MusicEvaluationReport.as_dict()` 是稳定 JSON；CLI 每次生成后写
+  `storage/reports/<song_id>-evaluation.json`，并可用 `--no-evaluate` 关闭。
+- 不使用单一"音乐质量分数"；RMS、削波比例等只描述信号，不描述听感。
+
 ## 5. 关键设计决策
 
 - **以全局时间轴组织音符**：跨小节延音、弱起、多声部偏移不再需要截断或伪造小节。
@@ -188,7 +202,8 @@ MIDI 写入拆成三层，避免依赖 pretty_midi 的私有 API：
 - 编曲器暂不支持弱起 / 不规则小节、同曲中途变拍号；解析器可以读，但集成会明确报错。
 - 和弦推断只覆盖大调自然音阶三和弦，未做转位、借用和弦、七和弦与人工校正 UI。
 - 和弦评测集只有 3 条简单进行（12 个窗口），指标存在过拟合样本难度的风险。
-- 三种参考伴奏尚未完成人工试听；PCM 有效性检查不能证明听感自然。
+- 项目开发者已试听三份参考伴奏并未发现明显问题；专业抽检（和弦、低音、声部）仍待完成。
+  自动化检查只能证明数据与信号有效，不能证明音乐好听。
 - 依赖复现有三条路径（uv / conda / 离线 wheel），路径越多越需要 `tools/check.py`
   在干净环境中持续回归。
 - SoundFont 依赖音色质量；换 SF2/SF3 后响度由归一化兜底，但音色本身不受控。

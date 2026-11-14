@@ -215,6 +215,8 @@ def build_score(config: PocConfig) -> SongScore:
     )
 
     segment_chords = {segment.name: [chord.symbol for chord in segment.chords] for segment in segments}
+    tonic = key_pitch_class(config.key)
+    fifths = ((tonic * 7 + 5) % 12) - 5
     score = SongScore(
         song_id=config.song_id,
         title=f"Phase 1 PoC - {config.key} major - {config.pattern}",
@@ -228,6 +230,12 @@ def build_score(config: PocConfig) -> SongScore:
         tracks=tracks,
         arrangement=arrangement,
         notes=tuple(notes),
+        key_signature_events=(
+            KeySignatureEvent(beat=0.0, tonic=tonic, mode="major", fifths=fifths),
+        ),
+        time_signature_events=(
+            TimeSignatureEvent(beat=0.0, time_signature=config.time_signature),
+        ),
         metadata={
             "generator": "phase1-poc",
             "pattern": config.pattern,

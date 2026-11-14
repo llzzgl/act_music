@@ -17,6 +17,8 @@
 | `backend.music.chord_analysis.analyze_chords(score, top_k=3)` | 返回 `ChordAnalysis`，每个窗口带 Top-K `ChordCandidate` |
 | `backend.models.chord_event.ChordEvent.manually_edited(**changes)` | 人工修改和弦并锁定（`source="manual"`）；`ArrangementVersion.is_stale()` 判断旧渲染是否过期 |
 | `backend.music.chord_evaluation.evaluate_dataset(dir)` | 标注集评测（Top-1/Top-3/根音/品质/转位） |
+| `backend.evaluation.evaluate_song(score, midi_path=..., wav_path=...)` | 运行结构/MIDI/和声/编曲/音频五组检查，返回 `MusicEvaluationReport` |
+| `backend.evaluation.format_report(report)` | 把报告格式化为 CLI 可读文本 |
 | `backend.music.tempo_map.TempoMap.from_marks(marks)` | 拍位 ↔ 秒 ↔ tick 换算，供 MIDI 写入与测试 |
 | `backend.music.midi_generator.write_midi(score, path)` | `SongScore` → MIDI 文件（mido 写入，含 Tempo Map / 拍号 / 调号） |
 | `backend.audio.audio_renderer.render_midi_to_wav(...)` | MIDI → WAV（FluidSynth CLI） |
@@ -32,7 +34,17 @@
 | `--pattern {all,block,arpeggio,bass_chord}` | `all` | 伴奏型 |
 | `--intro-bars N` / `--outro-bars N` | 4 / 4 | MusicXML 路径下加在解析结果前后的前奏/尾奏小节数 |
 | `--no-render` | 关闭 | 只写 MIDI |
-| `--json` | 关闭 | 输出机器可读报告（含解析 warnings 数量） |
+| `--report-dir DIR` | `storage/reports` | 自动质量评价报告的目录 |
+| `--no-evaluate` | 关闭 | 跳过自动质量评价（只做生成/渲染） |
+| `--json` | 关闭 | 输出机器可读报告（含解析 warnings 数量与 `evaluation` 对象） |
+
+自动评价报告：
+
+- 每次结果默认写 `storage/reports/<song_id>-evaluation.json`，并在 CLI JSON 的
+  `results[i].evaluation` / `evaluation_path` 中返回。
+- 报告结构见 [data-model.md](data-model.md) 第 8 节；`fail`/`warn` 都是风险提示，
+  `manual_review_required` 只表示建议人工复核，不是合格结论。
+- 没有渲染时音频组为 `skip`；没有 MIDI 时 MIDI 组为 `skip`。
 
 错误约定：解析失败、编曲不支持（小调、弱起/不规则小节、变拍号）都会以
 `error: ...` 写入 stderr 并返回退出码 1；命令行不会静默输出半成品。

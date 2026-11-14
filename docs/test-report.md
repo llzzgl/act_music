@@ -26,7 +26,7 @@ All checks passed!
 [pytest] ok
 ```
 
-共 136 个用例。按文件分布（`pytest --collect-only -q` 汇总）：
+共 147 个用例。按文件分布（`pytest --collect-only -q` 汇总）：
 
 | 测试文件 | 用例数 | 覆盖内容 |
 | --- | --- | --- |
@@ -44,6 +44,7 @@ All checks passed!
 | test_audio.py | 9 | FluidSynth/SoundFont 存在性、WAV 头与 PCM 数据、静音/截断拒绝、归一化峰值 |
 | test_pipeline.py | 16 | 16 小节结构、段落边界、力度分层、和弦进行、终止和弦、3/4 拍、无前奏/尾奏、MIDI 输出 |
 | test_cli.py | 4 | CLI JSON 报告（三种伴奏型）、单伴奏型 + 96 BPM、人类可读输出、非法和弦报错 |
+| test_evaluation.py | 11 | 干净 POC 报告无 FAIL、JSON 序列化、时间轴断裂 FAIL、未配对 MIDI FAIL、速度不匹配 FAIL、错误和弦 WARN、左手越界 WARN、WAV 正常/削波/静音/过短、人工复核标记 |
 
 阶段一原有 83 个用例在模型 v2 改造后全部保持通过（`test_theory` / `test_arranger` /
 `test_sections` / `test_midi` / `test_audio` / `test_pipeline` / `test_cli`）。
@@ -148,7 +149,7 @@ MIDI 为 type 1、480 PPQ、80 BPM；WAV 比 MIDI 长 2.887 秒，是 SoundFont 
 
 从空目录执行 `uv lock` + `uv sync`：解析 44 个包，创建 `.venv` 并安装成功；
 Python 3.11.18、music21 10.5.2、pretty_midi 0.2.11.post0、mido 1.3.3、
-soundfile 0.14.0（libsndfile 1.2.2）。在该环境中 136 个测试全部通过。
+soundfile 0.14.0（libsndfile 1.2.2）。在该环境中 147 个测试全部通过。
 
 `python tools/check.py --render` 追加一次真实的 MIDI → WAV：
 
@@ -194,17 +195,44 @@ soundfile 0.14.0（libsndfile 1.2.2）。在该环境中 136 个测试全部通�
 数据集仅 12 个窗口、均为原位三和弦分解进行，只能防回归，不能代表真实精度。
 A 小调样本用于确认“可解析、编曲明确拒绝”。
 
-### 7.5 人工试听：**未执行（待人工）**
+### 7.5 人工试听
 
-已确认：WAV 为有效 16-bit PCM、时长正确、无削波、RMS 在合理范围。尚未由人耳试听
-以下文件，因此“听感自然”不作为已通过项：
+项目开发者已于 2026-11-14 试听三份参考 WAV，主观感受未发现明显问题（旋律/节奏/连贯性）。
+
+仍需完成的是**专业抽检**：请一位懂钢琴或伴奏的人对和弦、低音进行、声部安排做一次集中评估。在此之前，"和声与编曲合理性"不作为已通过项。
 
 - `storage/audio/poc-block-C-80bpm.wav`
 - `storage/audio/poc-arpeggio-C-80bpm.wav`
 - `storage/audio/poc-bass_chord-C-80bpm.wav`
 
-请人工播放并记录：节奏是否稳定、和弦是否浑浊、左右手音量比例、尾奏是否自然收束。
-可逐项填写的表格见 [listening-checklist.md](listening-checklist.md)（当前状态：待人工）。
+可逐项填写的表格见 [listening-checklist.md](listening-checklist.md)。
+
+### 7.6 自动质量评价报告（2026-11-14）
+
+新增 `backend/evaluation/`，CLI 每次生成后自动写出
+`storage/reports/<song_id>-evaluation.json`。以 arpeggio POC（`--no-render`）为例：
+
+```
+26 pass / 0 warn / 0 fail / 4 skip，manual_review_required = false
+```
+
+实际渲染（`tools/check.py --render`）时：
+
+```
+37 pass / 0 warn / 0 fail / 1 skip，manual_review_required = false
+```
+
+- 结构：音符时间轴、小节连续、MIDI 绑定、轨道一致、段落覆盖、和弦时间轴、Tempo Map 全部通过；
+  无 key/time 事件、无休止符时对应检查显式 SKIP，而不是静默通过。
+- MIDI：140 个 Note On/Off 配对、tick 级 Tempo 对齐、轨道/通道/音色、文件长度均通过。
+- 和声：50/50 强拍音为和弦音，低音与和弦根音一致（风险提示指标）。
+- 编曲：左手 [36,57] / 右手 [60,81]、低音跳进 ≤12 半音、密度 2.25 音/拍、9 音/小节分解型。
+- 音频：`--no-render` 时显式 SKIP；实际渲染时执行解码、削波、静音、DC、时长检查。
+  FluidSynth 混响会产生约 2–3 秒尾部，`audio_edges` 允许 4 秒以内尾音，
+  只有更长的异常尾部或明显延迟起音才给 WARN。
+
+测试覆盖了故意破坏的样本（时间轴断裂、未配对 Note On、速度不一致、错误和弦、左手越界、
+削波/静音/过短 WAV），确认报告会给出 FAIL 或 WARN，而不是一律通过。
 
 ## 8. 未解决问题与技术风险
 
@@ -223,5 +251,5 @@ A 小调样本用于确认“可解析、编曲明确拒绝”。
 7. **pyfluidsynth 仅在 DLL 可见时可用**：把 FluidSynth 的 `bin` 目录加入 `PATH` 后，
    `import fluidsynth`、加载 SoundFont、`get_samples()` 均已验证通过；音频渲染仍走
    CLI，避免运行时依赖 DLL 搜索路径。
-8. **未做人工试听**：音频质量通过 PCM 数据、MIDI 回读与时长校验确认，但尚未由人耳
-   验收三种伴奏型的听感；该项保持“待人工”，不计入已通过。
+8. **专业抽检未完成**：项目开发者已试听三份参考 WAV 并未发现明显问题；和弦、低音进行、
+   声部安排是否专业合理，仍需一位懂钢琴/编曲的人做一次集中抽检。

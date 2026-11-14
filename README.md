@@ -26,7 +26,9 @@
 - 和弦分析返回 Top-K 候选（`ChordEvent` / `ChordCandidate`），支持人工修改与锁定、
   编排版本 `ArrangementVersion`（按和弦摘要判定过期）。
 - 带人工标注的和弦评测集 + Top-1 / Top-3 / 根音 / 品质 / 转位五项指标。
-- 136 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
+- 自动质量评价：结构 / MIDI / 和声 / 编曲 / 音频五组检查，输出
+  `MusicEvaluationReport` 风险提示（不输出笼统的"音乐分数"）。
+- 147 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
 
 ## 目录结构
 
@@ -58,7 +60,8 @@ MIDI/
 │   │   ├── midi_generator.py    # MIDI 写出与检查
 │   │   └── pipeline.py          # 歌曲构建、MusicXML 集成、渲染编排
 │   ├── audio/audio_renderer.py  # FluidSynth 调用、WAV 校验与归一化
-│   ├── cli/main.py              # 一条命令完成生成 + 渲染
+│   ├── evaluation/              # 自动质量评价（结构/MIDI/和声/编曲/音频）
+│   ├── cli/main.py              # 一条命令完成生成 + 渲染 + 评价报告
 │   └── tests/
 │       ├── fixtures/musicxml/   # 人工校验过的 MusicXML 样本
 │       ├── fixtures/chords/     # 和弦评测集（major/minor/expected）
@@ -180,6 +183,18 @@ python -m backend.cli.main --json
 
 输出位置：`storage/midi/<song_id>.mid`、`storage/audio/<song_id>.wav`。
 
+每次生成后还会自动写出质量评价报告
+`storage/reports/<song_id>-evaluation.json`，包含结构、MIDI、和声、编曲、音频五组检查，
+以及 `warnings` 和 `manual_review_required`。它是风险提示，不是"音乐合格/不合格"的结论：
+
+```powershell
+# 自定义报告目录
+python -m backend.cli.main --pattern arpeggio --report-dir storage\reports
+
+# 跳过自动评价（只做生成/渲染）
+python -m backend.cli.main --pattern arpeggio --no-evaluate
+```
+
 ### 从 MusicXML 生成（第二阶段）
 
 ```powershell
@@ -200,7 +215,7 @@ python -m backend.cli.main --musicxml .\score.musicxml --pattern all --json
 - music21 会向临时目录写解析缓存；本机沙箱禁止写系统临时目录，因此解析器在导入后把
   `freezeThaw` 的 scratch 目录固定到 `storage/worktmp/music21`（需可写）。
 
-统一检查（ruff + compileall + pytest，共 136 个测试）：
+统一检查（ruff + compileall + pytest，共 147 个测试）：
 
 ```powershell
 python tools\check.py

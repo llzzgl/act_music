@@ -232,7 +232,29 @@ ArrangementVersion(version, chords_digest, midi_path, wav_path=None, created_at=
 - 和弦事件带 `bass_pc` / `inversion` 字段，但当前推断器只产出原位三和弦；转位属于
   第三阶段 P0 的待实现项。
 
-## 8. MusicXML 映射（`backend/music/musicxml_parser.py`）
+## 8. 自动质量评价结构（`backend/evaluation/`）
+
+```python
+CheckStatus ∈ {pass, warn, fail, skip}
+CheckResult(name, status, message, metrics={})
+CheckSection(name, checks=())        # counts/failed/warned/status
+MusicEvaluationReport(song_id, title, pattern, structure, midi, harmony,
+                      arrangement, audio)
+evaluate_song(score, *, midi_path=None, wav_path=None) -> MusicEvaluationReport
+```
+
+- 五个 section 分别由 `score_validator` / `midi_validator` / `harmony_validator` /
+  `arrangement_validator` / `audio_validator` 产生。
+- `FAIL` 只用于可证明的数据错误（未配对 Note On、时间轴断裂、静音/削波 WAV 等）；
+  和声与编曲的合理性问题使用 `WARN`，提示人工复核，不直接判定对错。
+- `manual_review_required` 是路由提示（存在任何 WARN/FAIL），不是质量结论。
+- `as_dict()` 输出稳定 JSON：`summary{fail,warn,pass,skip,manual_review_required}`、
+  `structure_checks` / `midi_checks` / `harmony_checks` / `arrangement_checks` /
+  `audio_checks`、`warnings`、`manual_review_required`。
+- 没有 MIDI/WAV 时对应 section 为 `skip`；validator 内部异常会转成
+  `validator_error` FAIL，避免异常吞掉报告。
+
+## 9. MusicXML 映射（`backend/music/musicxml_parser.py`）
 
 | 音乐信息 | 来源 | SongScore 字段 |
 | --- | --- | --- |
@@ -251,7 +273,7 @@ ArrangementVersion(version, chords_digest, midi_path, wav_path=None, created_at=
 music21 的 `KeySignature.asKey()` 对小调并不可靠（会把 A 小调报成 C 大调），解析器
 统一用 `(7 * fifths) % 12`（大调）与 `(7 * fifths + 9) % 12`（小调）计算主音。
 
-## 9. 阶段衔接
+## 10. 阶段衔接
 
 - 第三阶段和弦分析写入 `ChordAnalysis` / `SongScore.chords`，人工修正修改
   `ChordEvent`（`source="manual"`、`is_locked=True`）后再编曲。
