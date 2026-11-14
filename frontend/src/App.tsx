@@ -2,7 +2,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { DragEvent } from "react";
 import { OpenSheetMusicDisplay } from "opensheetmusicdisplay";
 import * as api from "./api";
-import type { Recognition } from "./api";
+import type { Recognition, ScoreDoc, ScoreNote } from "./api";
+
+const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+
+function noteName(pitch: number): string {
+  return `${NOTE_NAMES[((pitch % 12) + 12) % 12]}${Math.floor(pitch / 12) - 1}`;
+}
 
 const STATUS_TEXT: Record<string, string> = {
   uploaded: "已上传",
@@ -29,6 +35,11 @@ export default function App() {
   const [assetId, setAssetId] = useState<string | null>(null);
   const [run, setRun] = useState<Recognition | null>(null);
   const [xml, setXml] = useState<string | null>(null);
+  const [scoreDoc, setScoreDoc] = useState<ScoreDoc | null>(null);
+  const [notes, setNotes] = useState<ScoreNote[]>([]);
+  const [editMessage, setEditMessage] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [saveNote, setSaveNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -64,6 +75,9 @@ export default function App() {
     setRun(null);
     setXml(null);
     setAssetId(null);
+    setScoreDoc(null);
+    setNotes([]);
+    setSaveNote(null);
     try {
       const title = file.name.replace(/\.[^.]+$/, "");
       const created = await api.createSong(title);
@@ -85,6 +99,9 @@ export default function App() {
       setSong(detail);
       if (detail.current_revision) {
         setXml(await api.getMusicXml(created.id));
+        const doc = await api.getScoreDoc(created.id);
+        setScoreDoc(doc.score);
+        setNotes(doc.score.notes.map((note) => ({ ...note })));
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -105,7 +122,67 @@ export default function App() {
     setRun(null);
     setXml(null);
     setAssetId(null);
+    setScoreDoc(null);
+    setNotes([]);
+    setSaveNote(null);
     setError(null);
+  };
+
+  const measureOf = (beat: number): number => {
+    if (!scoreDoc) return 0;
+    const measure = scoreDoc.measures.find(
+      (item) => beat >= item.start_beat - 1e-6 && beat < item.start_beat + item.duration - 1e-6,
+    );
+    return measure?.measure_number ?? scoreDoc.measures.at(-1)?.measure_number ?? 0;
+  };
+
+  const updateNote = (index: number, field: keyof ScoreNote, value: number) => {
+    setNotes((current) =>
+      current.map((note, position) => (position === index ? { ...note, [field]: value } : note)),
+    );
+    setSaveNote(null);
+  };
+
+  const removeNote = (index: number) => {
+    setNotes((current) => current.filter((_, position) => position !== index));
+    setSaveNote(null);
+  };
+
+  const addNote = () => {
+    const measure = scoreDoc?.measures.at(-1);
+    setNotes((current) => [
+      ...current,
+      {
+        pitch: 60,
+        start_beat: measure?.start_beat ?? 0,
+        duration: 1,
+        velocity: 80,
+        voice: 0,
+        part_id: "P1",
+        staff_id: 1,
+        voice_id: 1,
+        tie: "none",
+      },
+    ]);
+    setSaveNote(null);
+  };
+
+  const saveEdits = async () => {
+    if (!song || !scoreDoc) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const result = await api.patchScore(song.id, { ...scoreDoc, notes }, editMessage);
+      setSaveNote(`已保存为修订 v${result.revision.revision_no}（${result.revision.note_count} 个音符）`);
+      const [detail, doc] = await Promise.all([api.getSong(song.id), api.getScoreDoc(song.id)]);
+      setSong(detail);
+      setScoreDoc(doc.score);
+      setNotes(doc.score.notes.map((note) => ({ ...note })));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setSaving(false);
+    }
   };
 
   const grade = run?.grade ?? song?.latest_recognition?.grade ?? null;
@@ -153,6 +230,7 @@ export default function App() {
       )}
 
       {song && (
+        <>
         <main className="workbench">
           <aside className="panel quality">
             <div className="panel-title">
@@ -253,6 +331,125 @@ export default function App() {
             <div ref={scoreRef} className="osmd" />
           </section>
         </main>
+
+        <section className="panel editor">
+          <div className="panel-title">
+            <h2>音符校对</h2>
+            <span className="muted">保存为新修订，识别原稿不会被覆盖</span>
+          </div>
+          {!scoreDoc && <div className="placeholder">识别完成后可逐音符校对</div>}
+          {scoreDoc && (
+            <>
+              <div className="editor-toolbar">
+                <button onClick={addNote} disabled={saving}>
+                  添加音符
+                </button>
+                <input
+                  className="message-input"
+                  placeholder="修订说明（可选，例如“第 2 小节第三个音应为 D”）"
+                  value={editMessage}
+                  maxLength={200}
+                  onChange={(event) => setEditMessage(event.target.value)}
+                />
+                <button className="primary" onClick={() => void saveEdits()} disabled={saving}>
+                  {saving ? "保存中…" : "保存修正"}
+                </button>
+                {saveNote && <span className="save-note">{saveNote}</span>}
+              </div>
+              <div className="note-table-wrap">
+                <table className="note-table">
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>小节</th>
+                      <th>音高 (MIDI)</th>
+                      <th>音名</th>
+                      <th>开始拍</th>
+                      <th>时值（拍）</th>
+                      <th>声部</th>
+                      <th>谱表</th>
+                      <th />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {notes.map((note, index) => (
+                      <tr key={index}>
+                        <td>{index + 1}</td>
+                        <td>{measureOf(note.start_beat)}</td>
+                        <td>
+                          <input
+                            type="number"
+                            min={12}
+                            max={108}
+                            value={note.pitch}
+                            onChange={(event) =>
+                              updateNote(index, "pitch", Number(event.target.value))
+                            }
+                          />
+                        </td>
+                        <td className="note-name">{noteName(note.pitch)}</td>
+                        <td>
+                          <input
+                            type="number"
+                            step="0.25"
+                            min={0}
+                            value={note.start_beat}
+                            onChange={(event) =>
+                              updateNote(index, "start_beat", Number(event.target.value))
+                            }
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="number"
+                            step="0.25"
+                            min={0.25}
+                            value={note.duration}
+                            onChange={(event) =>
+                              updateNote(index, "duration", Number(event.target.value))
+                            }
+                          />
+                        </td>
+                        <td>
+                          <select
+                            value={note.voice_id}
+                            onChange={(event) =>
+                              updateNote(index, "voice_id", Number(event.target.value))
+                            }
+                          >
+                            <option value={1}>右手 1</option>
+                            <option value={2}>左手 2</option>
+                          </select>
+                        </td>
+                        <td>
+                          <select
+                            value={note.staff_id}
+                            onChange={(event) =>
+                              updateNote(index, "staff_id", Number(event.target.value))
+                            }
+                          >
+                            <option value={1}>1</option>
+                            <option value={2}>2</option>
+                          </select>
+                        </td>
+                        <td>
+                          <button className="link danger" onClick={() => removeNote(index)}>
+                            删除
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="hint">
+                当前支持音高、开始拍、时值、声部、谱表与增删音符；拍号与小节网格修改留到后续里程碑。
+                保存后会生成新的 ScoreRevision，旧的和弦分析与伴奏会被标记为过期。
+              </p>
+            </>
+          )}
+        </section>
+        </>
       )}
     </div>
   );

@@ -263,9 +263,9 @@ MIDI 写入拆成三层，避免依赖 pretty_midi 的私有 API：
 - 大谱表合并为单 Part，低音声部可能漏音；
 - Audiveris 的量化误差会进入 `SongScore`，不做猜测性修正；
 - AGPL-3.0 合规评估尚未完成；
-- 识别结果的人工校正编辑在 M5.3 / M5.4 实现（M5.2 只读展示）。
+- 识别结果的人工校正编辑在 M5.3 实现（音符表 → 新 revision），M5.4 处理和弦编辑。
 
-## 8. 阶段五：Web 工作台层（M5.0–M5.2）
+## 8. 阶段五：Web 工作台层（M5.0–M5.3）
 
 ```
 React + TypeScript + Vite + OSMD (frontend/)
@@ -273,7 +273,8 @@ React + TypeScript + Vite + OSMD (frontend/)
         ▼
 FastAPI (backend/api: app.py / routes.py / schemas.py)
         │            │
-        │            └─ services/recognition_service.py  单 worker 线程 + jobs 表
+        │            ├─ services/recognition_service.py  单 worker 线程 + jobs 表
+        │            └─ services/score_edit.py           修订校验 + 新 revision
         ▼
 Store (backend/storage/db.py) ── SQLite storage/app/midi.sqlite3
         │
@@ -293,7 +294,10 @@ Store (backend/storage/db.py) ── SQLite storage/app/midi.sqlite3
 3. 识别成功标准不是退出码：只有产生可解析 `SongScore` 才写 revision；grade A 为
    `completed`，B/C 为 `needs_review`，无乐谱为 `failed`。
 4. `frontend/dist` 由 FastAPI 挂到 `/app/`，因此克隆后只需启动 uvicorn 即可打开工作台；
-   前端开发模式走 Vite 代理。
-5. 工作台当前是只读对照：原图、OSMD 乐谱、分级、逐小节问题、警告/错误；音符与和弦
-   编辑、播放/导出分别在 M5.3–M5.5 实现。
+   前端开发模式走 Vite 代理。注意 `vite.config.ts` 的 `base` 必须是 `/app/`。
+5. 人工修正不覆盖原修订：`PATCH /songs/{id}/score` 校验时间轴与音符一致性后写入新的
+   `manual` 修订，parent 指向被编辑修订，并把旧 `chord_analyses` / `arrangements` 标记
+   `stale`；OMR 修订保留用于对照与回退。
+6. OSMD 当前渲染原始识别 MusicXML；修正后的乐谱重绘需要 SongScore→MusicXML 导出器，
+   播放/导出在 M5.5 实现。
 

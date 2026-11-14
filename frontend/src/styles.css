@@ -274,3 +274,101 @@ body {
   color: var(--muted);
   cursor: default;
 }
+
+.editor {
+  margin-top: 18px;
+}
+
+.editor-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.editor-toolbar button {
+  border: 1px solid var(--border);
+  background: #fff;
+  border-radius: 6px;
+  padding: 6px 12px;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.editor-toolbar button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.editor-toolbar button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.message-input {
+  flex: 1;
+  min-width: 280px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 10px;
+  font-size: 13px;
+}
+
+.save-note {
+  color: var(--ok);
+  font-size: 13px;
+}
+
+.note-table-wrap {
+  max-height: 340px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #fff;
+}
+
+.note-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.note-table th,
+.note-table td {
+  padding: 5px 8px;
+  border-bottom: 1px solid #eef1f5;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.note-table th {
+  position: sticky;
+  top: 0;
+  background: #fafbfc;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.note-table input,
+.note-table select {
+  width: 76px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 3px 5px;
+  font-size: 13px;
+}
+
+.note-table select {
+  width: 86px;
+}
+
+.note-table .note-name {
+  color: var(--muted);
+  width: 48px;
+}
+
+.link.danger {
+  color: var(--danger);
+}

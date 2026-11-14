@@ -38,11 +38,13 @@
   `manual_review_required=true`，不再仅凭 Audiveris 退出码判定成功。
 - 独立和弦 Dev/Held-out 评测集（30 乐句 / 124 窗口），转调单独统计
   precision / recall / 边界误差。
-- 阶段五 Web 乐谱工作台（M5.0–M5.2）：FastAPI + SQLite 的数据模型与版本链
+- 阶段五 Web 乐谱工作台（M5.0–M5.3）：FastAPI + SQLite 的数据模型与版本链
   （songs / assets / recognition_runs / score_revisions / chord_analyses /
   arrangements / jobs），上传与后台识别分离，识别进度可轮询；React 工作台
   左侧原图、右侧 OSMD 乐谱，展示 A/B/C/D 分级、逐小节问题、警告与错误。
-- 216 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
+  M5.3 增加音符修正表：可改音高 / 开始拍 / 时值 / 声部 / 谱表、增删音符，
+  保存后生成新的 `manual` 修订并自动把旧和弦分析与伴奏标记为过期。
+- 220 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
 
 ## 目录结构
 
@@ -257,7 +259,7 @@ python -m backend.cli.main `
 识别链路与已知限制见 [`docs/omr.md`](docs/omr.md)：Audiveris 5.11.0（AGPL-3.0）以独立 CLI 子进程运行，
 参考真值始终是人工核对的 MusicXML；短小稀疏谱例可能返回 `No system found`，此时不会用猜测结果冒充成功。
 
-## 阶段五 Web 乐谱工作台（M5.2）
+## 阶段五 Web 乐谱工作台（M5.3）
 
 ```powershell
 # 启动 API 与工作台（frontend/dist 已构建并提交，无需 Node 即可打开页面）
@@ -268,13 +270,19 @@ python -m backend.cli.main `
 后台识别（`queued → processing → needs_review/complete/failed`）→ 左侧原图、右侧
 OSMD 乐谱、逐小节问题与 A/B/C/D 分级。识别不到可信结果时显示 `failed`，不会伪造成功。
 
+M5.3 在页面底部提供音符修正表：音高（MIDI）、开始拍、时值、声部、谱表可改，可增删
+音符并填写修订说明；保存调用 `PATCH /api/v1/songs/{id}/score`，生成新的 `manual`
+修订，旧和弦分析与伴奏被标记为 stale。当前 OSMD 仍渲染识别得到的原始 MusicXML，
+修正结果以表格和修订数据为准；修正后的乐谱重新渲染需要后续的 SongScore→MusicXML
+导出器（见“已知限制”）。
+
 - 数据库与上传文件：`storage/app/midi.sqlite3`、`storage/app/assets/`（均不提交）。
-- 前端开发模式：`cd frontend; npm run dev`（Vite 代理 `/api` 到 8000 端口）。
+- 前端开发模式：`cd frontend; npm run dev`（Vite 代理 `/api` 到 8000 端口，页面在 `/app/`）。
 - 重新构建：`npm run build`；本沙箱内 esbuild 需要一次 `danger-full-access` 才能 spawn。
 - 接口、版本链与状态机见 [`docs/phase5-data-model.md`](docs/phase5-data-model.md)，
   页面与校正范围见 [`docs/web-workbench-architecture.md`](docs/web-workbench-architecture.md)。
 
-统一检查（ruff + compileall + pytest，共 216 个测试）：
+统一检查（ruff + compileall + pytest，共 220 个测试）：
 
 ```powershell
 python tools\check.py
@@ -368,8 +376,9 @@ MIDI 为 48.0 秒（16 小节 × 4 拍 @ 80 BPM）；WAV 比 MIDI 长约 2.9 秒
 - 五线谱图片识别已接入 Audiveris，但短小稀疏谱例（2–5 个音）会返回
   `No system found`；大谱表可能漏低音声部。10 张图片中 6 张有 MusicXML、
   5 张能形成可用 SongScore。简谱识别目前只有设计文档，没有实现。
-- 工作台 M5.2 目前只做“上传 → 识别 → 对照查看”（原图 + OSMD 只读乐谱 + 分级/告警）；
-  音符修正（M5.3）、和弦编辑（M5.4）与 Tone.js 播放（M5.5）尚未实现。
+- 工作台 M5.3 已支持“上传 → 识别 → 对照查看 → 音符修正并生成新修订”；
+  修正后的乐谱暂不在 OSMD 中重绘（需要 SongScore→MusicXML 导出器），
+  和弦编辑（M5.4）与 Tone.js 播放（M5.5）尚未实现。
 - FluidSynth 渲染使用单 SoundFont 的 program 0；换音色需要另配 SoundFont。
 - WAV 尾部混响约 2–3 秒未裁剪，属于刻意保留的自然尾音。
 

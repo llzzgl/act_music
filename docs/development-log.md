@@ -474,3 +474,21 @@ P0/P1 的和弦模型只处理“单一调性 + 调内和弦”。真实乐谱�
 - 全量测试 216 passed，ruff 0，compileall 通过。
 - 未完成：Edge headless 在沙箱内无法创建 profile（ACL / mojo 拒绝访问），
   OSMD 的实际视觉效果尚未截图确认，需在普通桌面环境补做。
+
+
+## 2026-11-14 阶段五 M5.3：音符修正与修订链
+
+- 新增 `backend/services/score_edit.py`：`apply_score_edit()` 校验小节网格不变、
+  刷新拍号、重建 measure 音符映射并 `validate()`，保存为 `manual` 修订
+  （parent 指向原修订，旧和弦分析/伴奏标记 stale）。
+- 新增 `PATCH /api/v1/songs/{song_id}/score`（`ScorePatch` / `ScorePatchResponse`），
+  返回新修订与 validation；非法编辑返回 400。
+- 前端新增音符修正表：音高/开始拍/时值/声部/谱表可改，可增删音符并填写修订说明；
+  保存后刷新修订号。
+- 修复前端构建挂载路径：`vite.config.ts` 增加 `base: "/app/"`，此前 HTML 引用
+  `/assets/...` 会在 `/app/` 下 404；重建后 JS/CSS 均返回 200。
+- 新增 `backend/tests/test_api_m5_edit.py`（4 例）；全量 220 passed，ruff 0。
+- 冒烟（真实服务）：识别 grade B / manual true，编辑后 revision 2（manual），
+  音高 62；页面 `/app/` 200，静态资源 200。
+- 限制：OSMD 仍渲染原始识别 MusicXML，修正后重绘需要 SongScore→MusicXML 导出器；
+  小节网格编辑暂未开放。

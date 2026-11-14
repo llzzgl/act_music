@@ -26,7 +26,7 @@ All checks passed!
 [pytest] ok
 ```
 
-共 216 个用例。按文件分布（`pytest --collect-only -q` 汇总）：
+共 220 个用例。按文件分布（`pytest --collect-only -q` 汇总）：
 
 | 测试文件 | 用例数 | 覆盖内容 |
 | --- | --- | --- |
@@ -393,7 +393,7 @@ python -m backend.cli.main --image backend\tests\fixtures\score_images\c_major_b
 | `test_api_m5_recognition.py` | 3 | 上传 → 后台识别 → `needs_review`（grade B / manual true）；坏图 `failed` 且无 revision；不支持类型 400 |
 | `test_omr.py`（新增 3 例） | 11 | 图像 staff 数估计、grand-staff 缺低声部必须人工复核、CLI JSON 保留 grade/warnings |
 
-全量：**216 passed**；`ruff check backend tools` 0；`compileall` 通过。
+全量：**220 passed**；`ruff check backend tools` 0；`compileall` 通过。
 
 验收点：warning 链路 `ScoreRecognitionResult → recognition_validator →
 MusicEvaluationReport → evaluation JSON → API` 均有断言；`c_major_basic` 仍为
@@ -408,7 +408,7 @@ grade B，不会被改写为 A。
 `issues` 含 `measure_duration`；`GET /assets/{id}/file` 返回 `image/*`；
 `GET /songs/{id}/score/musicxml` 返回含 `<score-partwise` 的文本。
 
-全量：**216 passed**；`ruff check backend tools` 0；`compileall` 通过。
+全量：**220 passed**；`ruff check backend tools` 0；`compileall` 通过。
 
 ### 11.2 前端构建
 
@@ -441,4 +441,45 @@ Edge headless 截图在当前沙箱不可用（`Failed to grant sandbox access .
 `Lock file can not be created`、mojo `platform_channel` 检查失败），因此
 **OSMD 实际渲染效果尚未被浏览器截图确认**；已验证的是类型检查、构建产物、
 MusicXML 接口与页面 HTTP 200。视觉验收需在无沙箱的桌面环境补做。
+
+## 12. 阶段五 M5.3 音符修正（2026-11-14）
+
+### 12.1 自动化测试
+
+| 测试文件 | 用例数 | 覆盖 |
+| --- | --- | --- |
+| `test_api_m5_edit.py` | 4 | 保存修订（`manual`、parent、note_count 不变、pitch 62、OMR 修订保留 pitch 60、旧分析/伴奏 stale）；音符越界 400；改拍号 400；改小节网格 400 |
+
+全量：**220 passed**；`ruff check backend tools` 0；`compileall` 通过。
+
+### 12.2 前端构建
+
+| 检查 | 命令 | 结果 |
+| --- | --- | --- |
+| TypeScript | `tsc --noEmit` | 通过 |
+| 生产构建 | `vite build`（`base="/app/"`） | 通过：`index-Cp0mIWW-.js` 1,462,152 B、`index-BHtFN4Ok.css` 4,405 B，6.13 s |
+
+修正：M5.2 构建的 HTML 引用 `/assets/...`，而页面挂在 `/app/`，真实浏览器会 404；
+本次在 `vite.config.ts` 增加 `base: "/app/"` 后，`dist/index.html` 引用
+`/app/assets/...`，服务器实测 JS/CSS 均返回 200。
+
+### 12.3 端到端冒烟（真实服务）
+
+`tools/smoke_m52.py` 增加编辑步骤后的实际结果：
+
+| 项目 | 实际结果 |
+| --- | --- |
+| 识别状态 / 分级 | `needs_review` / `B`，`manual_review_required=true` |
+| 逐小节问题 | `["measure_duration"]` |
+| MusicXML | 5,933 字符 |
+| 工作台页面 | `GET /app/` → 200 |
+| 保存修正 | revision 2、`source=manual` |
+| 编辑后音高 | 62（C4→D4） |
+
+### 12.4 已知限制
+
+- OSMD 仍渲染原始识别 MusicXML；修正只体现在音符表与新修订中。重新渲染需要
+  SongScore→MusicXML 导出器，留待后续。
+- 小节网格（小节数量/起始拍/时长）与拍号事件暂不允许编辑，避免与时间轴不一致。
+- 浏览器内的可视化验收仍受沙箱限制，未做截图。
 

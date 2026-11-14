@@ -129,3 +129,26 @@
 同结构）。`RecognitionOut` 新增 `issues: [{measure, kind, message}]`：`measure_duration`
 表示某小节时值与拍号不符，`empty_measure` 表示空小节，`missing_staff` 表示原图疑似多谱表
 但识别结果缺声部。识别失败时 `status="failed"`、`issues` 仍保留可读原因。
+
+### M5.3 音符修正接口
+
+```
+PATCH /api/v1/songs/{song_id}/score
+{
+  "score": { ...完整 SongScore 文档（codec 格式）... },
+  "message": "修正第 2 小节低音"
+}
+```
+
+返回 `{song_id, revision, validation}`：`revision` 是新建的 `manual` 修订（`revision_no`
+递增，`parent_revision_id` 指向被编辑的修订），`validation` 记录修订说明与
+`note_count_before/after`。
+
+约束与错误：
+
+- 只允许改音符、声部与调号/拍号事件；小节网格（数量、编号、起始拍、时长）暂不可改，
+  否则 400 `"the measure grid cannot be edited yet..."`。
+- 编辑后的 `SongScore` 会重新 `validate()`；非法时返回 400
+  `"edited score is inconsistent: ..."`。
+- 新修订会把旧的 `chord_analyses` / `arrangements` 标记为 `stale`，不会自动沿用旧分析。
+- 原始识别修订（`source=omr`）不被覆盖，可用于对照与回退。

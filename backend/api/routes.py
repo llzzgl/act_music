@@ -15,6 +15,8 @@ from backend.api.schemas import (
     RecognitionOut,
     RecognitionStartRequest,
     RevisionSummary,
+    ScorePatch,
+    ScorePatchResponse,
     ScoreResponse,
     SongCreate,
     SongDetail,
@@ -22,6 +24,7 @@ from backend.api.schemas import (
 )
 from backend.services.assets import save_original
 from backend.services.recognition_service import start_recognition
+from backend.services.score_edit import ScoreEditError, apply_score_edit
 from backend.storage.db import SCHEMA_VERSION, Store
 
 router = APIRouter(prefix="/api/v1")
@@ -108,6 +111,28 @@ def list_revisions(song_id: str, store: StoreDep) -> list[RevisionSummary]:
     if store.get_song(song_id) is None:
         raise HTTPException(status_code=404, detail=f"song not found: {song_id}")
     return [_revision_summary(row) for row in store.list_revisions(song_id)]
+
+
+@router.patch("/songs/{song_id}/score", response_model=ScorePatchResponse)
+def patch_score(song_id: str, body: ScorePatch, store: StoreDep) -> ScorePatchResponse:
+    """Append a manual revision from a full edited score payload.
+
+    The OMR revision stays immutable; measure-grid changes are rejected here and
+    belong to a later milestone.
+    """
+
+    try:
+        revision, _score = apply_score_edit(store, song_id, body.score, message=body.message)
+    except ScoreEditError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    import json
+
+    validation = json.loads(revision.get("validation_json") or "{}")
+    return ScorePatchResponse(
+        song_id=song_id,
+        revision=_revision_summary(revision),
+        validation=validation,
+    )
 
 
 def _recognition_out(row: dict[str, Any]) -> RecognitionOut:

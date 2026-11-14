@@ -44,6 +44,19 @@ class ScoreResponse(BaseModel):
     score: dict[str, Any]
 
 
+class ScorePatch(BaseModel):
+    """Full edited score payload; the server validates and appends a revision."""
+
+    score: dict[str, Any]
+    message: str = Field(default="", max_length=500)
+
+
+class ScorePatchResponse(BaseModel):
+    song_id: str
+    revision: RevisionSummary
+    validation: dict[str, Any]
+
+
 class HealthResponse(BaseModel):
     status: str
     schema_version: int

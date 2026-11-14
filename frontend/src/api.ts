@@ -74,6 +74,54 @@ export async function getSong(songId: string): Promise<Song> {
   return request<Song>(`/songs/${songId}`);
 }
 
+export type ScoreNote = {
+  pitch: number;
+  start_beat: number;
+  duration: number;
+  velocity: number;
+  voice: number;
+  part_id: string;
+  staff_id: number;
+  voice_id: number;
+  tie: string;
+};
+
+export type ScoreDoc = {
+  notes: ScoreNote[];
+  measures: { measure_number: number; start_beat: number; duration: number }[];
+  time_signature: { numerator: number; denominator: number };
+  key: string;
+  [key: string]: unknown;
+};
+
+export type Revision = {
+  id: string;
+  revision_no: number;
+  source: string;
+  note_count: number;
+  measure_count: number;
+  key_label: string;
+};
+
+export async function getScoreDoc(songId: string): Promise<{ revision: Revision; score: ScoreDoc }> {
+  return request<{ revision: Revision; score: ScoreDoc }>(`/songs/${songId}/score`);
+}
+
+export async function patchScore(
+  songId: string,
+  score: ScoreDoc,
+  message: string,
+): Promise<{ revision: Revision; validation: Record<string, unknown> }> {
+  return request<{ revision: Revision; validation: Record<string, unknown> }>(
+    `/songs/${songId}/score`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ score, message }),
+    },
+  );
+}
+
 export async function getMusicXml(songId: string): Promise<string> {
   const response = await fetch(`/api/v1/songs/${songId}/score/musicxml`);
   if (!response.ok) {
