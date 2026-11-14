@@ -36,10 +36,39 @@ CHORD_INTERVALS: dict[str, tuple[int, ...]] = {
 #: Degree offsets of the major scale in semitones.
 MAJOR_SCALE_STEPS: tuple[int, ...] = (0, 2, 4, 5, 7, 9, 11)
 
+#: Degree offsets of the natural minor scale in semitones.
+NATURAL_MINOR_STEPS: tuple[int, ...] = (0, 2, 3, 5, 7, 8, 10)
+
+#: Degree offsets of the harmonic minor scale in semitones.
+HARMONIC_MINOR_STEPS: tuple[int, ...] = (0, 2, 3, 5, 7, 8, 11)
+
 #: Triad quality on each scale degree of a major key, index 0 = degree I.
 MAJOR_DIATONIC_QUALITIES: tuple[str, ...] = (
     "maj", "min", "min", "maj", "maj", "min", "dim",
 )
+
+#: Triad qualities of the natural minor scale (i, ii°, III, iv, v, VI, VII).
+NATURAL_MINOR_DIATONIC_QUALITIES: tuple[str, ...] = (
+    "min", "dim", "maj", "min", "min", "maj", "maj",
+)
+
+#: Triad qualities of the harmonic minor scale (i, ii°, III+, iv, V, VI, vii°).
+HARMONIC_MINOR_DIATONIC_QUALITIES: tuple[str, ...] = (
+    "min", "dim", "aug", "min", "maj", "maj", "dim",
+)
+
+#: Supported scale modes for harmony analysis / arranging.
+MODE_STEPS: dict[str, tuple[int, ...]] = {
+    "major": MAJOR_SCALE_STEPS,
+    "natural_minor": NATURAL_MINOR_STEPS,
+    "harmonic_minor": HARMONIC_MINOR_STEPS,
+}
+
+MODE_QUALITIES: dict[str, tuple[str, ...]] = {
+    "major": MAJOR_DIATONIC_QUALITIES,
+    "natural_minor": NATURAL_MINOR_DIATONIC_QUALITIES,
+    "harmonic_minor": HARMONIC_MINOR_DIATONIC_QUALITIES,
+}
 
 _CHORD_RE = re.compile(r"^\s*([A-Ga-g])([#b]?)(maj7|m7|dim|aug|m|7|)\s*$")
 
@@ -123,22 +152,56 @@ def parse_chord(symbol: str) -> ChordSpec:
     return ChordSpec(root_pc=root_pc, quality=quality, symbol=chord_symbol(root_pc, quality))
 
 
-def chord_symbol(root_pc: int, quality: str) -> str:
-    """Build a display symbol such as ``"Am"`` from a root pitch class."""
-    if quality not in QUALITY_SYMBOLS:
-        raise ValueError(f"unsupported chord quality {quality!r}")
-    return f"{PITCH_CLASS_NAMES[root_pc]}{QUALITY_SYMBOLS[quality]}"
-
-
-def chord_pitches(root_pc: int, quality: str, octave: int) -> list[int]:
-    """Return the chord tones in root position, lowest note at ``octave``."""
+def chord_bass_pc(root_pc: int, quality: str, inversion: int = 0) -> int:
+    """Pitch class of the chord tone that sits in the bass for an inversion."""
     if quality not in CHORD_INTERVALS:
         raise ValueError(f"unsupported chord quality {quality!r}")
+    intervals = CHORD_INTERVALS[quality]
+    if not 0 <= inversion < len(intervals):
+        raise ValueError(
+            f"inversion must be 0..{len(intervals) - 1} for {quality!r}, got {inversion}"
+        )
+    return (root_pc + intervals[inversion]) % 12
+
+
+def chord_symbol(root_pc: int, quality: str, inversion: int = 0) -> str:
+    """Build a display symbol such as ``"Am"`` or ``"C/E"``.
+
+    Inversions add a slash bass (``"C/E"``, ``"C/G"``); the root position keeps
+    the plain symbol so existing callers and reports stay readable.
+    """
+    if quality not in QUALITY_SYMBOLS:
+        raise ValueError(f"unsupported chord quality {quality!r}")
+    base = f"{PITCH_CLASS_NAMES[root_pc]}{QUALITY_SYMBOLS[quality]}"
+    if inversion == 0:
+        return base
+    bass = chord_bass_pc(root_pc, quality, inversion)
+    return f"{base}/{PITCH_CLASS_NAMES[bass]}"
+
+
+def chord_pitches(root_pc: int, quality: str, octave: int, inversion: int = 0) -> list[int]:
+    """Return chord tones voiced from the requested inversion.
+
+    ``inversion=0`` is root position; ``1`` puts the third in the bass,
+    ``2`` the fifth (and ``3`` the seventh for seventh chords).  The returned
+    pitches are sorted ascending starting at the bass tone.
+    """
+    if quality not in CHORD_INTERVALS:
+        raise ValueError(f"unsupported chord quality {quality!r}")
+    intervals = CHORD_INTERVALS[quality]
+    if not 0 <= inversion < len(intervals):
+        raise ValueError(
+            f"inversion must be 0..{len(intervals) - 1} for {quality!r}, got {inversion}"
+        )
     root = midi_pitch(root_pc, octave)
-    pitches = [root + interval for interval in CHORD_INTERVALS[quality]]
+    pitches = sorted(
+        root + interval + (12 if index < inversion else 0)
+        for index, interval in enumerate(intervals)
+    )
     if pitches[-1] > 127:
         raise ValueError(
-            f"chord {chord_symbol(root_pc, quality)} at octave {octave} exceeds MIDI range"
+            f"chord {chord_symbol(root_pc, quality, inversion)} at octave {octave} "
+            "exceeds MIDI range"
         )
     return pitches
 
@@ -155,13 +218,50 @@ def major_scale(root_pc: int, octave: int) -> list[int]:
     return pitches
 
 
-def diatonic_chord(tonic_pc: int, degree: int, octave: int = 4) -> ChordSpec:
-    """Return the diatonic triad on a 1-based scale degree of a major key."""
+def normalize_mode(mode: str) -> str:
+    """Map user/parser spellings to the three supported harmony modes."""
+    key = mode.strip().lower().replace("-", "_").replace(" ", "_")
+    if key in ("major", "maj", "ionian"):
+        return "major"
+    if key in ("minor", "natural_minor", "aeolian"):
+        return "natural_minor"
+    if key in ("harmonic_minor", "harmonic"):
+        return "harmonic_minor"
+    raise ValueError(
+        f"unsupported mode {mode!r}; expected major, natural_minor or harmonic_minor"
+    )
+
+
+def scale_steps(mode: str = "major") -> tuple[int, ...]:
+    """Semitone offsets of the requested scale from its tonic."""
+    return MODE_STEPS[normalize_mode(mode)]
+
+
+def diatonic_chord(
+    tonic_pc: int,
+    degree: int,
+    octave: int = 4,
+    mode: str = "major",
+) -> ChordSpec:
+    """Return the diatonic triad on a 1-based scale degree of a key."""
     if not 1 <= degree <= 7:
         raise ValueError(f"scale degree must be 1..7, got {degree}")
-    root_pc = (tonic_pc + MAJOR_SCALE_STEPS[degree - 1]) % 12
-    quality = MAJOR_DIATONIC_QUALITIES[degree - 1]
+    normalized = normalize_mode(mode)
+    root_pc = (tonic_pc + MODE_STEPS[normalized][degree - 1]) % 12
+    quality = MODE_QUALITIES[normalized][degree - 1]
     return ChordSpec(root_pc=root_pc, quality=quality, symbol=chord_symbol(root_pc, quality))
+
+
+def diatonic_triads(tonic_pc: int, mode: str = "major") -> tuple[ChordSpec, ...]:
+    """All seven diatonic triads of a key, in degree order."""
+    return tuple(diatonic_chord(tonic_pc, degree, mode=mode) for degree in range(1, 8))
+
+
+def scale_pitch_classes(tonic_pc: int, mode: str = "major") -> tuple[int, ...]:
+    """Return the seven pitch classes of a key."""
+    if not 0 <= tonic_pc <= 11:
+        raise ValueError(f"tonic_pc must be 0..11, got {tonic_pc}")
+    return tuple((tonic_pc + step) % 12 for step in scale_steps(mode))
 
 
 def key_pitch_class(key: str) -> int:
@@ -209,6 +309,15 @@ def key_tonic_from_fifths(fifths: int, mode: str) -> int:
     if mode == "minor":
         return (7 * fifths + 9) % 12
     raise ValueError(f"mode must be 'major' or 'minor', got {mode!r}")
+
+
+def key_fifths(tonic_pc: int, mode: str = "major") -> int:
+    """Return the MusicXML ``fifths`` value for a key (-7..7, practical -5..6)."""
+    if not 0 <= tonic_pc <= 11:
+        raise ValueError(f"tonic_pc must be 0..11, got {tonic_pc}")
+    normalized = normalize_mode(mode)
+    raw = (7 * tonic_pc) % 12 if normalized == "major" else ((tonic_pc - 9) * 7) % 12
+    return raw if raw <= 6 else raw - 12
 
 
 def major_scale_pitch_classes(tonic_pc: int) -> tuple[int, ...]:

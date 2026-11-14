@@ -4,11 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 from backend.music.chord_analysis import (
-    MINOR_KEY_MESSAGE,
-    UnsupportedHarmonyError,
+    analyze_chords,
     infer_chords,
     resolve_key,
     roman_numeral,
@@ -44,13 +41,28 @@ def test_chords_match_the_inferred_key() -> None:
     assert all(chord.root_pc in {7, 2, 4, 11, 9, 0, 5} for chord in chords)
 
 
-def test_minor_key_is_rejected_with_a_clear_message() -> None:
+def test_minor_key_is_analysed_in_minor_mode() -> None:
     score = parsed("a_minor.musicxml")
 
-    with pytest.raises(UnsupportedHarmonyError, match="minor key"):
-        infer_chords(score)
+    chords = infer_chords(score)
 
-    assert MINOR_KEY_MESSAGE == "Unsupported harmony mode: minor key"
+    assert [chord.root_pc for chord in chords] == [9, 4]
+    assert chords[0].quality == "min"
+    analysis = analyze_chords(score)
+    assert analysis.tonal_center == "A minor"
+
+
+def test_first_inversion_is_detected_from_the_bass() -> None:
+    score = parsed("c_over_e.musicxml")
+
+    analysis = analyze_chords(score)
+
+    event = analysis.events[0]
+    assert event.symbol == "C/E"
+    assert event.root_pc == 0
+    assert event.bass_pc == 4
+    assert event.inversion == 1
+    assert event.candidates[0].symbol == "C/E"
 
 
 def test_resolve_key_reads_the_key_event() -> None:

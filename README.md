@@ -23,12 +23,13 @@
 - MusicXML 解析（music21）：绝对拍位、跨小节音符、休止符、Tie、多声部 / 多谱表、
   调号（含小调读取）、拍号、Tempo Map、原始小节编号。
 - Tie 合并边界处理：合并 START→CONTINUE→STOP，断开的 Tie 保留为独立音符并产生警告。
-- 和弦分析返回 Top-K 候选（`ChordEvent` / `ChordCandidate`），支持人工修改与锁定、
-  编排版本 `ArrangementVersion`（按和弦摘要判定过期）。
+- 和弦分析支持大调、自然小调、和声小调与三和弦转位，返回 Top-K 候选
+  （`ChordEvent` / `ChordCandidate`）；人工改和弦 / 锁定 / 恢复自动结果，
+  编排版本 `ArrangementVersion` 按和弦摘要判定过期。
 - 带人工标注的和弦评测集 + Top-1 / Top-3 / 根音 / 品质 / 转位五项指标。
 - 自动质量评价：结构 / MIDI / 和声 / 编曲 / 音频五组检查，输出
   `MusicEvaluationReport` 风险提示（不输出笼统的"音乐分数"）。
-- 147 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
+- 166 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
 
 ## 目录结构
 
@@ -52,7 +53,8 @@ MIDI/
 │   │   ├── theory.py            # 音高、音阶、和弦、调名
 │   │   ├── piano_arranger.py    # 三种伴奏型
 │   │   ├── section_generator.py # 前奏 / 尾奏和弦
-│   │   ├── chord_analysis.py    # 大调自然音阶和弦推断与 Top-K 候选
+│   │   ├── chord_analysis.py    # 大小调 / 转位和弦推断与 Top-K 候选
+│   │   ├── chord_editing.py     # 人工改和弦、锁定、恢复自动、版本过期
 │   │   ├── chord_evaluation.py  # 标注集评测与指标
 │   │   ├── musicxml_parser.py   # MusicXML → SongScore
 │   │   ├── tempo_map.py         # 拍位 ↔ 秒 ↔ tick
@@ -215,7 +217,7 @@ python -m backend.cli.main --musicxml .\score.musicxml --pattern all --json
 - music21 会向临时目录写解析缓存；本机沙箱禁止写系统临时目录，因此解析器在导入后把
   `freezeThaw` 的 scratch 目录固定到 `storage/worktmp/music21`（需可写）。
 
-统一检查（ruff + compileall + pytest，共 147 个测试）：
+统一检查（ruff + compileall + pytest，共 166 个测试）：
 
 ```powershell
 python tools\check.py
@@ -251,7 +253,7 @@ MIDI 为 48.0 秒（16 小节 × 4 拍 @ 80 BPM）；WAV 比 MIDI 长约 2.9 秒
 带人工标注的评测集位于 `backend/tests/fixtures/chords/`：
 
 - `major/`：C 大调 I–IV–V–I、F 大调 I–IV–V–I、G 大调 I–IV–V–I 三条分解和弦进行。
-- `minor/`：A 小调进行（当前用于验证“可解析但编曲明确拒绝”）。
+- `minor/`：A 小调 i–iv–V–i 进行（含升七级，用于验证和声小调）。
 - `expected/`：逐小节标注 root / quality / bass / 可接受候选集合的 JSON。
 
 指标由 `backend/music/chord_evaluation.py` 计算：Top-1 命中率、Top-3 召回、根音准确率、
@@ -262,8 +264,9 @@ MIDI 为 48.0 秒（16 小节 × 4 拍 @ 80 BPM）；WAV 比 MIDI 长约 2.9 秒
 | c_major_progression | 4 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
 | f_major_progression | 4 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
 | g_major_cadence | 4 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
+| a_minor_progression | 4 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
 
-当前数据集只有 3 条、12 个和弦窗口，且都是原位三和弦的分解和弦，**不能**据此宣称
+当前数据集只有 4 条、16 个和弦窗口，且多为原位三和弦的分解和弦，**不能**据此宣称
 “和弦分析已达到实用精度”。它只用于防止回归，后续需要加入转位、七和弦、密集柱式、
 旋律音与和弦外音混合、歧义窗口等更难的样本。
 
@@ -280,8 +283,9 @@ MIDI 为 48.0 秒（16 小节 × 4 拍 @ 80 BPM）；WAV 比 MIDI 长约 2.9 秒
 
 ## 已知限制
 
-- 编曲器只支持大调；小调 MusicXML 可以正常解析，但编曲会明确抛出
-  `Unsupported harmony mode: minor key`。
+- 小调目前按“自然小调 / 和声小调”二选一，尚未支持旋律小调、调式交替与离调；
+  转位只在低音有明确证据时才被选中。
+- 人工改和弦已经支持数据层与重编排，但还没有前端编辑器，也尚未接入 HTTP API。
 - 编曲器暂不支持弱起 / 不规则小节、同曲中途变拍号；遇到时会给出明确错误。
   解析器本身可以读取这些信息。
 - 和弦类型限于大三、小三、减、增、属七、大七、小七；C 大调四个基础和弦已覆盖。

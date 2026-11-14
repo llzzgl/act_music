@@ -61,6 +61,26 @@ def test_three_four_bars_respect_the_bar_length() -> None:
     assert all(chord.duration == 3.0 for chord in chords)
 
 
+def test_intro_and_outro_follow_the_minor_key() -> None:
+    intro = build_intro(9, bars=4, bar_beats=4.0, mode="natural_minor")
+    outro = build_outro(9, bars=4, bar_beats=4.0, mode="natural_minor")
+
+    assert [chord.symbol for chord in intro] == ["Dm", "Em", "Am", "Em"]
+    assert [chord.symbol for chord in outro] == ["Dm", "Em", "Am", "Am"]
+
+
+def test_harmonic_minor_intro_uses_a_major_dominant() -> None:
+    intro = build_intro(9, bars=4, bar_beats=4.0, mode="harmonic_minor")
+
+    assert intro[1].symbol == "E"
+    assert intro[1].quality == "maj"
+
+
+def test_unknown_mode_is_rejected() -> None:
+    with pytest.raises(ValueError, match="unsupported mode"):
+        build_intro(0, mode="dorian")
+
+
 def test_invalid_arguments_are_rejected() -> None:
     with pytest.raises(ValueError):
         build_intro(0, bars=-1)

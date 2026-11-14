@@ -171,7 +171,7 @@ def validate_harmony(score: SongScore) -> list[CheckResult]:
         f"{chord.symbol} != {chord_symbol(chord.root_pc, chord.quality)} at beat "
         f"{chord.start_beat:g}"
         for chord in chords
-        if chord.symbol != chord_symbol(chord.root_pc, chord.quality)
+        if chord.symbol.split("/")[0] != chord_symbol(chord.root_pc, chord.quality)
     ]
     if symbol_issues:
         checks.append(

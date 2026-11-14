@@ -6,10 +6,15 @@ from pathlib import Path
 
 import pytest
 
-from backend.music.chord_analysis import UnsupportedHarmonyError
+from backend.music.chord_analysis import analyze_chords
+from backend.music.chord_editing import manual_edit
 from backend.music.midi_generator import inspect_midi, write_midi
 from backend.music.musicxml_parser import parse_musicxml
-from backend.music.pipeline import build_score_from_musicxml, generate_from_musicxml
+from backend.music.pipeline import (
+    build_score_from_analysis,
+    build_score_from_musicxml,
+    generate_from_musicxml,
+)
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "musicxml"
 
@@ -56,16 +61,38 @@ def test_parsed_tempo_is_kept_and_tempo_changes_are_shifted_after_the_intro() ->
     assert score.tempo == 120.0
 
 
-def test_minor_key_arranging_is_rejected_but_parsing_is_not() -> None:
+def test_minor_key_is_arranged_in_minor_mode() -> None:
     score = parsed("a_minor.musicxml")
 
-    with pytest.raises(UnsupportedHarmonyError, match="Unsupported harmony mode: minor key"):
-        build_score_from_musicxml(score)
+    built = build_score_from_musicxml(score)
+
+    assert built.total_bars == 10
+    assert built.key == score.key
+    assert built.key_signature_events[0].mode == "minor"
+    assert built.metadata["analysis_mode"] == "natural_minor"
+    body = [chord.symbol for chord in built.chords[4:6]]
+    assert body == ["Am", "Em"]
 
 
 def test_pickup_measures_are_reported_as_unsupported() -> None:
     with pytest.raises(ValueError, match="pickup"):
         build_score_from_musicxml(parsed("pickup.musicxml"))
+
+
+def test_manually_edited_chords_drive_the_arrangement() -> None:
+    chords_dir = Path(__file__).resolve().parent / "fixtures" / "chords" / "major"
+    parsed_result = parse_musicxml(chords_dir / "c_major_progression.musicxml")
+    assert parsed_result.song_score is not None
+    source = parsed_result.song_score
+
+    analysis = analyze_chords(source)
+    edited = manual_edit(analysis, 0, root_pc=9, quality="min")
+
+    built = build_score_from_analysis(source, edited, pattern="bass_chord")
+
+    assert built.chords[4].symbol == "Am"
+    assert built.metadata["chord_digest"] == edited.digest
+    assert built.metadata["chord_digest"] != analysis.digest
 
 
 def test_generate_from_musicxml_writes_a_midi_file(work_dir: Path) -> None:

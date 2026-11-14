@@ -7,11 +7,7 @@ from pathlib import Path
 import pytest
 
 from backend.models.chord_event import ChordAnalysis, ChordEvent
-from backend.music.chord_analysis import (
-    MINOR_KEY_MESSAGE,
-    UnsupportedHarmonyError,
-    analyze_chords,
-)
+from backend.music.chord_analysis import analyze_chords
 from backend.music.chord_evaluation import (
     Annotation,
     WindowLabel,
@@ -26,9 +22,10 @@ FIXTURES = Path(__file__).parent / "fixtures" / "chords"
 EXPECTED = FIXTURES / "expected"
 
 
-def test_dataset_covers_the_three_major_keys() -> None:
+def test_dataset_covers_major_and_minor_keys() -> None:
     annotations = load_dataset(EXPECTED)
     assert [annotation.name for annotation in annotations] == [
+        "a_minor_progression",
         "c_major_progression",
         "f_major_progression",
         "g_major_cadence",
@@ -93,13 +90,15 @@ def test_window_count_mismatch_is_reported() -> None:
         evaluate(ChordAnalysis("C major", "C major", (event,)), annotation)
 
 
-def test_minor_dataset_is_rejected_with_an_explicit_message() -> None:
+def test_minor_progression_uses_the_harmonic_minor_dominant() -> None:
     parsed = parse_musicxml(FIXTURES / "minor" / "a_minor_progression.musicxml")
     assert parsed.song_score is not None
-    with pytest.raises(UnsupportedHarmonyError) as excinfo:
-        analyze_chords(parsed.song_score)
-    assert str(excinfo.value) == MINOR_KEY_MESSAGE
-    assert str(excinfo.value) == "Unsupported harmony mode: minor key"
+
+    analysis = analyze_chords(parsed.song_score)
+
+    assert analysis.tonal_center == "A minor"
+    assert [event.symbol for event in analysis.events] == ["Am", "Dm", "E", "Am"]
+    assert analysis.events[2].quality == "maj"  # harmonic minor raises the leading tone
 
 
 def test_format_evaluations_lists_misses() -> None:

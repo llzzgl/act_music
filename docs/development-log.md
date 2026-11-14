@@ -221,3 +221,67 @@
 
 
 
+
+
+## 2026-11-14 第三阶段 P0：小调、转位与人工校正
+
+### 目标
+
+按第三阶段计划推进「和弦分析与交互编曲」的最小闭环：小调谱面可以分析、可以编曲；
+候选和弦带转位信息；用户改和弦后可以重新编曲，并让旧 MIDI/WAV 明确过期。
+
+### 和声理论
+
+- `backend/music/theory.py` 增加自然小调与和声小调音阶、调内三和弦品质表、
+  `normalize_mode` / `scale_steps` / `scale_pitch_classes` / `diatonic_triads`，
+  `diatonic_chord` 与 `build_intro/outro` 支持 `mode` 参数。
+- 新增 `chord_bass_pc` / `chord_symbol(..., inversion)` / `chord_pitches(..., inversion)`；
+  斜杠和弦符号（如 `C/E`）与转位低音由同一处生成。
+- `key_fifths(tonic, mode)` 为解析层补调号数量；小调按关系大调计算。
+
+### 和弦分析
+
+- `analysis_mode(score)`：大调、自然小调、和声小调（小调谱面出现升七级音即判和声小调）。
+- `analyze_chords` 对七个级数的每个转位评分，按 root/quality 保留低音证据最好的转位，
+  再输出不同和弦的 Top-K；`bass_pc`、`inversion`、斜杠 `symbol` 一并写入 `ChordEvent`。
+- 低音匹配奖励 0.8，转位惩罚 0.35/转位。没有惩罚时 C/G 会压过 G（两者低音都是 G），
+  加入惩罚后 c_major_basic 恢复 C/F/G/C，而 c_over_e 仍能识别 C/E。
+- `infer_chords` 行为不变，仍返回首选和弦，供现有编曲路径使用。
+
+### 人工校正与版本
+
+- 新增 `backend/music/chord_editing.py`：`manual_edit`、`set_inversion`、`lock_event`、
+  `unlock_event`、`restore_auto`、`merge_preserving_locks`、`new_arrangement_version`、
+  `stale_versions`。
+- `ChordAnalysis.digest` 复用 `chord_digest`；`ArrangementVersion.is_stale` 以摘要比较，
+  改和弦后旧渲染结果不再被当成最新版本。
+- `pipeline.build_score_from_analysis` 接受人工修改后的 `ChordAnalysis`，校验窗口数与
+  小节数一致后重新编曲；`generate_from_musicxml(..., analysis=...)` 可直接渲染。
+
+### 修复
+
+- `audio_renderer.render_midi_to_wav`：FluidSynth 以自身 bin 目录为 cwd，相对路径会失败；
+  现在 MIDI、SoundFont、WAV 三个路径都先 `resolve()`，相对路径渲染恢复正常。
+- `harmony_validator` 的和弦符号检查只比较斜杠前的部分，避免 C/E 被误报。
+- `_INVERSION_PENALTY` 修正「低音相同即选错根音」的回归。
+
+### 数据与测试
+
+- 新增 fixtures：`musicxml/c_over_e.musicxml`、`chords/minor/a_minor_progression.musicxml`
+  及标注 `chords/expected/a_minor_progression.json`。
+- 新增 `test_chord_editing.py`（8 例）；扩展 `test_theory`（+7）、`test_sections`（+3）、
+  `test_chord_analysis`（小调/转位）、`test_chord_evaluation`（和声小调属和弦）、
+  `test_musicxml_integration`（小调编曲、人工改和弦重编）。
+- 全量 `pytest`：166 passed；`ruff check backend tools`：0 findings。
+
+### 实际渲染验证
+
+- A 小调 Arpeggio：12 小节 / 28.8 s，WAV 31.649 s，peak 0.89，RMS 0.1206，clipping 0。
+- 人工把 C 大调主歌首小节改成 Am 后重新编曲：body 变为 Am–F–G–C，
+  WAV 31.695 s，peak 0.89，RMS 0.0855；旧版本被 `stale_versions` 判为过期。
+
+### 遗留
+
+- 七和弦、挂留/增和弦、借用和弦与转调尚未实现（P1/P2）。
+- 转位选择仍只依赖低音与固定惩罚，缺少声部进行与旋律冲突的评分。
+- 专业试听尚未执行；自动评价只能给出风险提示。

@@ -1,16 +1,21 @@
 """Heuristic chord inference from a melodic :class:`SongScore`.
 
-Phase 2 only needs enough harmony to feed the phase-1 arranger after parsing a
-MusicXML melody, so the scoring is deliberately small and explainable:
+Stage 3 accepts major, natural-minor and harmonic-minor keys and reports
+inversions.  The scoring stays deliberately small and explainable:
 
     score = sum(overlap with chord tones, weighted by metric position)
-          + bass-note agreement
+          + bass-note agreement for the candidate inversion
           + progression bonus
           + cadence bonus
 
-Minor keys are not arranged yet. Parsing still accepts them; the error is
-raised here so the boundary between "read a score" and "arrange a score" stays
-explicit (AGENTS.md 5.3 and the phase-2 plan).
+A key signature alone cannot distinguish C major from A minor, so the score's
+``tonal_center`` (set by the parser / user) is kept separate from
+``key_signature``.  Minor keys use the natural minor by default; when the
+raised seventh appears anywhere in the score, harmonic minor is assumed so the
+dominant triad is major.
+
+Scores are heuristic rankings, never probabilities; an editable UI should show
+the top candidates and let the user override them.
 """
 
 from __future__ import annotations
@@ -24,18 +29,22 @@ from backend.models.chord_event import (
 from backend.models.song_score import EPS, Chord, MusicNote, SongScore
 from backend.music.theory import (
     CHORD_INTERVALS,
+    PITCH_CLASS_NAMES,
     ChordSpec,
+    chord_bass_pc,
     chord_symbol,
-    diatonic_chord,
+    diatonic_triads,
     parse_key_name,
 )
 
 MINOR_KEY_MESSAGE = "Unsupported harmony mode: minor key"
-"""Error text required by the phase-2 specification."""
+"""Retained for callers that still catch the old phase-2 error text."""
 
 _NON_CHORD_TONE_PENALTY = 0.6
 _STRONG_BEAT_WEIGHT = 1.6
-_BASS_ROOT_BONUS = 0.8
+_BASS_MATCH_BONUS = 0.8
+#: Mild preference for root position; an inversion must be supported by the bass.
+_INVERSION_PENALTY = 0.35
 _FIRST_CHORD_TONIC_BONUS = 0.4
 _FINAL_TONIC_BONUS = 1.5
 _FINAL_DOMINANT_BONUS = 0.5
@@ -55,7 +64,7 @@ _PROGRESSION_BONUS: dict[tuple[int, int], float] = {
 
 
 class UnsupportedHarmonyError(ValueError):
-    """The score's key is outside the harmony model (currently minor keys)."""
+    """The score's key is outside the supported harmony model."""
 
 
 def resolve_key(score: SongScore) -> tuple[int, str]:
@@ -66,9 +75,20 @@ def resolve_key(score: SongScore) -> tuple[int, str]:
     return parse_key_name(score.key)
 
 
-def diatonic_candidates(tonic_pc: int) -> tuple[ChordSpec, ...]:
-    """All seven diatonic triads of a major key, in degree order."""
-    return tuple(diatonic_chord(tonic_pc, degree) for degree in range(1, 8))
+def analysis_mode(score: SongScore) -> str:
+    """Choose the harmony mode: major, natural minor or harmonic minor."""
+    tonic, key_mode = resolve_key(score)
+    if key_mode == "major":
+        return "major"
+    leading_tone = (tonic + 11) % 12
+    if any(note.pitch % 12 == leading_tone for note in score.performance_notes()):
+        return "harmonic_minor"
+    return "natural_minor"
+
+
+def diatonic_candidates(tonic_pc: int, mode: str = "major") -> tuple[ChordSpec, ...]:
+    """All seven diatonic triads of a key, in degree order."""
+    return diatonic_triads(tonic_pc, mode=mode)
 
 
 def _chord_pitch_classes(spec: ChordSpec) -> frozenset[int]:
@@ -119,8 +139,9 @@ def score_candidate(
     previous_degree: int | None,
     first_window: bool,
     last_window: bool,
+    inversion: int = 0,
 ) -> float:
-    """Score one candidate triad against the notes sounding in a window."""
+    """Score one candidate triad/inversion against the notes in a window."""
     pcs = _chord_pitch_classes(spec)
     total = 0.0
     for note in notes:
@@ -132,9 +153,16 @@ def score_candidate(
         total += overlap * weight * contribution
 
     bass = _bass_note(notes, start, end)
-    if bass is not None and bass.pitch % 12 == spec.root_pc:
-        total += _BASS_ROOT_BONUS
+    if bass is not None and bass.pitch % 12 == chord_bass_pc(spec.root_pc, spec.quality, inversion):
+        total += _BASS_MATCH_BONUS
+    total -= _INVERSION_PENALTY * inversion
     return total + _context_bonus(spec, degree, previous_degree, first_window, last_window)
+
+
+def _tonal_center_label(tonic_pc: int, mode: str) -> str:
+    if mode == "major":
+        return f"{PITCH_CLASS_NAMES[tonic_pc]} major"
+    return f"{PITCH_CLASS_NAMES[tonic_pc]} minor"
 
 
 def analyze_chords(
@@ -145,23 +173,22 @@ def analyze_chords(
 ) -> ChordAnalysis:
     """Infer ranked, editable chord events (one window per bar by default).
 
-    Every window keeps its top ``top_k`` candidates so a user interface can show
-    alternatives and let the user override the automatic choice.  ``score``
-    values are heuristic and uncalibrated; they are not probabilities.
+    Each window keeps its top ``top_k`` distinct chords (one best inversion per
+    root/quality pair) so a UI can offer alternatives.  Inversions are chosen by
+    matching the lowest sounding note to the candidate bass tone.
     """
     if top_k < 1:
         raise ValueError(f"top_k must be >= 1, got {top_k}")
 
-    tonic, mode = resolve_key(score)
-    if mode != "major":
-        raise UnsupportedHarmonyError(MINOR_KEY_MESSAGE)
+    tonic, _key_mode = resolve_key(score)
+    mode = analysis_mode(score)
 
     total_beats = score.total_beats
     if total_beats <= EPS:
         raise ValueError("cannot infer chords for an empty score")
 
     notes = list(score.performance_notes())
-    candidates = diatonic_candidates(tonic)
+    candidates = diatonic_candidates(tonic, mode=mode)
 
     if window_beats is None:
         windows = [(measure.start_beat, measure.end_beat) for measure in score.measures]
@@ -177,9 +204,10 @@ def analyze_chords(
     events: list[ChordEvent] = []
     previous_degree: int | None = None
     for index, (start, end) in enumerate(windows):
-        scored = [
-            (
-                score_candidate(
+        best_by_chord: dict[tuple[int, str], tuple[float, int, int, ChordSpec]] = {}
+        for degree, spec in enumerate(candidates, start=1):
+            for inversion in range(len(spec.intervals)):
+                candidate_score = score_candidate(
                     notes,
                     start,
                     end,
@@ -188,37 +216,55 @@ def analyze_chords(
                     previous_degree=previous_degree,
                     first_window=index == 0,
                     last_window=index == len(windows) - 1,
-                ),
-                degree,
-                spec,
-            )
-            for degree, spec in enumerate(candidates, start=1)
-        ]
-        # Highest score wins; ties fall back to the lower scale degree so the
-        # result is deterministic across Python versions.
-        ranked = sorted(scored, key=lambda item: (item[0], -item[1]), reverse=True)
-        _, _, spec = ranked[0]
+                    inversion=inversion,
+                )
+                chord_key = (spec.root_pc, spec.quality)
+                current = best_by_chord.get(chord_key)
+                if current is None or (candidate_score, -inversion) > (current[0], -current[2]):
+                    best_by_chord[chord_key] = (candidate_score, degree, inversion, spec)
+
+        # Highest score wins; ties prefer the lower scale degree, then root position.
+        ranked = sorted(
+            best_by_chord.values(),
+            key=lambda item: (item[0], -item[1], -item[2]),
+            reverse=True,
+        )
+        _selected_score, selected_degree, selected_inversion, selected_spec = ranked[0]
         events.append(
             ChordEvent(
-                root_pc=spec.root_pc,
-                quality=spec.quality,
+                root_pc=selected_spec.root_pc,
+                quality=selected_spec.quality,
                 start_beat=start,
                 duration=end - start,
-                symbol=chord_symbol(spec.root_pc, spec.quality),
+                bass_pc=chord_bass_pc(
+                    selected_spec.root_pc, selected_spec.quality, selected_inversion
+                ),
+                inversion=selected_inversion,
+                symbol=chord_symbol(
+                    selected_spec.root_pc, selected_spec.quality, selected_inversion
+                ),
                 candidates=tuple(
                     ChordCandidate(
                         root_pc=candidate_spec.root_pc,
                         quality=candidate_spec.quality,
                         score=round(float(candidate_score), 6),
-                        symbol=chord_symbol(candidate_spec.root_pc, candidate_spec.quality),
+                        bass_pc=chord_bass_pc(
+                            candidate_spec.root_pc, candidate_spec.quality, candidate_inversion
+                        ),
+                        inversion=candidate_inversion,
+                        symbol=chord_symbol(
+                            candidate_spec.root_pc,
+                            candidate_spec.quality,
+                            candidate_inversion,
+                        ),
                     )
-                    for candidate_score, _, candidate_spec in ranked[:top_k]
+                    for candidate_score, _, candidate_inversion, candidate_spec in ranked[:top_k]
                 ),
                 confidence=None,
                 source=ChordSource.INFERRED,
             )
         )
-        previous_degree = ranked[0][1]
+        previous_degree = selected_degree
 
     if not events:  # pragma: no cover - guarded by total_beats
         raise ValueError("chord inference produced no chords")
@@ -226,7 +272,7 @@ def analyze_chords(
     key_signature = score.key_signature or score.key
     return ChordAnalysis(
         key_signature=key_signature,
-        tonal_center=score.tonal_center or key_signature,
+        tonal_center=score.tonal_center or _tonal_center_label(tonic, mode),
         events=tuple(events),
     )
 

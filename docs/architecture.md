@@ -118,16 +118,21 @@ CLI `backend.cli.main` 把两条路径都串起来，一次处理
 8. 解析结果先过 `SongScore.validate()`；失败时错误写入 `errors`，`song_score` 置为
    `None`。小调乐谱不算错误。
 
-### 4.5 和弦推断（`chord_analysis`）
+### 4.5 和弦推断与人工校正（`chord_analysis` / `chord_editing`）
 
-- 以每个小节为一个窗口，候选为调内七个三和弦（自然音阶）；`analyze_chords` 保留
-  每个窗口的 Top-K 候选（默认 3 个），`infer_chords` 返回首选和弦。
+- 以每个小节为一个窗口；`analyze_chords` 在调内七个三和弦的**每个转位**上评分，
+  同一 root/quality 只保留低音证据最好的转位，再取 Top-K（默认 3 个不同和弦）；
+  `infer_chords` 返回首选和弦。
+- 支持三种和声模式：大调、自然小调、和声小调。小调谱面只要出现升七级音，就按和声小调
+  处理，使 V 级成为大三和弦（属功能）。
 - 评分 = 和弦音覆盖率 − 非和弦音惩罚（0.6/音） + 强拍匹配（起始拍在小节第一拍，
-  权重 1.6） + 低音根音奖励（0.8） + 进行奖励（V–I 1.5、IV–I 1.2、ii–V 1.0 等）
-  + 首小节主和弦奖励（0.4） + 终止奖励（末小节 I 1.5、V 0.5） − 减三和弦惩罚 0.2。
-- 评分是启发式排序，不是概率；同分时按级数从小到大稳定排序。
-- 小调直接抛 `UnsupportedHarmonyError("Unsupported harmony mode: minor key")`，
-  这是「解析能力」与「编曲能力」解耦的边界。
+  权重 1.6） + 低音与转位低音一致奖励（0.8） − 转位惩罚（0.35/转位）
+  + 进行奖励（V–I 1.5、IV–I 1.2、ii–V 1.0 等） + 首小节主和弦奖励（0.4）
+  + 终止奖励（末小节 I 1.5、V 0.5） − 减三和弦惩罚 0.2。
+- 评分是启发式排序，不是概率；同分时按级数、再按转位稳定排序。
+- `chord_editing` 支持人工改根音/品质/转位、锁定、恢复自动结果，并用
+  `merge_preserving_locks` 在重新分析时保留用户决定；`ChordAnalysis.digest` 与
+  `ArrangementVersion.is_stale` 保证改和弦后旧 MIDI/WAV 不再被当作最新版本。
 
 ### 4.6 MIDI 生成（mido + 自研时间轴）
 

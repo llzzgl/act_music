@@ -26,18 +26,18 @@ All checks passed!
 [pytest] ok
 ```
 
-共 147 个用例。按文件分布（`pytest --collect-only -q` 汇总）：
+共 166 个用例。按文件分布（`pytest --collect-only -q` 汇总）：
 
 | 测试文件 | 用例数 | 覆盖内容 |
 | --- | --- | --- |
-| test_theory.py | 26 | 音名/八度、C 与 G 大调音阶、C/F/G/Am 和弦音、和弦符号解析、级数和弦、调名解析、非法输入 |
+| test_theory.py | 32 | 音名/八度、大小调音阶、C/F/G/Am 和弦音、和弦符号解析、级数和弦、自然/和声小调、转位与低音、调号数量、非法输入 |
 | test_arranger.py | 15 | 三种伴奏型的起始拍、时值、音区、力度、3/4 拍适配、终止和弦、同音高不重叠 |
-| test_sections.py | 8 | 前奏/尾奏级数、不同调性、0 小节、6/8、非法参数 |
+| test_sections.py | 11 | 前奏/尾奏级数、不同调性、0 小节、6/8、非法参数 |
 | test_model_v2.py | 10 | 音符归属字段、TieState、跨小节音符、小节连续性、拍号上限、Tie 合并、跨小节分桶 |
 | test_musicxml_parser.py | 12 | 11 份 fixtures：基础音阶、休止符/附点、升降号、3/4、6/8、大谱表、跨小节 Tie、小调、速度变化、弱起、三连音、缺失文件 |
-| test_chord_analysis.py | 5 | C 大调音阶→C/G、调内候选、小调拒绝、调性解析、级数罗马数字 |
-| test_chord_evaluation.py | 7 | 标注集完整性、三项指标 1.00、Top-K 排序、可接受替代答案、窗口数不匹配、小调拒绝、miss 输出 |
-| test_musicxml_integration.py | 6 | 前奏/主歌/尾奏包装、速度变化移位、小调拒绝、弱起拒绝、MIDI 落盘、多速度 MIDI 回读 |
+| test_chord_analysis.py | 6 | C 大调音阶→C/G、调内候选、自然小调分析、C/E 转位识别、调性解析、级数罗马数字 |
+| test_chord_evaluation.py | 7 | 标注集完整性、五项指标 1.00、Top-K 排序、可接受替代答案、窗口数不匹配、和声小调属和弦、miss 输出 |
+| test_musicxml_integration.py | 7 | 前奏/主歌/尾奏包装、速度变化移位、小调编曲、弱起拒绝、人工改和弦重编、MIDI 落盘、多速度 MIDI 回读 |
 | test_tempo_map.py | 6 | 变速点规范化、同拍去重、拍/秒/tick 换算、微秒值、插曲后速度点移位与 MIDI 回读 |
 | test_ties.py | 7 | START→STOP、START→CONTINUE→STOP、无 Tie 不合并、换音高警告、跨声部不合并、时间断档、未闭合 Tie |
 | test_midi.py | 5 | pretty_midi 回读、mido 独立解析、轨道/通道、音符一一对应、速度与时长、目录创建 |
@@ -45,6 +45,7 @@ All checks passed!
 | test_pipeline.py | 16 | 16 小节结构、段落边界、力度分层、和弦进行、终止和弦、3/4 拍、无前奏/尾奏、MIDI 输出 |
 | test_cli.py | 4 | CLI JSON 报告（三种伴奏型）、单伴奏型 + 96 BPM、人类可读输出、非法和弦报错 |
 | test_evaluation.py | 11 | 干净 POC 报告无 FAIL、JSON 序列化、时间轴断裂 FAIL、未配对 MIDI FAIL、速度不匹配 FAIL、错误和弦 WARN、左手越界 WARN、WAV 正常/削波/静音/过短、人工复核标记 |
+| test_chord_editing.py | 8 | 人工改根音/品质、转位切换、锁定/解锁、恢复自动、保留锁定的重新分析、窗口数不匹配、编排版本过期、越界索引 |
 
 阶段一原有 83 个用例在模型 v2 改造后全部保持通过（`test_theory` / `test_arranger` /
 `test_sections` / `test_midi` / `test_audio` / `test_pipeline` / `test_cli`）。
@@ -149,7 +150,7 @@ MIDI 为 type 1、480 PPQ、80 BPM；WAV 比 MIDI 长 2.887 秒，是 SoundFont 
 
 从空目录执行 `uv lock` + `uv sync`：解析 44 个包，创建 `.venv` 并安装成功；
 Python 3.11.18、music21 10.5.2、pretty_midi 0.2.11.post0、mido 1.3.3、
-soundfile 0.14.0（libsndfile 1.2.2）。在该环境中 147 个测试全部通过。
+soundfile 0.14.0（libsndfile 1.2.2）。在该环境中 166 个测试全部通过。
 
 `python tools/check.py --render` 追加一次真实的 MIDI → WAV：
 
@@ -234,7 +235,20 @@ A 小调样本用于确认“可解析、编曲明确拒绝”。
 测试覆盖了故意破坏的样本（时间轴断裂、未配对 Note On、速度不一致、错误和弦、左手越界、
 削波/静音/过短 WAV），确认报告会给出 FAIL 或 WARN，而不是一律通过。
 
-## 8. 未解决问题与技术风险
+## 8. 阶段三 P0：小调 / 转位 / 人工校正（2026-11-14）
+
+| 验收点 | 实际执行 | 结果 |
+| --- | --- | --- |
+| 自然小调 / 和声小调三和弦 | `diatonic_chord(9, degree, mode=...)` | A 自然小调 Am/Bdim/C/Dm/Em/F/G；和声小调出现 E 大三与 G#dim |
+| 小调 MusicXML 编曲 | `--musicxml a_minor_progression.musicxml --pattern arpeggio` | 12 小节 / 28.8 s，WAV 31.649 s、peak 0.89、RMS 0.1206，无解析警告 |
+| 转位识别 | `c_over_e.musicxml` | 选中 C/E（root 0，bass 4，inversion 1） |
+| 人工改和弦 | `manual_edit` + `build_score_from_analysis` + FluidSynth | 主歌首小节改为 Am，MIDI/WAV 重新生成成功；旧版本按 digest 判为过期 |
+| 锁定与恢复 | `test_chord_editing.py` 8 项 | 全部通过 |
+
+和弦评测集扩充为 4 条（含 A 小调 i–iv–V–i）、16 个窗口，五项指标均为 1.00；
+数据集仍然偏简单，不能据此宣称实用精度。
+
+## 9. 未解决问题与技术风险
 
 1. **编曲范围受限**：弱起/不规则小节、同曲变拍号、小调只能解析，不能直接编曲；
    集成层会明确报错，后续阶段扩展。

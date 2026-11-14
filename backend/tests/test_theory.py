@@ -5,14 +5,18 @@ from __future__ import annotations
 import pytest
 
 from backend.music.theory import (
+    chord_bass_pc,
     chord_pitches,
     chord_symbol,
     diatonic_chord,
+    diatonic_triads,
+    key_fifths,
     key_pitch_class,
     major_scale,
     midi_pitch,
     parse_chord,
     pitch_class,
+    scale_pitch_classes,
 )
 
 
@@ -103,3 +107,42 @@ def test_midi_pitch_out_of_range() -> None:
 def test_pitch_class_accepts_flats() -> None:
     assert pitch_class("Bb") == 10
     assert pitch_class("C#") == 1
+
+
+def test_natural_minor_triads_in_a_minor() -> None:
+    symbols = [diatonic_chord(9, degree, mode="natural_minor").symbol for degree in range(1, 8)]
+    assert symbols == ["Am", "Bdim", "C", "Dm", "Em", "F", "G"]
+
+
+def test_harmonic_minor_raises_the_dominant_and_leading_tone() -> None:
+    symbols = [diatonic_chord(9, degree, mode="harmonic_minor").symbol for degree in range(1, 8)]
+    assert symbols == ["Am", "Bdim", "Caug", "Dm", "E", "F", "G#dim"]
+    assert diatonic_chord(9, 5, mode="harmonic_minor").quality == "maj"
+
+
+def test_minor_scale_pitch_classes() -> None:
+    assert scale_pitch_classes(9, "natural_minor") == (9, 11, 0, 2, 4, 5, 7)
+    assert scale_pitch_classes(9, "harmonic_minor") == (9, 11, 0, 2, 4, 5, 8)
+
+
+def test_inverted_chords_rotate_the_voicing() -> None:
+    assert chord_pitches(0, "maj", 4, inversion=1) == [64, 67, 72]
+    assert chord_pitches(0, "maj", 4, inversion=2) == [67, 72, 76]
+    assert chord_bass_pc(0, "maj", 1) == 4
+    assert chord_symbol(0, "maj", 1) == "C/E"
+
+
+def test_key_signature_count_matches_the_key() -> None:
+    assert key_fifths(0) == 0
+    assert key_fifths(7) == 1
+    assert key_fifths(5) == -1
+    assert key_fifths(9, "minor") == 0
+    assert key_fifths(4, "natural_minor") == 1
+    assert key_fifths(2, "harmonic_minor") == -1
+
+
+def test_diatonic_triads_helper_returns_seven_chords() -> None:
+    triads = diatonic_triads(0)
+    assert len(triads) == 7
+    assert triads[0].symbol == "C"
+    assert triads[-1].quality == "dim"

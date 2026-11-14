@@ -17,6 +17,7 @@ from backend.audio.audio_renderer import (
     render_midi_to_wav,
     verify_expected_duration,
 )
+from backend.models.chord_event import ChordAnalysis
 from backend.models.song_score import (
     EPS,
     ArrangementConfig,
@@ -35,14 +36,13 @@ from backend.models.song_score import (
     parse_progression,
 )
 from backend.music.chord_analysis import (
-    MINOR_KEY_MESSAGE,
-    UnsupportedHarmonyError,
-    infer_chords,
+    analysis_mode,
+    analyze_chords,
 )
 from backend.music.midi_generator import write_midi
 from backend.music.piano_arranger import arrange_progression, split_by_hand
 from backend.music.section_generator import build_intro, build_outro
-from backend.music.theory import key_pitch_class, parse_chord
+from backend.music.theory import key_fifths, key_pitch_class, parse_chord, parse_key_name
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_MIDI_DIR = PROJECT_ROOT / "storage" / "midi"
@@ -291,22 +291,47 @@ def build_score_from_musicxml(
     pattern: str = "arpeggio",
     intro_bars: int = 4,
     outro_bars: int = 4,
+    analysis: ChordAnalysis | None = None,
 ) -> SongScore:
-    """Turn a parsed (unarranged) MusicXML score into a performable accompaniment.
+    """Turn a parsed MusicXML score into a performable accompaniment.
 
-    Only major keys with a single time signature and uniform bar lengths are
-    arranged for now; the parser still accepts richer scores, and the caller gets
-    a precise error instead of a silently mangled arrangement.
+    Minor keys are supported in natural or harmonic minor.  When ``analysis`` is
+    omitted the chords are inferred; pass a manually edited
+    :class:`ChordAnalysis` to arrange the user's correction instead.
     """
     if parsed.arrangement.pattern != "none":
         raise ValueError("expected an unarranged score produced by the MusicXML parser")
-    key_event = parsed.key_event
-    if key_event is not None and key_event.mode != "major":
-        raise UnsupportedHarmonyError(MINOR_KEY_MESSAGE)
+    if analysis is None:
+        analysis = analyze_chords(parsed)
+    return build_score_from_analysis(
+        parsed,
+        analysis,
+        pattern=pattern,
+        intro_bars=intro_bars,
+        outro_bars=outro_bars,
+    )
+
+
+def build_score_from_analysis(
+    parsed: SongScore,
+    analysis: ChordAnalysis,
+    *,
+    pattern: str = "arpeggio",
+    intro_bars: int = 4,
+    outro_bars: int = 4,
+) -> SongScore:
+    """Arrange an explicit chord analysis (automatic or manually corrected)."""
+    if parsed.arrangement.pattern != "none":
+        raise ValueError("expected an unarranged score produced by the MusicXML parser")
     if not parsed.notes:
         raise ValueError("the parsed score contains no notes")
     if intro_bars < 0 or outro_bars < 0:
         raise ValueError("intro/outro bar counts must be >= 0")
+    if len(analysis.events) != len(parsed.measures):
+        raise ValueError(
+            "analysis windows must match the parsed measures "
+            f"({len(analysis.events)} vs {len(parsed.measures)})"
+        )
 
     signatures = {event.time_signature for event in parsed.time_signature_events}
     if len(signatures) > 1:
@@ -320,10 +345,11 @@ def build_score_from_musicxml(
                 f"expected {bar_beats:g})"
             )
 
-    tonic = key_event.tonic if key_event is not None else key_pitch_class(parsed.key)
-    intro = build_intro(tonic, bars=intro_bars, bar_beats=bar_beats, start_beat=0.0)
+    tonic, key_mode = parse_key_name(parsed.key)
+    mode = analysis_mode(parsed)
+    intro = build_intro(tonic, bars=intro_bars, bar_beats=bar_beats, start_beat=0.0, mode=mode)
 
-    body_source = infer_chords(parsed)
+    body_source = analysis.to_chords()
     if not body_source:
         raise ValueError("chord inference produced no bars")
     body_start = intro_bars * bar_beats
@@ -332,7 +358,13 @@ def build_score_from_musicxml(
         for index, chord in enumerate(body_source)
     ]
     outro_start = body_start + len(body) * bar_beats
-    outro = build_outro(tonic, bars=outro_bars, bar_beats=bar_beats, start_beat=outro_start)
+    outro = build_outro(
+        tonic,
+        bars=outro_bars,
+        bar_beats=bar_beats,
+        start_beat=outro_start,
+        mode=mode,
+    )
     chords = [*intro, *body, *outro]
 
     arrangement = ArrangementConfig(
@@ -392,7 +424,14 @@ def build_score_from_musicxml(
             fifths=event.fifths,
         )
         for event in parsed.key_signature_events
-    ) or (KeySignatureEvent(beat=0.0, tonic=tonic, mode="major", fifths=0),)
+    ) or (
+        KeySignatureEvent(
+            beat=0.0,
+            tonic=tonic,
+            mode="major" if key_mode == "major" else "minor",
+            fifths=key_fifths(tonic, mode),
+        ),
+    )
     time_events = parsed.time_signature_events or (
         TimeSignatureEvent(beat=0.0, time_signature=parsed.time_signature),
     )
@@ -420,6 +459,8 @@ def build_score_from_musicxml(
             "source_bars": len(parsed.measures),
             "body_chords": [chord.symbol for chord in body],
             "bar_beats": bar_beats,
+            "analysis_mode": mode,
+            "chord_digest": analysis.digest,
         },
     )
     score.validate()
@@ -432,6 +473,7 @@ def generate_from_musicxml(
     pattern: str = "arpeggio",
     intro_bars: int = 4,
     outro_bars: int = 4,
+    analysis: ChordAnalysis | None = None,
     render: bool = True,
     midi_dir: str | Path = DEFAULT_MIDI_DIR,
     wav_dir: str | Path = DEFAULT_AUDIO_DIR,
@@ -440,7 +482,11 @@ def generate_from_musicxml(
     gain: float = DEFAULT_GAIN,
     normalize: bool = True,
 ) -> ScoreBuildResult:
-    """MusicXML -> SongScore -> accompaniment -> MIDI (-> WAV) in one call."""
+    """MusicXML -> SongScore -> accompaniment -> MIDI (-> WAV) in one call.
+
+    Pass ``analysis`` (possibly edited through
+    :mod:`backend.music.chord_editing`) to render a corrected chord line.
+    """
     from backend.music.musicxml_parser import parse_musicxml
 
     parsed = parse_musicxml(path)
@@ -453,6 +499,7 @@ def generate_from_musicxml(
         pattern=pattern,
         intro_bars=intro_bars,
         outro_bars=outro_bars,
+        analysis=analysis,
     )
     score.metadata["source_warnings"] = list(parsed.warnings)
     score.metadata["source_statistics"] = {

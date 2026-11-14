@@ -229,8 +229,14 @@ ArrangementVersion(version, chords_digest, midi_path, wav_path=None, created_at=
   任何界面都不能把评分显示为概率。
 - `ChordAnalysis.to_chords()` 产出编曲器使用的 `Chord`；`chord_digest(events)` 对
   规范化 JSON 做 SHA-256，`ArrangementVersion.is_stale(digest)` 判断旧 MIDI/WAV 是否过期。
-- 和弦事件带 `bass_pc` / `inversion` 字段，但当前推断器只产出原位三和弦；转位属于
-  第三阶段 P0 的待实现项。
+- 和弦事件带 `bass_pc` / `inversion`；推断器在大调、自然小调、和声小调内评分，
+  每个 root/quality 取低音证据支持的最佳转位，`symbol` 用斜杠形式（如 `C/E`）。
+- `ChordAnalysis.digest` 等于 `chord_digest(events)`；`backend/music/chord_editing.py`
+  提供 `manual_edit` / `set_inversion` / `lock_event` / `unlock_event` /
+  `restore_auto` / `merge_preserving_locks` / `new_arrangement_version` /
+  `stale_versions`。编辑后的 `ChordAnalysis` 可以直接交给
+  `pipeline.build_score_from_analysis` 重新编曲；旧 `ArrangementVersion` 会因摘要变化而
+  `is_stale()`。
 
 ## 8. 自动质量评价结构（`backend/evaluation/`）
 

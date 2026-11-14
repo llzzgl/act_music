@@ -229,13 +229,13 @@ def render_midi_to_wav(
     timeout: int = RENDER_TIMEOUT_SECONDS,
 ) -> RenderResult:
     """Render ``midi_path`` to ``wav_path`` with FluidSynth and validate the result."""
-    midi = Path(midi_path)
+    midi = Path(midi_path).resolve()
     if not midi.is_file():
         raise AudioRenderError(f"MIDI file does not exist: {midi}")
 
     fluidsynth = find_fluidsynth()
-    sf_path = find_soundfont(soundfont)
-    wav = Path(wav_path)
+    sf_path = Path(find_soundfont(soundfont)).resolve()
+    wav = Path(wav_path).resolve()
     wav.parent.mkdir(parents=True, exist_ok=True)
     if wav.exists():
         wav.unlink()

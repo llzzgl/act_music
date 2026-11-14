@@ -142,6 +142,11 @@ class ChordAnalysis:
     events: tuple[ChordEvent, ...]
     warnings: tuple[str, ...] = ()
 
+    @property
+    def digest(self) -> str:
+        """Digest of the current chord decisions, for arrangement staleness."""
+        return chord_digest(self.events)
+
     def to_chords(self) -> tuple[Chord, ...]:
         return tuple(event.to_chord() for event in self.events)
 

@@ -46,6 +46,7 @@ def build_chords(
     bar_beats: float,
     start_beat: float,
     final_degree: int,
+    mode: str = "major",
 ) -> list[Chord]:
     """Turn scale degrees into absolute-beat :class:`Chord` objects."""
     if bar_beats <= 0:
@@ -56,7 +57,7 @@ def build_chords(
     chosen = _degrees_for_bars(degrees, bars, final_degree)
     chords: list[Chord] = []
     for index, degree in enumerate(chosen):
-        spec: ChordSpec = diatonic_chord(key_pc, degree)
+        spec: ChordSpec = diatonic_chord(key_pc, degree, mode=mode)
         chords.append(
             Chord(
                 symbol=spec.symbol,
@@ -75,6 +76,7 @@ def build_intro(
     bars: int = 4,
     bar_beats: float = 4.0,
     start_beat: float = 0.0,
+    mode: str = "major",
 ) -> list[Chord]:
     """Four bars that set the key and lead into the body with a dominant."""
     return build_chords(
@@ -84,6 +86,7 @@ def build_intro(
         bar_beats=bar_beats,
         start_beat=start_beat,
         final_degree=INTRO_FINAL_DEGREE,
+        mode=mode,
     )
 
 
@@ -93,6 +96,7 @@ def build_outro(
     bars: int = 4,
     bar_beats: float = 4.0,
     start_beat: float = 0.0,
+    mode: str = "major",
 ) -> list[Chord]:
     """Four bars that cadence on the tonic and set up the sustained ending."""
     return build_chords(
@@ -102,4 +106,5 @@ def build_outro(
         bar_beats=bar_beats,
         start_beat=start_beat,
         final_degree=OUTRO_FINAL_DEGREE,
+        mode=mode,
     )
