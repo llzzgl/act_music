@@ -31,6 +31,8 @@ storage/test-artifacts/
 storage/reports/
 storage/worktmp/
 storage/tmp/
+# Phase-5 workbench runtime state (SQLite DB + uploaded assets)
+storage/app/
 !storage/uploads/.gitkeep
 !storage/musicxml/.gitkeep
 !storage/midi/.gitkeep

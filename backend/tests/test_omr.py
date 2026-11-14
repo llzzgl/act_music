@@ -117,3 +117,85 @@ def test_generate_from_image_without_render(work_dir: Path) -> None:
     assert score.total_bars == 10  # 4 intro + 2 body + 4 outro
     assert score.metadata["recognition_status"] in {"ok", "partial"}
     assert score.metadata["final_bar_repaired"] is True
+
+
+def test_estimate_staff_count_separates_grand_staff() -> None:
+    from backend.omr.image_preprocessor import estimate_staff_count
+
+    assert estimate_staff_count(IMAGE).staves == 1
+    assert estimate_staff_count(IMAGES / "grand_staff-p1.png").staves == 2
+
+
+def test_grand_staff_bass_loss_requires_review(work_dir: Path) -> None:
+    _require_audiveris()
+    build = generate_from_image(
+        IMAGES / "grand_staff-p1.png",
+        pattern="block",
+        render=False,
+        midi_dir=work_dir / "midi",
+        wav_dir=work_dir / "wav",
+        work_dir=work_dir / "recognition",
+    )
+    recognition = build.score.metadata["recognition_result"]
+    assert recognition.expected_staves == 2
+    assert recognition.grade == "B"
+    assert recognition.manual_review_required is True
+    checks = {item["name"]: item for item in build.score.metadata["recognition_checks"]}
+    assert checks["staff_expectation"]["status"] == "warn"
+    assert "bass" in checks["staff_expectation"]["message"]
+
+
+def test_image_cli_report_keeps_grade_and_warnings(work_dir: Path) -> None:
+    _require_audiveris()
+    import json
+    import os
+    import subprocess
+    import sys
+
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(PROJECT_ROOT)
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["TMP"] = str(work_dir / "tmp")
+    env["TEMP"] = str(work_dir / "tmp")
+    env["MPLCONFIGDIR"] = str(work_dir / "mpl")
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "backend.cli.main",
+            "--image",
+            str(IMAGE),
+            "--reference",
+            str(REFERENCE),
+            "--pattern",
+            "block",
+            "--no-render",
+            "--json",
+            "--midi-dir",
+            str(work_dir / "midi"),
+            "--wav-dir",
+            str(work_dir / "wav"),
+            "--report-dir",
+            str(work_dir / "reports"),
+        ],
+        cwd=str(PROJECT_ROOT),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=env,
+        timeout=300,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    report = json.loads(proc.stdout)
+    result = report["results"][0]
+    assert result["recognition_grade"] == "B"
+    assert result["manual_review_required"] is True
+    assert result["recognition"]["grade"] == "B"
+    assert result["evaluation"]["recognition_grade"] == "B"
+    assert result["evaluation"]["manual_review_required"] is True
+    assert any("note_recall" in warning for warning in result["evaluation"]["warnings"])
+    stored = json.loads(Path(result["evaluation_path"]).read_text(encoding="utf-8"))
+    assert stored["recognition_grade"] == "B"
+    assert stored["manual_review_required"] is True
+    assert stored["recognition_checks"]

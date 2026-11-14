@@ -1,0 +1,161 @@
+"""Recognition orchestration: job row -> worker thread -> run row + revision."""
+
+from __future__ import annotations
+
+import traceback
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
+from pathlib import Path
+
+from backend.evaluation.recognition_validator import assess_recognition
+from backend.omr.audiveris_engine import AudiverisError, audiveris_version
+from backend.omr.recognition import RecognitionStatus, recognize_score
+from backend.storage.db import Store, connect
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_WORK_ROOT = PROJECT_ROOT / "storage" / "worktmp" / "api"
+
+_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="recognition")
+
+
+class RecognitionStartError(ValueError):
+    """Raised when a recognition cannot be queued."""
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def _engine_version() -> str:
+    try:
+        return audiveris_version()
+    except AudiverisError:
+        return "unavailable"
+
+
+def start_recognition(
+    store: Store,
+    song_id: str,
+    *,
+    asset_id: str | None = None,
+    db_path: str,
+    work_dir: str | Path | None = None,
+) -> dict:
+    """Queue a recognition run and return the run row immediately."""
+    song = store.get_song(song_id)
+    if song is None:
+        raise RecognitionStartError(f"song not found: {song_id}")
+    asset = store.get_asset(asset_id) if asset_id else _latest_original(store, song_id)
+    if asset is None:
+        raise RecognitionStartError("no uploaded image/PDF is available for this song")
+    if asset["song_id"] != song_id:
+        raise RecognitionStartError("asset does not belong to this song")
+
+    job = store.create_job(song_id, "recognize", {"asset_id": asset["id"]})
+    run = store.create_recognition_run(
+        song_id,
+        asset["id"],
+        engine="audiveris",
+        engine_version=_engine_version(),
+        job_id=job["id"],
+    )
+    store.set_song_status(song_id, "queued")
+    work = Path(work_dir) if work_dir else DEFAULT_WORK_ROOT / run["id"]
+    _EXECUTOR.submit(
+        _run_recognition,
+        db_path,
+        run["id"],
+        job["id"],
+        song_id,
+        asset["path"],
+        str(work),
+    )
+    return run
+
+
+def _latest_original(store: Store, song_id: str) -> dict | None:
+    rows = store.conn.execute(
+        "SELECT * FROM assets WHERE song_id = ? AND kind = 'original'"
+        " ORDER BY created_at DESC LIMIT 1",
+        (song_id,),
+    ).fetchall()
+    if not rows:
+        return None
+    return {key: rows[0][key] for key in rows[0].keys()}
+
+
+def _run_recognition(
+    db_path: str,
+    run_id: str,
+    job_id: str,
+    song_id: str,
+    image_path: str,
+    work_dir: str,
+) -> None:
+    """Worker body; runs in the single recognition thread."""
+    store = Store(connect(db_path))
+    try:
+        store.update_job(job_id, "running")
+        store.update_recognition_run(run_id, status="processing", started_at=_now())
+        store.set_song_status(song_id, "processing")
+
+        result = recognize_score(image_path, work_dir=work_dir)
+        assessment = assess_recognition(result)
+
+        mxl_asset_id = None
+        if result.mxl_path is not None and Path(result.mxl_path).exists():
+            mxl_asset = store.add_asset(
+                song_id,
+                "mxl",
+                result.mxl_path,
+                content_type="application/vnd.recordare.musicxml",
+                size_bytes=Path(result.mxl_path).stat().st_size,
+            )
+            mxl_asset_id = mxl_asset["id"]
+
+        if result.song_score is not None:
+            store.add_revision(
+                song_id,
+                result.song_score,
+                source="omr",
+                recognition_run_id=run_id,
+                validation={"ok": True, "warnings": list(result.warnings)},
+            )
+
+        if result.song_score is None or result.status is RecognitionStatus.FAILED:
+            run_status = "failed"
+        elif assessment.grade == "A":
+            run_status = "completed"
+        else:
+            run_status = "needs_review"
+
+        store.update_recognition_run(
+            run_id,
+            status=run_status,
+            grade=assessment.grade,
+            manual_review_required=assessment.manual_review_required,
+            statistics_json=_dump(result.statistics),
+            quality_json=_dump(assessment.quality_report),
+            warnings_json=_dump(list(result.warnings)),
+            errors_json=_dump(list(result.errors)),
+            mxl_asset_id=mxl_asset_id,
+            finished_at=_now(),
+        )
+        store.set_song_status(song_id, run_status)
+        store.update_job(job_id, "done")
+    except Exception as exc:  # noqa: BLE001 - task boundary records any failure
+        message = f"{type(exc).__name__}: {exc}"
+        store.update_recognition_run(
+            run_id, status="failed", errors_json=_dump([message]), finished_at=_now()
+        )
+        store.set_song_status(song_id, "failed")
+        store.update_job(job_id, "failed", error=message)
+        traceback.print_exc()
+    finally:
+        store.close()
+
+
+def _dump(value: object) -> str:
+    import json
+
+    return json.dumps(value, ensure_ascii=False, default=str)

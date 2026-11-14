@@ -88,3 +88,31 @@
 `note_evidence` / `structural_validity` / `part_coverage` 仍会参与分级；
 `manual_review_required = grade != "A"`，并写入 `MusicEvaluationReport.recognition_checks`。
 分级只影响“是否需要人工校正”，不改变编曲算法本身。
+
+## 阶段五 Workbench API（M5.0 / M5.1）
+
+服务入口：`uvicorn backend.main:app --port 8000`，默认数据库 `storage/app/midi.sqlite3`
+（可用环境变量 `MIDI_DB_PATH` 覆盖）。所有接口前缀 `/api/v1`。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/health` | 返回 `{"status": "ok", "schema_version": 1}` |
+| POST | `/songs` | 创建歌曲（`{"title": "..."}`），状态 `uploaded` |
+| GET | `/songs?limit=50` | 歌曲列表 |
+| GET | `/songs/{song_id}` | 歌曲详情 + 当前 revision 摘要 |
+| GET | `/songs/{song_id}/score` | 当前 `SongScore`（codec v2）；无 revision 时 404 |
+| GET | `/songs/{song_id}/revisions` | revision 历史 |
+| POST | `/songs/{song_id}/assets` | multipart `file` 上传图片/PDF；201 返回 asset；超过 20 MB 或类型不支持返回 400 |
+| POST | `/songs/{song_id}/recognitions` | 可选 `{"asset_id": "..."}`；202 返回 run（`status="queued"`） |
+| GET | `/recognitions/{run_id}` | 轮询识别状态、grade、warnings、statistics、quality |
+
+### 识别状态机
+
+`uploaded → queued → processing → needs_review | completed`，失败为 `failed`。
+`needs_review` 表示 A/B/C/D 分级不是 A（`manual_review_required = grade != "A"`）；
+只有没有可解析 `SongScore` 时才进入 `failed`，不会把失败写成成功。
+
+### 错误格式
+
+参数/业务错误统一 `{"error": {"code": "invalid_request", "message": "..."}}`，
+资源不存在返回 404，上传内容问题返回 400。

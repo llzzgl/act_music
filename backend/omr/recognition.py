@@ -15,7 +15,11 @@ from pathlib import Path
 from backend.models.song_score import SongScore
 from backend.music.musicxml_parser import MusicXMLParseResult, parse_musicxml
 from backend.omr.audiveris_engine import AudiverisError, audiveris_version, run_batch
-from backend.omr.image_preprocessor import ImagePreparationError, prepare_image
+from backend.omr.image_preprocessor import (
+    ImagePreparationError,
+    estimate_staff_count,
+    prepare_image,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_WORK_ROOT = PROJECT_ROOT / "storage" / "worktmp" / "recognition"
@@ -44,6 +48,7 @@ class ScoreRecognitionResult:
     errors: tuple[str, ...] = ()
     metadata: dict[str, object] = field(default_factory=dict)
     statistics: dict[str, object] = field(default_factory=dict)
+    expected_staves: int | None = None
     quality_report: dict[str, object] | None = None
     manual_review_required: bool = False
     grade: str | None = None
@@ -66,6 +71,7 @@ class ScoreRecognitionResult:
             "errors": list(self.errors),
             "metadata": dict(self.metadata),
             "statistics": dict(self.statistics),
+            "expected_staves": self.expected_staves,
             "quality_report": dict(self.quality_report) if self.quality_report else None,
             "manual_review_required": self.manual_review_required,
             "grade": self.grade,
@@ -110,6 +116,9 @@ def recognize_score(
 
     warnings.extend(prepared.warnings)
     metadata["preparation"] = prepared.as_dict()
+    staff_estimates = [estimate_staff_count(page) for page in prepared.pages]
+    expected_staves = max((item.staves for item in staff_estimates), default=0) or None
+    metadata["staff_estimates"] = [item.as_dict() for item in staff_estimates]
 
     try:
         run = run_batch(
@@ -128,6 +137,7 @@ def recognize_score(
             song_score=None,
             mxl_path=None,
             prepared_images=prepared.pages,
+            expected_staves=expected_staves,
             warnings=tuple(warnings),
             errors=(f"OMR failed: {exc}",),
             metadata=metadata,
@@ -190,6 +200,7 @@ def recognize_score(
         mxl_path=mxl_path,
         prepared_images=prepared.pages,
         output_files=output_files,
+        expected_staves=expected_staves,
         warnings=tuple(warnings),
         errors=tuple(errors),
         metadata=metadata,

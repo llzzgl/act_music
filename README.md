@@ -357,3 +357,20 @@ MIDI 为 48.0 秒（16 小节 × 4 拍 @ 80 BPM）；WAV 比 MIDI 长约 2.9 秒
 - `docs/jianpu-recognition-design.md` — 简谱识别设计（未实现）
 - `docs/development-log.md` — 开发记录
 - `docs/test-report.md` — 实际执行的测试与验收结果
+
+## 阶段五：Web 乐谱工作台（M5.0 / M5.1）
+
+后端 API 已可用（前端尚未开始）：
+
+```powershell
+.venv\Scripts\python.exe -m uvicorn backend.main:app --port 8000
+```
+
+- `POST /api/v1/songs` 创建歌曲
+- `POST /api/v1/songs/{id}/assets` 上传 PNG/JPG/PDF（≤ 20 MB）
+- `POST /api/v1/songs/{id}/recognitions` 后台排队识别
+- `GET /api/v1/recognitions/{run_id}` 轮询状态与 A/B/C/D 分级
+
+识别在工作线程中执行（SQLite job 表 + 单 worker，无 Redis/Celery），
+API 不会把 Audiveris 退出码当作成功；`needs_review` 会在 `GET /songs/{id}` 与
+`GET /recognitions/{run_id}` 中明确返回。数据模型见 `docs/phase5-data-model.md`。

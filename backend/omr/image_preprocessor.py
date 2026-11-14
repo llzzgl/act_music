@@ -173,6 +173,71 @@ def _row_variance(image: Image.Image) -> float:
     return float(rows.var())
 
 
+@dataclass(frozen=True)
+class StaffEstimate:
+    """How many five-line staves an image appears to contain."""
+
+    staves: int
+    lines: int
+    interline: float
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "staves": self.staves,
+            "lines": self.lines,
+            "interline": round(self.interline, 2),
+        }
+
+
+def estimate_staff_count(image: str | Path, *, min_line_ratio: float = 0.35) -> StaffEstimate:
+    """Count five-line staff groups from horizontal ink projection.
+
+    This is a heuristic used only to flag "the image looks like a grand staff
+    but recognition returned one staff".  It deliberately does not try to be a
+    full staff detector.
+    """
+    import numpy as np
+
+    with Image.open(image) as opened:
+        gray = ImageOps.exif_transpose(opened).convert("L")
+    pixels = np.asarray(gray)
+    width = pixels.shape[1]
+    if width == 0:
+        return StaffEstimate(staves=0, lines=0, interline=0.0)
+    dark_rows = (pixels < 128).sum(axis=1)
+    candidate = dark_rows >= max(20, int(width * min_line_ratio))
+
+    bands: list[tuple[int, int]] = []
+    start: int | None = None
+    for index, is_line in enumerate(candidate):
+        if is_line and start is None:
+            start = index
+        elif not is_line and start is not None:
+            bands.append((start, index - 1))
+            start = None
+    if start is not None:
+        bands.append((start, len(candidate) - 1))
+
+    if not bands:
+        return StaffEstimate(staves=0, lines=0, interline=0.0)
+    centers = [(top + bottom) / 2.0 for top, bottom in bands]
+    if len(centers) < 5:
+        return StaffEstimate(staves=0, lines=len(centers), interline=0.0)
+
+    gaps = np.diff(centers)
+    interline = float(np.median(gaps))
+    if interline <= 0:
+        return StaffEstimate(staves=0, lines=len(centers), interline=0.0)
+
+    groups: list[list[float]] = [[centers[0]]]
+    for gap, center in zip(gaps, centers[1:], strict=False):
+        if gap > interline * 2.0:
+            groups.append([])
+        groups[-1].append(center)
+    staves = sum(1 for group in groups if len(group) >= 4)
+    return StaffEstimate(staves=staves, lines=len(centers), interline=interline)
+
+
 def _crop_content(image: Image.Image) -> Image.Image:
     gray = image.convert("L")
     mask = gray.point(lambda value: 255 if value < 245 else 0)

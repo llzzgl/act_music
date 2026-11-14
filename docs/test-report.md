@@ -384,3 +384,17 @@ python -m backend.cli.main --image backend\tests\fixtures\score_images\c_major_b
    Audiveris 导出阶段，需等引擎升级或换 OMR 才能根治。
 10. **识别校正 UI 未实现**：阶段五点一才进入 Web 工作台；当前只能通过 JSON/MusicXML
     人工修改，`ScoreRecognitionResult` 已带 `manual_review_required` 与分级。
+
+## 10. 阶段五 M5.0 / M5.1（2026-11-14）
+
+| 测试文件 | 用例数 | 覆盖 |
+| --- | --- | --- |
+| `test_api_m5.py` | 6 | codec 往返、健康检查、歌曲、revision、陈旧标记、job |
+| `test_api_m5_recognition.py` | 3 | 上传 → 后台识别 → `needs_review`（grade B / manual true）；坏图 `failed` 且无 revision；不支持类型 400 |
+| `test_omr.py`（新增 3 例） | 11 | 图像 staff 数估计、grand-staff 缺低声部必须人工复核、CLI JSON 保留 grade/warnings |
+
+全量：**216 passed**；`ruff check backend tools` 0；`compileall` 通过。
+
+验收点：warning 链路 `ScoreRecognitionResult → recognition_validator →
+MusicEvaluationReport → evaluation JSON → API` 均有断言；`c_major_basic` 仍为
+grade B，不会被改写为 A。

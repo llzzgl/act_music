@@ -1,0 +1,507 @@
+"""SQLite persistence for the phase-5 workbench.
+
+The schema is intentionally small and explicit.  Every artefact (upload,
+recognition output, score revision, arrangement) is an immutable row; edits add
+rows and mark dependants stale instead of overwriting history.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterable
+
+from backend.models.song_score import SongScore
+from backend.storage.score_codec import score_from_dict, score_to_dict
+
+SCHEMA_VERSION = 1
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS schema_meta (
+    version INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS songs (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'uploaded',
+    latest_recognition_run_id TEXT,
+    latest_score_revision_id TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS assets (
+    id TEXT PRIMARY KEY,
+    song_id TEXT NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    path TEXT NOT NULL,
+    content_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    sha256 TEXT NOT NULL DEFAULT '',
+    meta_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS recognition_runs (
+    id TEXT PRIMARY KEY,
+    song_id TEXT NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
+    source_asset_id TEXT,
+    engine TEXT NOT NULL DEFAULT 'audiveris',
+    engine_version TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'queued',
+    grade TEXT,
+    manual_review_required INTEGER NOT NULL DEFAULT 0,
+    statistics_json TEXT NOT NULL DEFAULT '{}',
+    quality_json TEXT NOT NULL DEFAULT '{}',
+    warnings_json TEXT NOT NULL DEFAULT '[]',
+    errors_json TEXT NOT NULL DEFAULT '[]',
+    mxl_asset_id TEXT,
+    job_id TEXT,
+    started_at TEXT,
+    finished_at TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS score_revisions (
+    id TEXT PRIMARY KEY,
+    song_id TEXT NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
+    recognition_run_id TEXT,
+    parent_revision_id TEXT,
+    revision_no INTEGER NOT NULL,
+    source TEXT NOT NULL,
+    is_current INTEGER NOT NULL DEFAULT 0,
+    score_json TEXT NOT NULL,
+    note_count INTEGER NOT NULL DEFAULT 0,
+    measure_count INTEGER NOT NULL DEFAULT 0,
+    key_label TEXT NOT NULL DEFAULT '',
+    validation_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS chord_analyses (
+    id TEXT PRIMARY KEY,
+    song_id TEXT NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
+    score_revision_id TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'inferred',
+    digest TEXT NOT NULL,
+    analysis_json TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS arrangements (
+    id TEXT PRIMARY KEY,
+    song_id TEXT NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
+    score_revision_id TEXT NOT NULL,
+    chord_analysis_id TEXT,
+    config_json TEXT NOT NULL DEFAULT '{}',
+    pattern TEXT NOT NULL DEFAULT '',
+    tempo REAL NOT NULL DEFAULT 0,
+    midi_asset_id TEXT,
+    wav_asset_id TEXT,
+    status TEXT NOT NULL DEFAULT 'queued',
+    engine_version TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS jobs (
+    id TEXT PRIMARY KEY,
+    song_id TEXT NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'queued',
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    error TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_assets_song ON assets(song_id, kind);
+CREATE INDEX IF NOT EXISTS idx_revisions_song ON score_revisions(song_id, revision_no);
+CREATE INDEX IF NOT EXISTS idx_runs_song ON recognition_runs(song_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_arrangements_song ON arrangements(song_id);
+"""
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _new_id(prefix: str) -> str:
+    return f"{prefix}_{uuid.uuid4().hex[:12]}"
+
+
+def connect(path: str | Path) -> sqlite3.Connection:
+    """Open (and initialise) a SQLite database."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(target), check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 5000")
+    try:
+        conn.execute("PRAGMA journal_mode = WAL")
+    except sqlite3.DatabaseError:
+        pass
+    init_db(conn)
+    return conn
+
+
+def init_db(conn: sqlite3.Connection) -> None:
+    conn.executescript(_SCHEMA)
+    row = conn.execute("SELECT version FROM schema_meta").fetchone()
+    if row is None:
+        conn.execute("INSERT INTO schema_meta(version) VALUES (?)", (SCHEMA_VERSION,))
+    elif int(row["version"]) != SCHEMA_VERSION:
+        raise RuntimeError(
+            f"database schema version {row['version']} does not match {SCHEMA_VERSION}"
+        )
+    conn.commit()
+
+
+def _row(row: sqlite3.Row) -> dict[str, Any]:
+    return {key: row[key] for key in row.keys()}
+
+
+class Store:
+    """Thin repository over the schema; no FastAPI imports."""
+
+    def __init__(self, conn: sqlite3.Connection):
+        self.conn = conn
+
+    # -- songs ---------------------------------------------------------
+    def create_song(self, title: str = "") -> dict[str, Any]:
+        now = _now()
+        song_id = _new_id("song")
+        self.conn.execute(
+            "INSERT INTO songs(id, title, status, created_at, updated_at) VALUES (?,?,?,?,?)",
+            (song_id, title, "uploaded", now, now),
+        )
+        self.conn.commit()
+        return self.get_song(song_id)
+
+    def get_song(self, song_id: str) -> dict[str, Any] | None:
+        row = self.conn.execute("SELECT * FROM songs WHERE id = ?", (song_id,)).fetchone()
+        return _row(row) if row else None
+
+    def list_songs(self, limit: int = 50) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            "SELECT * FROM songs ORDER BY created_at DESC LIMIT ?", (limit,)
+        ).fetchall()
+        return [_row(row) for row in rows]
+
+    def set_song_status(self, song_id: str, status: str) -> None:
+        self.conn.execute(
+            "UPDATE songs SET status = ?, updated_at = ? WHERE id = ?",
+            (status, _now(), song_id),
+        )
+        self.conn.commit()
+
+    # -- assets --------------------------------------------------------
+    def add_asset(
+        self,
+        song_id: str,
+        kind: str,
+        path: str | Path,
+        *,
+        content_type: str = "application/octet-stream",
+        size_bytes: int = 0,
+        sha256: str = "",
+        meta: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        asset_id = _new_id("asset")
+        self.conn.execute(
+            "INSERT INTO assets(id, song_id, kind, path, content_type, size_bytes, sha256,"
+            " meta_json, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+            (
+                asset_id,
+                song_id,
+                kind,
+                str(path),
+                content_type,
+                int(size_bytes),
+                sha256,
+                json.dumps(meta or {}, ensure_ascii=False),
+                _now(),
+            ),
+        )
+        self.conn.commit()
+        return self.get_asset(asset_id)
+
+    def get_asset(self, asset_id: str) -> dict[str, Any] | None:
+        row = self.conn.execute("SELECT * FROM assets WHERE id = ?", (asset_id,)).fetchone()
+        return _row(row) if row else None
+
+    # -- recognition runs ---------------------------------------------
+    def create_recognition_run(
+        self,
+        song_id: str,
+        source_asset_id: str | None,
+        *,
+        engine: str = "audiveris",
+        engine_version: str = "",
+        job_id: str | None = None,
+    ) -> dict[str, Any]:
+        run_id = _new_id("rec")
+        self.conn.execute(
+            "INSERT INTO recognition_runs(id, song_id, source_asset_id, engine, engine_version,"
+            " status, job_id, created_at) VALUES (?,?,?,?,?,?,?,?)",
+            (run_id, song_id, source_asset_id, engine, engine_version, "queued", job_id, _now()),
+        )
+        self.conn.commit()
+        self.conn.execute(
+            "UPDATE songs SET latest_recognition_run_id = ?, updated_at = ? WHERE id = ?",
+            (run_id, _now(), song_id),
+        )
+        self.conn.commit()
+        return self.get_recognition_run(run_id)
+
+    def get_recognition_run(self, run_id: str) -> dict[str, Any] | None:
+        row = self.conn.execute(
+            "SELECT * FROM recognition_runs WHERE id = ?", (run_id,)
+        ).fetchone()
+        return _row(row) if row else None
+
+    def update_recognition_run(self, run_id: str, **fields: Any) -> dict[str, Any]:
+        allowed = {
+            "status",
+            "grade",
+            "manual_review_required",
+            "statistics_json",
+            "quality_json",
+            "warnings_json",
+            "errors_json",
+            "mxl_asset_id",
+            "started_at",
+            "finished_at",
+            "engine_version",
+        }
+        unknown = set(fields) - allowed
+        if unknown:
+            raise ValueError(f"unsupported recognition fields: {sorted(unknown)}")
+        if not fields:
+            return self.get_recognition_run(run_id)
+        columns = ", ".join(f"{name} = ?" for name in fields)
+        values = [int(value) if isinstance(value, bool) else value for value in fields.values()]
+        self.conn.execute(
+            f"UPDATE recognition_runs SET {columns} WHERE id = ?", (*values, run_id)
+        )
+        self.conn.commit()
+        return self.get_recognition_run(run_id)
+
+    # -- score revisions ----------------------------------------------
+    def add_revision(
+        self,
+        song_id: str,
+        score: SongScore,
+        *,
+        source: str = "omr",
+        recognition_run_id: str | None = None,
+        parent_revision_id: str | None = None,
+        validation: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        row = self.conn.execute(
+            "SELECT COALESCE(MAX(revision_no), 0) AS n FROM score_revisions WHERE song_id = ?",
+            (song_id,),
+        ).fetchone()
+        revision_no = int(row["n"]) + 1
+        revision_id = _new_id("rev")
+        now = _now()
+        self.conn.execute(
+            "UPDATE score_revisions SET is_current = 0 WHERE song_id = ?", (song_id,)
+        )
+        self.conn.execute(
+            "INSERT INTO score_revisions(id, song_id, recognition_run_id, parent_revision_id,"
+            " revision_no, source, is_current, score_json, note_count, measure_count,"
+            " key_label, validation_json, created_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                revision_id,
+                song_id,
+                recognition_run_id,
+                parent_revision_id,
+                revision_no,
+                source,
+                1,
+                json.dumps(score_to_dict(score), ensure_ascii=False),
+                len(score.all_notes),
+                len(score.measures),
+                score.key,
+                json.dumps(validation or {}, ensure_ascii=False),
+                now,
+            ),
+        )
+        self.conn.execute(
+            "UPDATE songs SET latest_score_revision_id = ?, updated_at = ? WHERE id = ?",
+            (revision_id, now, song_id),
+        )
+        self.conn.execute(
+            "UPDATE chord_analyses SET status = 'stale'"
+            " WHERE song_id = ? AND score_revision_id != ?",
+            (song_id, revision_id),
+        )
+        self.conn.execute(
+            "UPDATE arrangements SET status = 'stale'"
+            " WHERE song_id = ? AND score_revision_id != ?",
+            (song_id, revision_id),
+        )
+        self.conn.commit()
+        return self.get_revision(revision_id)
+
+    def get_revision(self, revision_id: str) -> dict[str, Any] | None:
+        row = self.conn.execute(
+            "SELECT * FROM score_revisions WHERE id = ?", (revision_id,)
+        ).fetchone()
+        return _row(row) if row else None
+
+    def list_revisions(self, song_id: str) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            "SELECT * FROM score_revisions WHERE song_id = ? ORDER BY revision_no",
+            (song_id,),
+        ).fetchall()
+        return [_row(row) for row in rows]
+
+    def current_score(self, song_id: str) -> tuple[dict[str, Any], SongScore] | None:
+        row = self.conn.execute(
+            "SELECT * FROM score_revisions WHERE song_id = ? AND is_current = 1 LIMIT 1",
+            (song_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        revision = _row(row)
+        return revision, score_from_dict(json.loads(revision["score_json"]))
+
+    # -- chord analyses / arrangements --------------------------------
+    def add_chord_analysis(
+        self,
+        song_id: str,
+        score_revision_id: str,
+        *,
+        digest: str,
+        analysis: dict[str, Any],
+        source: str = "inferred",
+    ) -> dict[str, Any]:
+        analysis_id = _new_id("chord")
+        self.conn.execute(
+            "INSERT INTO chord_analyses(id, song_id, score_revision_id, source, digest,"
+            " analysis_json, status, created_at) VALUES (?,?,?,?,?,?,?,?)",
+            (
+                analysis_id,
+                song_id,
+                score_revision_id,
+                source,
+                digest,
+                json.dumps(analysis, ensure_ascii=False),
+                "active",
+                _now(),
+            ),
+        )
+        self.conn.commit()
+        return self.get_chord_analysis(analysis_id)
+
+    def get_chord_analysis(self, analysis_id: str) -> dict[str, Any] | None:
+        row = self.conn.execute(
+            "SELECT * FROM chord_analyses WHERE id = ?", (analysis_id,)
+        ).fetchone()
+        return _row(row) if row else None
+
+    def mark_arrangements_stale(self, analysis_id: str) -> None:
+        self.conn.execute(
+            "UPDATE arrangements SET status = 'stale' WHERE chord_analysis_id = ?",
+            (analysis_id,),
+        )
+        self.conn.commit()
+
+    def add_arrangement(
+        self,
+        song_id: str,
+        score_revision_id: str,
+        *,
+        chord_analysis_id: str | None = None,
+        config: dict[str, Any] | None = None,
+        pattern: str = "",
+        tempo: float = 0.0,
+        engine_version: str = "",
+    ) -> dict[str, Any]:
+        arrangement_id = _new_id("arr")
+        self.conn.execute(
+            "INSERT INTO arrangements(id, song_id, score_revision_id, chord_analysis_id,"
+            " config_json, pattern, tempo, status, engine_version, created_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (
+                arrangement_id,
+                song_id,
+                score_revision_id,
+                chord_analysis_id,
+                json.dumps(config or {}, ensure_ascii=False),
+                pattern,
+                float(tempo),
+                "queued",
+                engine_version,
+                _now(),
+            ),
+        )
+        self.conn.commit()
+        return self.get_arrangement(arrangement_id)
+
+    def get_arrangement(self, arrangement_id: str) -> dict[str, Any] | None:
+        row = self.conn.execute(
+            "SELECT * FROM arrangements WHERE id = ?", (arrangement_id,)
+        ).fetchone()
+        return _row(row) if row else None
+
+    def update_arrangement(self, arrangement_id: str, **fields: Any) -> dict[str, Any]:
+        allowed = {"status", "midi_asset_id", "wav_asset_id", "engine_version"}
+        unknown = set(fields) - allowed
+        if unknown:
+            raise ValueError(f"unsupported arrangement fields: {sorted(unknown)}")
+        if fields:
+            columns = ", ".join(f"{name} = ?" for name in fields)
+            self.conn.execute(
+                f"UPDATE arrangements SET {columns} WHERE id = ?",
+                (*fields.values(), arrangement_id),
+            )
+            self.conn.commit()
+        return self.get_arrangement(arrangement_id)
+
+    # -- jobs ----------------------------------------------------------
+    def create_job(self, song_id: str, kind: str, payload: dict[str, Any] | None = None) -> dict:
+        job_id = _new_id("job")
+        now = _now()
+        self.conn.execute(
+            "INSERT INTO jobs(id, song_id, kind, status, payload_json, created_at, updated_at)"
+            " VALUES (?,?,?,?,?,?,?)",
+            (job_id, song_id, kind, "queued", json.dumps(payload or {}, ensure_ascii=False), now, now),
+        )
+        self.conn.commit()
+        return self.get_job(job_id)
+
+    def get_job(self, job_id: str) -> dict[str, Any] | None:
+        row = self.conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        return _row(row) if row else None
+
+    def update_job(self, job_id: str, status: str, *, error: str | None = None) -> None:
+        self.conn.execute(
+            "UPDATE jobs SET status = ?, error = ?, updated_at = ? WHERE id = ?",
+            (status, error, _now(), job_id),
+        )
+        self.conn.commit()
+
+    def list_jobs(self, song_id: str | None = None) -> list[dict[str, Any]]:
+        if song_id:
+            rows = self.conn.execute(
+                "SELECT * FROM jobs WHERE song_id = ? ORDER BY created_at", (song_id,)
+            ).fetchall()
+        else:
+            rows = self.conn.execute("SELECT * FROM jobs ORDER BY created_at").fetchall()
+        return [_row(row) for row in rows]
+
+    def close(self) -> None:
+        self.conn.close()
+
+
+def rows_to_lists(rows: Iterable[sqlite3.Row]) -> list[dict[str, Any]]:
+    return [_row(row) for row in rows]

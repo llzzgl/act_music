@@ -78,7 +78,9 @@ def assess_recognition(result: Any) -> RecognitionAssessment:
             grade=GRADE_D,
             manual_review_required=True,
             checks=tuple(checks),
-            quality_report=_quality_report(quality, None),
+            quality_report=_quality_report(
+                quality, None, getattr(result, "expected_staves", None)
+            ),
             messages=("recognition failed",),
         )
 
@@ -115,7 +117,9 @@ def assess_recognition(result: Any) -> RecognitionAssessment:
             grade=GRADE_C,
             manual_review_required=True,
             checks=tuple(checks),
-            quality_report=_quality_report(quality, score),
+            quality_report=_quality_report(
+            quality, score, getattr(result, "expected_staves", None)
+        ),
             messages=("no notes recognised",),
         )
 
@@ -160,6 +164,26 @@ def assess_recognition(result: Any) -> RecognitionAssessment:
             metrics={"coverage": round(coverage, 4), "missing_staves": missing_staves},
         )
 
+    expected_staves = getattr(result, "expected_staves", None)
+    if expected_staves and expected_staves > 1:
+        recognised = len({int(note.staff_id) for note in notes})
+        if recognised < expected_staves:
+            checks.append(
+                CheckResult(
+                    name="staff_expectation",
+                    status=CheckStatus.WARN,
+                    message=(
+                        f"the image appears to contain {expected_staves} staves but the "
+                        f"recognised score has {recognised}; check whether a staff "
+                        "(for example the bass line) was missed"
+                    ),
+                    metrics={
+                        "expected_staves": expected_staves,
+                        "recognized_staves": recognised,
+                    },
+                )
+            )
+
     if quality.get("reference_notes"):
         checks.extend(_reference_checks(quality))
         if not quality.get("key_match", True):
@@ -193,7 +217,9 @@ def assess_recognition(result: Any) -> RecognitionAssessment:
         grade=grade,
         manual_review_required=grade != GRADE_A,
         checks=tuple(checks),
-        quality_report=_quality_report(quality, score),
+        quality_report=_quality_report(
+            quality, score, getattr(result, "expected_staves", None)
+        ),
         messages=messages,
     )
 
@@ -275,7 +301,9 @@ def _structural_validity(score: Any) -> bool:
     return True
 
 
-def _quality_report(quality: dict[str, Any], score: Any) -> dict[str, Any]:
+def _quality_report(
+    quality: dict[str, Any], score: Any, expected_staves: int | None = None
+) -> dict[str, Any]:
     report: dict[str, Any] = {
         "note_recall": round(float(quality.get("note_recall", 0.0)), 4),
         "note_precision": round(
@@ -306,4 +334,6 @@ def _quality_report(quality: dict[str, Any], score: Any) -> dict[str, Any]:
         report["part_coverage"] = round(coverage, 4)
         report["structural_validity"] = _structural_validity(score)
         report["missing_staves"] = missing
+    if expected_staves:
+        report["expected_staves"] = expected_staves
     return report

@@ -8,3 +8,5 @@
 pytest==9.2.0
 ruff==0.17.5
 httpx==0.28.1
+# Starlette >=1.10 TestClient uses httpx2; plain httpx is still used by other code.
+httpx2==2.16.0

@@ -442,3 +442,16 @@ P0/P1 的和弦模型只处理“单一调性 + 调内和弦”。真实乐谱�
 
 **未解决**：每小节两个和弦需要窗口切分；转调边界保守；OMR 稀疏谱例与低音丢失属引擎限制；
 识别校正 UI 在阶段五实现。
+
+## 2026-11-14 阶段五 M5.0 / M5.1：数据模型、上传与后台识别
+
+- 新增 `backend/storage/`（SQLite schema、`Store`、`SongScore` codec v2）、
+  `backend/api/`（FastAPI 应用与 `/api/v1` 路由）、`backend/main.py`。
+- 新增 `backend/services/`：原图按内容哈希落盘（`storage/app/assets/<song>/original/`），
+  单 worker 线程执行 Audiveris，状态机 `uploaded → queued → processing →
+  needs_review/completed/failed`；识别结果生成 OMR revision，A 级才 `completed`。
+- 识别前增加图像 staff 数估计：图片疑似双谱表而识别结果只有一个 staff 时，
+  `recognition_validator` 产生 `staff_expectation` WARN，强制人工复核。
+- 依赖：fastapi 0.162.7、starlette 1.10.0、pydantic 2.14.3、uvicorn 0.54.0、
+  python-multipart、pydantic-settings；测试客户端使用 `httpx2`（starlette 1.10 要求）。
+- 全量测试 216 passed；ruff、compileall 通过。

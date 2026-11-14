@@ -23,6 +23,12 @@ soundfile==0.14.0
 # Configuration parsing for config/*.yaml
 PyYAML==6.0.3
 
+# Phase-5 workbench HTTP API (verified on Python 3.11.18)
+fastapi==0.162.7
+uvicorn==0.54.0
+python-multipart==0.0.33
+pydantic-settings==2.16.3
+
 # Optional Python binding for FluidSynth.  The renderer calls the native
 # fluidsynth CLI instead; install this only if you need in-process synthesis
 # and have the FluidSynth bin directory on PATH.
