@@ -46,6 +46,8 @@
   保存后生成新的 `manual` 修订并自动把旧和弦分析与伴奏标记为过期。
   M5.4 增加和弦与伴奏面板：Top-K 候选一键替换并锁定、恢复自动分析、
   按拍位拆分和弦窗口，选择伴奏型 / 速度 / 前奏 / 尾奏后重新生成 MIDI + WAV。
+  M5.5 增加浏览器播放条：Tone.js 合成音色预览、变速不变调、按小节循环、
+  跳转与段落按钮、MIDI / WAV 下载；暂停/停止/跳转都会释放全部发声。
 - 228 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
 
 ## 目录结构
@@ -378,9 +380,10 @@ MIDI 为 48.0 秒（16 小节 × 4 拍 @ 80 BPM）；WAV 比 MIDI 长约 2.9 秒
 - 五线谱图片识别已接入 Audiveris，但短小稀疏谱例（2–5 个音）会返回
   `No system found`；大谱表可能漏低音声部。10 张图片中 6 张有 MusicXML、
   5 张能形成可用 SongScore。简谱识别目前只有设计文档，没有实现。
-- 工作台 M5.3 已支持“上传 → 识别 → 对照查看 → 音符修正并生成新修订”；
-  修正后的乐谱暂不在 OSMD 中重绘（需要 SongScore→MusicXML 导出器），
-  和弦编辑（M5.4）与 Tone.js 播放（M5.5）尚未实现。
+- 工作台已支持“上传 → 识别 → 对照查看 → 音符修正 → 和弦编辑 → 生成伴奏 →
+  浏览器播放 / 下载”的完整闭环；修正后的乐谱暂不在 OSMD 中重绘（需要
+  SongScore→MusicXML 导出器），浏览器播放使用 Tone.js 合成音色，最终音色以
+  后端 FluidSynth + SoundFont 导出的 WAV 为准。
 - FluidSynth 渲染使用单 SoundFont 的 program 0；换音色需要另配 SoundFont。
 - WAV 尾部混响约 2–3 秒未裁剪，属于刻意保留的自然尾音。
 

@@ -532,3 +532,41 @@ MusicXML 接口与页面 HTTP 200。视觉验收需在无沙箱的桌面环境�
 - 拆分窗口目前只能按拍位手动输入，没有拖拽/点击小节线交互。
 - 伴奏生成是同步请求，FluidSynth 渲染约 1–3 秒；M5.5 再做播放与任务化导出。
 
+## 14. M5.5：播放与导出（2026-11-14）
+
+### 14.1 自动化检查
+
+| 检查 | 命令 | 结果 |
+| --- | --- | --- |
+| 全量测试 | `python -m pytest -q` | **228 passed** |
+| 统一检查 | `python tools/check.py` | ruff=ok, compileall=ok, pytest=ok |
+| 前端类型 | `tsc --noEmit` | 通过 |
+| 生产构建 | `vite build`（`base="/app/"`） | 通过：`index-DoeC2huW.js` 1,741.73 kB、`index-BhOlY0ox.css` 6.76 kB |
+
+构建仍需一次 `danger-full-access`（esbuild 子进程 `spawn` 在沙箱内 EPERM），与应用代码无关。
+
+### 14.2 MIDI 解析校验
+
+`frontend/verify_midi.mjs` 用 `@tonejs/midi` 直接解析后端生成的伴奏 MIDI（Node 22）：
+
+| 项目 | 实际结果 |
+| --- | --- |
+| ppq | 480 |
+| tempo | 100 BPM（tick 0） |
+| tracks / notes | 2 / 19 |
+| 拍位范围 | 0.00 → 8.00 |
+| 首音 | MIDI 69，beat 0.00 |
+
+这与 `ArrangementOut.score` 的 `total_beats=8.0`、`bar_beats=4.0` 一致，说明前端的
+`ticks/ppq` 换算与后端时间轴一致。
+
+### 14.3 播放行为（代码审查 + 数据校验，未做浏览器听测）
+
+- 变速：重新计算 `secondsPerBeat` 并从当前拍重新调度，不使用 `playbackRate`，音高不变。
+- 循环：`requestAnimationFrame` 检测右边界，到 `loopEndBar + 1` 后从 `loopStartBar` 重新调度。
+- 停止 / 暂停 / 跳转 / 重新调度前都 `releaseAll()` + `dispose()`，避免残留音符。
+- `arrangement_out.score` 新增 `bar_beats` 与 `sections`（过滤空段落），前端据此做小节映射
+  与段落按钮；`test_api_m5_chords.py` 断言 `bar_beats == 4.0` 且段落为 `["body"]`。
+- 局限：沙箱内无法启动带音频的浏览器（Edge headless 也被进程沙箱 ACL 拦截），
+  真实听感、自动播放策略与 OSMD 视觉结果需人工在浏览器确认；修正后的乐谱仍不在
+  OSMD 中重绘，需要 SongScore→MusicXML 导出器。

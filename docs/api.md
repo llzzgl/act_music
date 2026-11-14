@@ -196,7 +196,7 @@ PATCH /api/v1/songs/{song_id}/score
 ```
 
 返回 `ArrangementOut`：`status`（`ready|stale|failed`）、`config`、`midi_asset_id`、
-`wav_asset_id`、`score{total_bars,total_beats,duration_seconds,note_count}`。
+`wav_asset_id`、`score{total_bars,total_beats,duration_seconds,note_count,bar_beats,sections}`（`sections` 供前端段落跳转，空段落会被过滤）。
 生成使用当前修订和当前和弦分析；任何音符或和弦修改都会把旧伴奏标记为 `stale`，
 需要重新生成，不会把过期音频当成最新结果。
 

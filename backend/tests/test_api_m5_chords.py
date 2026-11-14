@@ -107,6 +107,8 @@ def test_render_arrangement_and_staleness(work_dir: Path) -> None:
     assert arrangement["status"] == "ready"
     assert arrangement["tempo"] == 100.0
     assert arrangement["score"]["total_bars"] == 2
+    assert arrangement["score"]["bar_beats"] == 4.0
+    assert [section["name"] for section in arrangement["score"]["sections"]] == ["body"]
     assert arrangement["midi_asset_id"]
 
     midi = client.get(f"/api/v1/arrangements/{arrangement['id']}/midi")

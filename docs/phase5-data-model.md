@@ -236,7 +236,11 @@ score_revision v2 (source=manual, parent=v1)
   `backend/main.py`、`backend/tests/test_api_m5.py`。
 - M5.1：已实现 `backend/services/{assets.py,recognition_service.py}` 与上传/识别/查询接口，
   `backend/tests/test_api_m5_recognition.py` 覆盖 `needs_review` 与失败路径。
-- 待实现：M5.2 图像与乐谱对照、M5.3 音符校正、M5.4 和弦编辑、M5.5 播放与导出。
+- M5.2：已实现原图/OSMD 对照、A/B/C/D 分级、逐小节问题与警告展示。
+- M5.3：已实现音符表修正与 `manual` revision 链，旧分析/伴奏自动 stale。
+- M5.4：已实现和弦候选/锁定/恢复/窗口拆分、伴奏参数与 MIDI/WAV 重新生成。
+- M5.5：已实现 Tone.js 播放条、变速、循环、跳转/段落按钮与导出下载。
+- 未实现：账号、云存储、协作、实时演唱同步、SongScore→MusicXML 回写渲染。
 
 
 ## 第一版输入范围（M5.1）

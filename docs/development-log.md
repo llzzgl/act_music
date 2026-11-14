@@ -513,3 +513,14 @@ P0/P1 的和弦模型只处理“单一调性 + 调内和弦”。真实乐谱�
   再改和弦后旧伴奏 `stale`。
 - 已知限制：OSMD 仍显示原始 OMR MusicXML（缺 SongScore→MusicXML 导出器）；拆分交互
   仍是输入拍位；播放与段落控制在 M5.5。
+
+## 2026-11-14 M5.5 播放与导出
+
+- 新增 `frontend/src/Playback.tsx`：Tone.js `PolySynth` 读取伴奏 MIDI，支持播放/暂停、
+  停止、40–200 BPM 变速不变调、按小节循环、跳转、段落按钮、MIDI/WAV 下载。
+- `arrangement_out.score` 增加 `bar_beats` 与 `sections`（过滤空段落），前端据此映射小节。
+- 新增 `frontend/verify_midi.mjs`：用 `@tonejs/midi` 解析生成的 MIDI，确认
+  ppq 480 / tempo 100 / 2 tracks / 19 notes / beats 0–8。
+- 验证：`pytest` 228 passed；ruff、compileall、tsc 通过；构建产物
+  `index-DoeC2huW.js` 1,741.73 kB / `index-BhOlY0ox.css` 6.76 kB。
+- 未解决：浏览器真实播放需人工确认；OSMD 仍显示原始 OMR MusicXML。

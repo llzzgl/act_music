@@ -182,7 +182,14 @@ export type Arrangement = {
   wav_path: string | null;
   midi_asset_id: string | null;
   wav_asset_id: string | null;
-  score: { total_bars: number; duration_seconds: number; note_count: number };
+  score: {
+    total_bars: number;
+    total_beats: number;
+    duration_seconds: number;
+    note_count: number;
+    bar_beats?: number;
+    sections?: { name: string; start_bar: number; end_bar: number }[];
+  };
 };
 
 export async function getChords(songId: string): Promise<ChordDoc> {

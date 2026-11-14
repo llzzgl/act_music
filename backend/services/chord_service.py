@@ -349,5 +349,11 @@ def render_arrangement(
         "total_beats": arrangement_score.total_beats,
         "duration_seconds": round(arrangement_score.duration_seconds, 3),
         "note_count": len(arrangement_score.all_notes),
+        "bar_beats": arrangement_score.bar_beats,
+        "sections": [
+            {"name": section.name, "start_bar": section.start_bar, "end_bar": section.end_bar}
+            for section in arrangement_score.sections
+            if section.end_bar >= section.start_bar
+        ],
     }
     return out

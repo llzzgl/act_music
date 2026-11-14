@@ -3,6 +3,7 @@ import type { DragEvent } from "react";
 import { OpenSheetMusicDisplay } from "opensheetmusicdisplay";
 import * as api from "./api";
 import type { Recognition, ScoreDoc, ScoreNote } from "./api";
+import Playback from "./Playback";
 
 const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 
@@ -685,6 +686,16 @@ export default function App() {
             </>
           )}
         </section>
+
+        {arrangement && arrangement.status === "ready" && (
+          <Playback
+            key={arrangement.id}
+            arrangement={arrangement}
+            barBeats={arrangement.score.bar_beats ?? 4}
+            totalBars={arrangement.score.total_bars}
+            sections={arrangement.score.sections ?? []}
+          />
+        )}
         </>
       )}
     </div>

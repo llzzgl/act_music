@@ -265,7 +265,7 @@ MIDI 写入拆成三层，避免依赖 pretty_midi 的私有 API：
 - AGPL-3.0 合规评估尚未完成；
 - 识别结果的人工校正编辑在 M5.3 实现（音符表 → 新 revision），M5.4 完成和弦编辑与伴奏重生。
 
-## 8. 阶段五：Web 工作台层（M5.0–M5.4）
+## 8. 阶段五：Web 工作台层（M5.0–M5.5）
 
 ```
 React + TypeScript + Vite + OSMD (frontend/)
@@ -299,8 +299,9 @@ Store (backend/storage/db.py) ── SQLite storage/app/midi.sqlite3
 5. 人工修正不覆盖原修订：`PATCH /songs/{id}/score` 校验时间轴与音符一致性后写入新的
    `manual` 修订，parent 指向被编辑修订，并把旧 `chord_analyses` / `arrangements` 标记
    `stale`；OMR 修订保留用于对照与回退。
-6. OSMD 当前渲染原始识别 MusicXML；修正后的乐谱重绘需要 SongScore→MusicXML 导出器，
-   播放/导出在 M5.5 实现。
+6. OSMD 当前渲染原始识别 MusicXML；修正后的乐谱重绘需要 SongScore→MusicXML 导出器。
+   浏览器播放由 M5.5 的 `Playback.tsx` 负责：Vite 打包 Tone.js + `@tonejs/midi`，
+   前端直接读取伴奏 MIDI 的 ticks/ppq 换算拍位，不依赖后端事件推送。
 7. M5.4 的和弦窗口以“拍位 + 时长”建模，允许一小节拆成多个窗口；伴奏构建要求窗口
    首尾相接并覆盖整首修订（`build_score_from_analysis` 检查），拆分点两侧至少 0.25 拍。
 8. 人工选择和弦即写入 `is_locked=true` 的新分析行；旧分析折行保留，旧 `arrangements`
@@ -308,4 +309,8 @@ Store (backend/storage/db.py) ── SQLite storage/app/midi.sqlite3
    chord_analysis_id / engine_version / created_at`，过期结果不会被当作最新伴奏。
 9. Audiveris 末小节未写满时，识别服务在存储 revision 前按拍号补齐，并额外写入
    `final_bar_repaired` issue，同时保留原始 `measure_duration` 提示，避免静默修正。
+10. 播放层不改 MIDI：变速通过重新计算 `secondsPerBeat` 并重新调度音符实现，
+    不使用 `playbackRate`，因此音高不变；暂停、停止、跳转、循环重启前先
+    `releaseAll()` + `dispose()` 掉当前 `PolySynth`，避免残留音符/踏板。
+    鉴权、账号与实时演唱同步不在本阶段范围内。
 
