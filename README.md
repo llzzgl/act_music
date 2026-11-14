@@ -285,5 +285,7 @@ MIDI 为 48.0 秒（16 小节 × 4 拍 @ 80 BPM）；WAV 比 MIDI 长约 2.9 秒
 
 - `docs/architecture.md` — 模块关系与核心算法
 - `docs/data-model.md` — SongScore 数据结构与字段约定
+- `docs/dependencies.md` — 四类依赖与复现检查
+- `docs/listening-checklist.md` — 三种伴奏的人工试听验收表（待人工）
 - `docs/development-log.md` — 开发记录
 - `docs/test-report.md` — 实际执行的测试与验收结果

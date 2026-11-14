@@ -204,6 +204,7 @@ A 小调样本用于确认“可解析、编曲明确拒绝”。
 - `storage/audio/poc-bass_chord-C-80bpm.wav`
 
 请人工播放并记录：节奏是否稳定、和弦是否浑浊、左右手音量比例、尾奏是否自然收束。
+可逐项填写的表格见 [listening-checklist.md](listening-checklist.md)（当前状态：待人工）。
 
 ## 8. 未解决问题与技术风险
 
