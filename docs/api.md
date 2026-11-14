@@ -152,3 +152,54 @@ PATCH /api/v1/songs/{song_id}/score
   `"edited score is inconsistent: ..."`。
 - 新修订会把旧的 `chord_analyses` / `arrangements` 标记为 `stale`，不会自动沿用旧分析。
 - 原始识别修订（`source=omr`）不被覆盖，可用于对照与回退。
+
+### M5.4 和弦编辑与伴奏接口
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/songs/{id}/chords` | 取得当前修订的和弦分析；没有则即时推断并保存 |
+| POST | `/songs/{id}/chords/recompute` | 强制重新推断（丢弃当前分析并新建一行） |
+| PATCH | `/songs/{id}/chords/{index}` | 人工改根音 / 性质 / 转位，`is_locked=true` |
+| POST | `/songs/{id}/chords/{index}/split` | 在 `at_beat` 处把一个窗口拆成两个 |
+| POST | `/songs/{id}/chords/{index}/restore` | 恢复单个窗口为自动推断（拆分后的窗口会拒绝） |
+| POST | `/songs/{id}/chords/restore-all` | 重新分析整首，清空所有人工修改 |
+| POST | `/songs/{id}/arrangements` | 按当前和弦与参数生成伴奏（MIDI，可选 WAV） |
+| GET | `/arrangements/{id}` | 读取伴奏状态、配置与文件资产 id |
+| GET | `/arrangements/{id}/midi` | 下载 MIDI（`audio/midi`） |
+| GET | `/arrangements/{id}/audio` | 下载 WAV（`audio/wav`） |
+
+`ChordAnalysisOut`：
+
+```json
+{
+  "analysis_id": "...", "song_id": "...", "revision_id": "...",
+  "source": "inferred | manual", "digest": "sha256...",
+  "key_signature": "C major", "tonal_center": "C major",
+  "warnings": [],
+  "windows": [{
+    "index": 0, "root_pc": 0, "quality": "maj", "symbol": "C",
+    "start_beat": 0.0, "duration": 4.0, "bass_pc": 0, "inversion": 0,
+    "source": "inferred", "is_locked": false,
+    "candidates": [{"root_pc": 0, "quality": "maj", "score": 2.8, "symbol": "C", "inversion": 0}]
+  }]
+}
+```
+
+`PATCH` 请求体：`{root_pc?: 0-11, quality?: "maj|min|dim|aug|dom7|maj7|min7|m7b5|sus2|sus4", inversion?: 0-3}`。
+转位超出和弦音数时返回 400（例如 `"C has 3 chord tones; inversion 3 is not available"`）。
+拆分要求两侧都不少于 0.25 拍，否则 400。
+
+`POST /songs/{id}/arrangements` 请求体：
+
+```json
+{"pattern": "arpeggio|block|bass_chord", "tempo": 100, "intro_bars": 4, "outro_bars": 4, "render_audio": true}
+```
+
+返回 `ArrangementOut`：`status`（`ready|stale|failed`）、`config`、`midi_asset_id`、
+`wav_asset_id`、`score{total_bars,total_beats,duration_seconds,note_count}`。
+生成使用当前修订和当前和弦分析；任何音符或和弦修改都会把旧伴奏标记为 `stale`，
+需要重新生成，不会把过期音频当成最新结果。
+
+识别阶段如果 Audiveris 输出的最后一个小节没有写满，服务端会按拍号补齐并在
+`issues` 里记录 `final_bar_repaired`，同时保留原始的 `measure_duration` 提示，
+避免“补齐后看起来完全正常”。

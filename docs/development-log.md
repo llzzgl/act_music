@@ -492,3 +492,24 @@ P0/P1 的和弦模型只处理“单一调性 + 调内和弦”。真实乐谱�
   音高 62；页面 `/app/` 200，静态资源 200。
 - 限制：OSMD 仍渲染原始识别 MusicXML，修正后重绘需要 SongScore→MusicXML 导出器；
   小节网格编辑暂未开放。
+
+## 2026-11-14 阶段五 M5.4：和弦编辑与伴奏重生成
+
+- 后端新增 `backend/services/chord_service.py`：加载/重算和弦分析、人工改根音/性质/转位、
+  锁定、恢复单窗口/全部、按拍位拆分窗口，以及按当前修订生成 MIDI + WAV 伴奏。
+- `build_score_from_analysis` 支持任意数量、任意起始拍的和弦窗口（检查首尾相接并覆盖
+  整首 `total_beats`），因此一小节可以拆成多个和弦；伴奏小节数由窗口总时长推导。
+- 新接口：`GET /songs/{id}/chords`、`POST /chords/recompute`、`PATCH /chords/{index}`、
+  `POST /chords/{index}/split`、`POST /chords/{index}/restore`、`POST /chords/restore-all`、
+  `POST /songs/{id}/arrangements`、`GET /arrangements/{id}`、`GET /arrangements/{id}/midi|audio`。
+- 人工编辑即锁定并写入新分析行；旧分析仍保留，旧 `arrangements` 标记 `stale`。
+  MIDI/WAV 资产记录 arrangement / song / revision / analysis / engine_version。
+- 修复 Audiveris 末小节缺拍导致伴奏不可用：识别服务在写 revision 前按拍号补齐，
+  同时保留 `measure_duration` 并新增 `final_bar_repaired` 提示，不静默修正。
+- 前端工作台新增“和弦与伴奏”面板：候选一键替换、恢复自动、按拍位拆分、伴奏型/速度/
+  前奏/尾奏选择、生成并下载 MIDI/WAV；`vite build` 产物 `index-BJ9-o24L.js` / `index-XJtmqxMl.css`。
+- 验证：`pytest` 228 passed；`ruff check backend tools` 0；`compileall` 通过；
+  `tools/smoke_m54.py` 实测改和弦 → 拆分 → 生成 100 BPM block 伴奏（WAV 1,361,964 B）→
+  再改和弦后旧伴奏 `stale`。
+- 已知限制：OSMD 仍显示原始 OMR MusicXML（缺 SongScore→MusicXML 导出器）；拆分交互
+  仍是输入拍位；播放与段落控制在 M5.5。

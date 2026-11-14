@@ -7,6 +7,7 @@ what the CLI exposes as a single command.
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -319,18 +320,33 @@ def build_score_from_analysis(
     pattern: str = "arpeggio",
     intro_bars: int = 4,
     outro_bars: int = 4,
+    tempo: float | None = None,
 ) -> SongScore:
-    """Arrange an explicit chord analysis (automatic or manually corrected)."""
+    """Arrange an explicit chord analysis (automatic or manually corrected).
+
+    Windows may be shorter or longer than a measure (M5.4 split-window editing),
+    as long as they start at beat 0 and cover the parsed score without gaps.
+    """
     if parsed.arrangement.pattern != "none":
         raise ValueError("expected an unarranged score produced by the MusicXML parser")
     if not parsed.notes:
         raise ValueError("the parsed score contains no notes")
     if intro_bars < 0 or outro_bars < 0:
         raise ValueError("intro/outro bar counts must be >= 0")
-    if len(analysis.events) != len(parsed.measures):
+    if tempo is not None and tempo <= 0:
+        raise ValueError("tempo must be > 0")
+    if analysis.events and abs(analysis.events[0].start_beat) > EPS:
+        raise ValueError("the first chord window must start at beat 0")
+    for previous, current in pairwise(analysis.events):
+        if abs(previous.end_beat - current.start_beat) > EPS:
+            raise ValueError(
+                "chord windows must be contiguous "
+                f"(gap between {previous.end_beat:g} and {current.start_beat:g})"
+            )
+    if analysis.events and abs(analysis.events[-1].end_beat - parsed.total_beats) > EPS:
         raise ValueError(
-            "analysis windows must match the parsed measures "
-            f"({len(analysis.events)} vs {len(parsed.measures)})"
+            "chord windows must cover the parsed score "
+            f"({analysis.events[-1].end_beat:g} vs {parsed.total_beats:g} beats)"
         )
 
     signatures = {event.time_signature for event in parsed.time_signature_events}
@@ -353,11 +369,8 @@ def build_score_from_analysis(
     if not body_source:
         raise ValueError("chord inference produced no bars")
     body_start = intro_bars * bar_beats
-    body = [
-        replace(chord, start_beat=body_start + index * bar_beats)
-        for index, chord in enumerate(body_source)
-    ]
-    outro_start = body_start + len(body) * bar_beats
+    body = [replace(chord, start_beat=body_start + chord.start_beat) for chord in body_source]
+    outro_start = body_start + max(parsed.total_beats, sum(chord.duration for chord in body_source))
     outro = build_outro(
         tonic,
         bars=outro_bars,
@@ -366,11 +379,12 @@ def build_score_from_analysis(
         mode=mode,
     )
     chords = [*intro, *body, *outro]
+    body_bars = round(parsed.total_beats / bar_beats)
 
     arrangement = ArrangementConfig(
         pattern=pattern,
         intro_bars=intro_bars,
-        body_bars=len(body),
+        body_bars=body_bars,
         outro_bars=outro_bars,
     )
     notes: list[MusicNote] = []
@@ -394,7 +408,7 @@ def build_score_from_analysis(
             )
         )
 
-    total_bars = len(chords)
+    total_bars = len(intro) + body_bars + len(outro)
     measures = notes_by_measure(notes, bar_beats, total_bars)
     by_hand = split_by_hand(notes)
     tracks = (
@@ -404,7 +418,7 @@ def build_score_from_analysis(
 
     sections: list[Section] = []
     cursor = 1
-    for name, count in (("intro", len(intro)), ("body", len(body)), ("outro", len(outro))):
+    for name, count in (("intro", len(intro)), ("body", body_bars), ("outro", len(outro))):
         if count:
             sections.append(Section(name=name, start_bar=cursor, end_bar=cursor + count - 1))
             cursor += count
@@ -416,6 +430,8 @@ def build_score_from_analysis(
         )
         for mark in parsed.tempo_map
     ) or (TempoMark(beat=0.0, bpm=float(parsed.tempo)),)
+    if tempo is not None:
+        tempo_map = (TempoMark(beat=0.0, bpm=float(tempo)),)
     key_events = tuple(
         KeySignatureEvent(
             beat=0.0 if abs(event.beat) <= EPS else event.beat + body_start,

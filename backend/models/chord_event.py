@@ -24,6 +24,7 @@ import hashlib
 import json
 from dataclasses import dataclass, replace
 from enum import Enum
+from typing import Any
 
 from backend.models.song_score import EPS, QUALITY_SYMBOLS, Chord
 
@@ -234,3 +235,97 @@ class ArrangementVersion:
     def is_stale(self, current_digest: str) -> bool:
         """True when the chord events changed after this arrangement was rendered."""
         return current_digest != self.chords_digest
+
+
+def candidate_to_dict(candidate: ChordCandidate) -> dict[str, Any]:
+    return {
+        "root_pc": candidate.root_pc,
+        "quality": candidate.quality,
+        "score": candidate.score,
+        "bass_pc": candidate.bass_pc,
+        "inversion": candidate.inversion,
+        "symbol": candidate.symbol,
+    }
+
+
+def candidate_from_dict(data: dict[str, Any]) -> ChordCandidate:
+    return ChordCandidate(
+        root_pc=int(data["root_pc"]),
+        quality=str(data["quality"]),
+        score=float(data.get("score", 0.0)),
+        bass_pc=None if data.get("bass_pc") is None else int(data["bass_pc"]),
+        inversion=int(data.get("inversion", 0)),
+        symbol=str(data.get("symbol", "")),
+    )
+
+
+def event_to_dict(event: ChordEvent) -> dict[str, Any]:
+    return {
+        "root_pc": event.root_pc,
+        "quality": event.quality,
+        "start_beat": event.start_beat,
+        "duration": event.duration,
+        "bass_pc": event.bass_pc,
+        "inversion": event.inversion,
+        "symbol": event.symbol,
+        "confidence": event.confidence,
+        "source": event.source.value,
+        "is_locked": event.is_locked,
+        "candidates": [candidate_to_dict(item) for item in event.candidates],
+    }
+
+
+def event_from_dict(data: dict[str, Any]) -> ChordEvent:
+    return ChordEvent(
+        root_pc=int(data["root_pc"]),
+        quality=str(data["quality"]),
+        start_beat=float(data["start_beat"]),
+        duration=float(data["duration"]),
+        bass_pc=None if data.get("bass_pc") is None else int(data["bass_pc"]),
+        inversion=int(data.get("inversion", 0)),
+        symbol=str(data.get("symbol", "")),
+        candidates=tuple(candidate_from_dict(item) for item in data.get("candidates", [])),
+        confidence=data.get("confidence"),
+        source=ChordSource(str(data.get("source", "inferred"))),
+        is_locked=bool(data.get("is_locked", False)),
+    )
+
+
+def segment_to_dict(segment: KeySegment) -> dict[str, Any]:
+    return {
+        "start_beat": segment.start_beat,
+        "duration": segment.duration,
+        "tonic": segment.tonic,
+        "mode": segment.mode,
+        "score": segment.score,
+    }
+
+
+def segment_from_dict(data: dict[str, Any]) -> KeySegment:
+    return KeySegment(
+        start_beat=float(data["start_beat"]),
+        duration=float(data["duration"]),
+        tonic=int(data["tonic"]),
+        mode=str(data["mode"]),
+        score=float(data.get("score", 0.0)),
+    )
+
+
+def analysis_to_dict(analysis: ChordAnalysis) -> dict[str, Any]:
+    return {
+        "key_signature": analysis.key_signature,
+        "tonal_center": analysis.tonal_center,
+        "warnings": list(analysis.warnings),
+        "events": [event_to_dict(event) for event in analysis.events],
+        "key_segments": [segment_to_dict(segment) for segment in analysis.key_segments],
+    }
+
+
+def analysis_from_dict(data: dict[str, Any]) -> ChordAnalysis:
+    return ChordAnalysis(
+        key_signature=str(data["key_signature"]),
+        tonal_center=str(data["tonal_center"]),
+        events=tuple(event_from_dict(item) for item in data.get("events", [])),
+        warnings=tuple(str(item) for item in data.get("warnings", [])),
+        key_segments=tuple(segment_from_dict(item) for item in data.get("key_segments", [])),
+    )

@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from backend.evaluation.recognition_validator import assess_recognition
+from backend.music.pipeline import _extend_incomplete_final_bar
 from backend.omr.audiveris_engine import AudiverisError, audiveris_version
 from backend.omr.recognition import RecognitionStatus, recognize_score
 from backend.storage.db import Store, connect
@@ -114,15 +115,28 @@ def _run_recognition(
             mxl_asset_id = mxl_asset["id"]
 
         if result.song_score is not None:
+            stored_score, repaired = _extend_incomplete_final_bar(result.song_score)
+        else:
+            stored_score, repaired = None, False
+
+        if stored_score is not None:
             store.add_revision(
                 song_id,
-                result.song_score,
+                stored_score,
                 source="omr",
                 recognition_run_id=run_id,
                 validation={"ok": True, "warnings": list(result.warnings)},
             )
 
         issues = _score_issues(result.song_score) if result.song_score is not None else []
+        if repaired:
+            issues.append(
+                {
+                    "measure": len(stored_score.measures) if stored_score is not None else None,
+                    "kind": "final_bar_repaired",
+                    "message": "最后一个小节没有写满，已按拍号补齐；请确认末尾是否有遗漏的音符或休止",
+                }
+            )
         if (
             result.expected_staves
             and result.song_score is not None

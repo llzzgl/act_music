@@ -1,0 +1,353 @@
+"""Chord analysis, correction and arrangement rendering for the M5.4 workbench.
+
+The durable state is always a :class:`~backend.storage.db.Store`: an analysis row
+points at one immutable ``SongScore`` revision, and every manual edit writes a new
+analysis row (old arrangements are marked ``stale``).  Rendering builds a fresh
+accompaniment from the current analysis and records the arrangement version plus
+its MIDI/WAV assets.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+from backend.audio.audio_renderer import (
+    DEFAULT_GAIN,
+    DEFAULT_SAMPLE_RATE,
+    render_midi_to_wav,
+    verify_expected_duration,
+)
+from backend.models.chord_event import (
+    ChordAnalysis,
+    ChordSource,
+    analysis_from_dict,
+    analysis_to_dict,
+)
+from backend.models.song_score import QUALITY_SYMBOLS, SongScore
+from backend.music.chord_analysis import analyze_chords
+from backend.music.chord_editing import manual_edit, restore_auto
+from backend.music.midi_generator import write_midi
+from backend.music.pipeline import build_score_from_analysis
+from backend.music.theory import CHORD_INTERVALS
+from backend.storage.db import Store
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_ASSET_ROOT = PROJECT_ROOT / "storage" / "app" / "assets"
+ENGINE_VERSION = "mido-timeline-1"
+MIN_SPLIT_BEATS = 0.25
+
+
+class ChordEditError(ValueError):
+    """Raised when a chord edit or arrangement request is invalid."""
+
+
+def _current(store: Store, song_id: str) -> tuple[dict[str, Any], SongScore]:
+    if store.get_song(song_id) is None:
+        raise ChordEditError("song not found")
+    current = store.current_score(song_id)
+    if current is None:
+        raise ChordEditError("song has no score revision")
+    return current
+
+
+def _row_analysis(row: dict[str, Any]) -> ChordAnalysis:
+    return analysis_from_dict(json.loads(row["analysis_json"]))
+
+
+def load_analysis(
+    store: Store,
+    song_id: str,
+    *,
+    recompute: bool = False,
+) -> tuple[dict[str, Any], ChordAnalysis]:
+    """Return the newest analysis for the current revision, analysing if needed."""
+    revision, score = _current(store, song_id)
+    if not recompute:
+        row = store.latest_chord_analysis(song_id, revision["id"])
+        if row is not None:
+            return row, _row_analysis(row)
+    analysis = analyze_chords(score)
+    row = store.add_chord_analysis(
+        song_id,
+        revision["id"],
+        digest=analysis.digest,
+        analysis=analysis_to_dict(analysis),
+        source="inferred",
+    )
+    return row, analysis
+
+
+def _save(
+    store: Store,
+    song_id: str,
+    revision_id: str,
+    analysis: ChordAnalysis,
+    *,
+    previous: dict[str, Any] | None = None,
+    source: str = "manual",
+) -> tuple[dict[str, Any], ChordAnalysis]:
+    row = store.add_chord_analysis(
+        song_id,
+        revision_id,
+        digest=analysis.digest,
+        analysis=analysis_to_dict(analysis),
+        source=source,
+    )
+    if previous is not None:
+        store.mark_arrangements_stale(previous["id"])
+    return row, analysis
+
+
+def get_analysis(store: Store, song_id: str) -> tuple[dict[str, Any], ChordAnalysis]:
+    return load_analysis(store, song_id)
+
+
+def recompute_analysis(store: Store, song_id: str) -> tuple[dict[str, Any], ChordAnalysis]:
+    return load_analysis(store, song_id, recompute=True)
+
+
+def edit_window(
+    store: Store,
+    song_id: str,
+    index: int,
+    *,
+    root_pc: int | None = None,
+    quality: str | None = None,
+    inversion: int = 0,
+) -> tuple[dict[str, Any], ChordAnalysis]:
+    if quality is not None and quality not in QUALITY_SYMBOLS:
+        raise ChordEditError(f"unsupported chord quality {quality!r}")
+    row, analysis = load_analysis(store, song_id)
+    if not 0 <= index < len(analysis.events):
+        raise ChordEditError(f"chord index {index} is outside the current windows")
+    event = analysis.events[index]
+    chosen_quality = event.quality if quality is None else quality
+    if inversion >= len(CHORD_INTERVALS[chosen_quality]):
+        raise ChordEditError(
+            f"{chosen_quality} has {len(CHORD_INTERVALS[chosen_quality])} chord tones; "
+            f"inversion {inversion} is not available"
+        )
+    try:
+        edited = manual_edit(
+            analysis,
+            index,
+            root_pc=root_pc,
+            quality=quality,
+            inversion=inversion,
+            is_locked=True,
+        )
+    except (IndexError, ValueError) as exc:
+        raise ChordEditError(str(exc)) from exc
+    revision, _ = _current(store, song_id)
+    return _save(store, song_id, revision["id"], edited, previous=row)
+
+
+def split_window(
+    store: Store,
+    song_id: str,
+    index: int,
+    at_beat: float,
+    *,
+    min_beats: float = MIN_SPLIT_BEATS,
+) -> tuple[dict[str, Any], ChordAnalysis]:
+    row, analysis = load_analysis(store, song_id)
+    if not 0 <= index < len(analysis.events):
+        raise ChordEditError(f"chord index {index} is outside the current windows")
+    event = analysis.events[index]
+    if not (event.start_beat + min_beats <= at_beat <= event.end_beat - min_beats):
+        raise ChordEditError(
+            f"split point must leave at least {min_beats:g} beats on both sides "
+            f"of window {index} ({event.start_beat:g}..{event.end_beat:g})"
+        )
+    first = replace(event, duration=at_beat - event.start_beat, is_locked=True)
+    second = replace(
+        event,
+        start_beat=at_beat,
+        duration=event.end_beat - at_beat,
+        candidates=(),
+        source=ChordSource.MANUAL,
+        is_locked=True,
+        symbol=event.symbol,
+    )
+    events = list(analysis.events)
+    events[index : index + 1] = [first, second]
+    split = replace(analysis, events=tuple(events))
+    revision, _ = _current(store, song_id)
+    return _save(store, song_id, revision["id"], split, previous=row)
+
+
+def restore_window(
+    store: Store, song_id: str, index: int
+) -> tuple[dict[str, Any], ChordAnalysis]:
+    row, analysis = load_analysis(store, song_id)
+    revision, score = _current(store, song_id)
+    automatic = analyze_chords(score)
+    if len(automatic.events) != len(analysis.events):
+        raise ChordEditError(
+            "the automatic analysis has a different window layout after a split; "
+            "use restore-all instead"
+        )
+    if not 0 <= index < len(analysis.events):
+        raise ChordEditError(f"chord index {index} is outside the current windows")
+    restored = restore_auto(analysis, automatic, index)
+    return _save(store, song_id, revision["id"], restored, previous=row)
+
+
+def restore_all(
+    store: Store, song_id: str
+) -> tuple[dict[str, Any], ChordAnalysis]:
+    row, _ = load_analysis(store, song_id)
+    revision, score = _current(store, song_id)
+    automatic = analyze_chords(score)
+    return _save(store, song_id, revision["id"], automatic, previous=row)
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def arrangement_out(
+    arrangement: dict[str, Any],
+    *,
+    midi_path: Path | None = None,
+    wav_path: Path | None = None,
+) -> dict[str, Any]:
+    return {
+        "id": arrangement["id"],
+        "song_id": arrangement["song_id"],
+        "score_revision_id": arrangement["score_revision_id"],
+        "chord_analysis_id": arrangement["chord_analysis_id"],
+        "pattern": arrangement["pattern"],
+        "tempo": arrangement["tempo"],
+        "status": arrangement["status"],
+        "engine_version": arrangement["engine_version"],
+        "config": json.loads(arrangement.get("config_json") or "{}"),
+        "midi_path": str(midi_path) if midi_path else None,
+        "wav_path": str(wav_path) if wav_path else None,
+        "created_at": arrangement["created_at"],
+    }
+
+
+def render_arrangement(
+    store: Store,
+    song_id: str,
+    *,
+    pattern: str = "arpeggio",
+    tempo: float | None = None,
+    intro_bars: int = 4,
+    outro_bars: int = 4,
+    render_audio: bool = True,
+    soundfont: str | Path | None = None,
+    sample_rate: int = DEFAULT_SAMPLE_RATE,
+    gain: float = DEFAULT_GAIN,
+    normalize: bool = True,
+    asset_root: str | Path | None = None,
+) -> dict[str, Any]:
+    if pattern not in ("block", "arpeggio", "bass_chord"):
+        raise ChordEditError(f"unsupported accompaniment pattern {pattern!r}")
+    if tempo is not None and tempo <= 0:
+        raise ChordEditError("tempo must be > 0")
+    revision, score = _current(store, song_id)
+    row, analysis = load_analysis(store, song_id)
+    arrangement_score = build_score_from_analysis(
+        score,
+        analysis,
+        pattern=pattern,
+        intro_bars=intro_bars,
+        outro_bars=outro_bars,
+        tempo=tempo,
+    )
+    root = Path(asset_root) if asset_root else DEFAULT_ASSET_ROOT
+    out_dir = root / song_id
+    (out_dir / "midi").mkdir(parents=True, exist_ok=True)
+    (out_dir / "audio").mkdir(parents=True, exist_ok=True)
+
+    config = {
+        "pattern": pattern,
+        "tempo": arrangement_score.tempo,
+        "intro_bars": intro_bars,
+        "outro_bars": outro_bars,
+        "soundfont": str(soundfont) if soundfont else None,
+        "sample_rate": sample_rate,
+        "gain": gain,
+        "normalize": normalize,
+    }
+    arrangement = store.add_arrangement(
+        song_id,
+        revision["id"],
+        chord_analysis_id=row["id"],
+        config=config,
+        pattern=pattern,
+        tempo=arrangement_score.tempo,
+        engine_version=ENGINE_VERSION,
+    )
+    midi_path = out_dir / "midi" / f"{arrangement['id']}.mid"
+    write_midi(arrangement_score, midi_path)
+    midi_asset = store.add_asset(
+        song_id,
+        "midi",
+        str(midi_path),
+        content_type="audio/midi",
+        size_bytes=midi_path.stat().st_size,
+        sha256=_sha256(midi_path),
+        meta={
+            "arrangement_id": arrangement["id"],
+            "score_revision_id": revision["id"],
+            "chord_analysis_id": row["id"],
+            "pattern": pattern,
+            "engine_version": ENGINE_VERSION,
+        },
+    )
+    wav_path: Path | None = None
+    wav_asset: dict[str, Any] | None = None
+    if render_audio:
+        wav_path = out_dir / "audio" / f"{arrangement['id']}.wav"
+        result = render_midi_to_wav(
+            midi_path,
+            wav_path,
+            soundfont=soundfont,
+            sample_rate=sample_rate,
+            gain=gain,
+            normalize=normalize,
+        )
+        verify_expected_duration(result.info, arrangement_score.duration_seconds, tolerance=1.0)
+        wav_asset = store.add_asset(
+            song_id,
+            "audio",
+            str(wav_path),
+            content_type="audio/wav",
+            size_bytes=wav_path.stat().st_size,
+            sha256=_sha256(wav_path),
+            meta={
+                "arrangement_id": arrangement["id"],
+                "sample_rate": result.info.sample_rate,
+                "duration_seconds": result.info.duration_seconds,
+                "peak": result.info.peak,
+                "rms": result.info.rms,
+            },
+        )
+    arrangement = store.update_arrangement(
+        arrangement["id"],
+        status="ready",
+        midi_asset_id=midi_asset["id"],
+        wav_asset_id=wav_asset["id"] if wav_asset else None,
+        engine_version=ENGINE_VERSION,
+    )
+    out = arrangement_out(arrangement, midi_path=midi_path, wav_path=wav_path)
+    out["midi_asset_id"] = midi_asset["id"]
+    out["wav_asset_id"] = wav_asset["id"] if wav_asset else None
+    out["score"] = {
+        "total_bars": arrangement_score.total_bars,
+        "total_beats": arrangement_score.total_beats,
+        "duration_seconds": round(arrangement_score.duration_seconds, 3),
+        "note_count": len(arrangement_score.all_notes),
+    }
+    return out

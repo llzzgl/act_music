@@ -372,3 +372,90 @@ body {
 .link.danger {
   color: var(--danger);
 }
+
+.chords {
+  margin-top: 18px;
+}
+
+.chord-summary {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.chord-summary .warning {
+  color: var(--warn);
+}
+
+.chord-table .chord-symbol {
+  font-weight: 700;
+  font-size: 15px;
+  min-width: 64px;
+}
+
+.chord-table .candidates {
+  display: flex;
+  gap: 6px;
+}
+
+.chord-table .candidates button {
+  border: 1px solid var(--border);
+  background: #fff;
+  border-radius: 5px;
+  padding: 3px 9px;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.chord-table .candidates button:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.chord-table tr.manual {
+  background: #fff8ec;
+}
+
+.chord-table input[type="number"] {
+  width: 62px;
+}
+
+.chord-table .link {
+  margin-left: 4px;
+}
+
+.download {
+  font-size: 13px;
+  color: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  padding: 5px 10px;
+  text-decoration: none;
+}
+
+.editor-toolbar label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.editor-toolbar label input[type="number"] {
+  width: 64px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 5px 7px;
+  font-size: 13px;
+}
+
+.editor-toolbar label select {
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 5px 7px;
+  font-size: 13px;
+}

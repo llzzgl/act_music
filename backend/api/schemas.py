@@ -97,5 +97,78 @@ class RecognitionOut(BaseModel):
     finished_at: str | None = None
 
 
+class ChordCandidateOut(BaseModel):
+    root_pc: int
+    quality: str
+    score: float
+    bass_pc: int | None = None
+    inversion: int = 0
+    symbol: str = ""
+
+
+class ChordWindowOut(BaseModel):
+    index: int
+    root_pc: int
+    quality: str
+    symbol: str
+    start_beat: float
+    duration: float
+    bass_pc: int | None = None
+    inversion: int = 0
+    source: str
+    is_locked: bool
+    candidates: list[ChordCandidateOut] = Field(default_factory=list)
+
+
+class ChordAnalysisOut(BaseModel):
+    analysis_id: str
+    song_id: str
+    revision_id: str
+    source: str
+    digest: str
+    key_signature: str
+    tonal_center: str
+    warnings: list[str] = Field(default_factory=list)
+    windows: list[ChordWindowOut] = Field(default_factory=list)
+
+
+class ChordEditRequest(BaseModel):
+    index: int = Field(default=0, ge=0)
+    root_pc: int | None = Field(default=None, ge=0, le=11)
+    quality: str | None = None
+    inversion: int = Field(default=0, ge=0, le=3)
+
+
+class ChordSplitRequest(BaseModel):
+    index: int = Field(default=0, ge=0)
+    at_beat: float = Field(gt=0)
+
+
+class ArrangeRequest(BaseModel):
+    pattern: str = "arpeggio"
+    tempo: float | None = Field(default=None, gt=0, le=300)
+    intro_bars: int = Field(default=4, ge=0, le=16)
+    outro_bars: int = Field(default=4, ge=0, le=16)
+    render_audio: bool = True
+
+
+class ArrangementOut(BaseModel):
+    id: str
+    song_id: str
+    score_revision_id: str
+    chord_analysis_id: str | None = None
+    pattern: str
+    tempo: float
+    status: str
+    engine_version: str
+    config: dict[str, Any] = Field(default_factory=dict)
+    midi_asset_id: str | None = None
+    wav_asset_id: str | None = None
+    midi_path: str | None = None
+    wav_path: str | None = None
+    score: dict[str, Any] = Field(default_factory=dict)
+    created_at: str
+
+
 SongDetail.model_rebuild()
 

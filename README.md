@@ -38,13 +38,15 @@
   `manual_review_required=true`，不再仅凭 Audiveris 退出码判定成功。
 - 独立和弦 Dev/Held-out 评测集（30 乐句 / 124 窗口），转调单独统计
   precision / recall / 边界误差。
-- 阶段五 Web 乐谱工作台（M5.0–M5.3）：FastAPI + SQLite 的数据模型与版本链
+- 阶段五 Web 乐谱工作台（M5.0–M5.4）：FastAPI + SQLite 的数据模型与版本链
   （songs / assets / recognition_runs / score_revisions / chord_analyses /
   arrangements / jobs），上传与后台识别分离，识别进度可轮询；React 工作台
   左侧原图、右侧 OSMD 乐谱，展示 A/B/C/D 分级、逐小节问题、警告与错误。
   M5.3 增加音符修正表：可改音高 / 开始拍 / 时值 / 声部 / 谱表、增删音符，
   保存后生成新的 `manual` 修订并自动把旧和弦分析与伴奏标记为过期。
-- 220 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
+  M5.4 增加和弦与伴奏面板：Top-K 候选一键替换并锁定、恢复自动分析、
+  按拍位拆分和弦窗口，选择伴奏型 / 速度 / 前奏 / 尾奏后重新生成 MIDI + WAV。
+- 228 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
 
 ## 目录结构
 

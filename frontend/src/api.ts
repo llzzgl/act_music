@@ -133,3 +133,97 @@ export async function getMusicXml(songId: string): Promise<string> {
 export function assetFileUrl(assetId: string): string {
   return `/api/v1/assets/${assetId}/file`;
 }
+
+export type ChordCandidate = {
+  root_pc: number;
+  quality: string;
+  score: number;
+  bass_pc: number | null;
+  inversion: number;
+  symbol: string;
+};
+
+export type ChordWindow = {
+  index: number;
+  root_pc: number;
+  quality: string;
+  symbol: string;
+  start_beat: number;
+  duration: number;
+  bass_pc: number | null;
+  inversion: number;
+  source: string;
+  is_locked: boolean;
+  candidates: ChordCandidate[];
+};
+
+export type ChordDoc = {
+  analysis_id: string;
+  song_id: string;
+  revision_id: string;
+  source: string;
+  digest: string;
+  key_signature: string;
+  tonal_center: string;
+  warnings: string[];
+  windows: ChordWindow[];
+};
+
+export type Arrangement = {
+  id: string;
+  song_id: string;
+  score_revision_id: string;
+  chord_analysis_id: string | null;
+  pattern: string;
+  tempo: number;
+  status: string;
+  config: Record<string, unknown>;
+  midi_path: string | null;
+  wav_path: string | null;
+  midi_asset_id: string | null;
+  wav_asset_id: string | null;
+  score: { total_bars: number; duration_seconds: number; note_count: number };
+};
+
+export async function getChords(songId: string): Promise<ChordDoc> {
+  return request<ChordDoc>(`/songs/${songId}/chords`);
+}
+
+export async function patchChord(
+  songId: string,
+  index: number,
+  body: { root_pc?: number; quality?: string; inversion?: number },
+): Promise<ChordDoc> {
+  return request<ChordDoc>(`/songs/${songId}/chords/${index}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+export async function splitChord(songId: string, index: number, atBeat: number): Promise<ChordDoc> {
+  return request<ChordDoc>(`/songs/${songId}/chords/${index}/split`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ index, at_beat: atBeat }),
+  });
+}
+
+export async function restoreChords(songId: string): Promise<ChordDoc> {
+  return request<ChordDoc>(`/songs/${songId}/chords/restore-all`, { method: "POST" });
+}
+
+export async function createArrangement(
+  songId: string,
+  body: { pattern: string; tempo: number | null; intro_bars: number; outro_bars: number; render_audio: boolean },
+): Promise<Arrangement> {
+  return request<Arrangement>(`/songs/${songId}/arrangements`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+export function arrangementFileUrl(arrangementId: string, kind: "midi" | "audio"): string {
+  return `/api/v1/arrangements/${arrangementId}/${kind}`;
+}

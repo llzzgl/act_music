@@ -40,6 +40,14 @@ export default function App() {
   const [editMessage, setEditMessage] = useState("");
   const [saving, setSaving] = useState(false);
   const [saveNote, setSaveNote] = useState<string | null>(null);
+  const [chords, setChords] = useState<api.ChordDoc | null>(null);
+  const [chordBusy, setChordBusy] = useState(false);
+  const [splitBeats, setSplitBeats] = useState<Record<number, string>>({});
+  const [pattern, setPattern] = useState("arpeggio");
+  const [tempo, setTempo] = useState("");
+  const [introBars, setIntroBars] = useState(4);
+  const [outroBars, setOutroBars] = useState(4);
+  const [arrangement, setArrangement] = useState<api.Arrangement | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -102,6 +110,7 @@ export default function App() {
         const doc = await api.getScoreDoc(created.id);
         setScoreDoc(doc.score);
         setNotes(doc.score.notes.map((note) => ({ ...note })));
+        setChords(await api.getChords(created.id));
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -125,6 +134,9 @@ export default function App() {
     setScoreDoc(null);
     setNotes([]);
     setSaveNote(null);
+    setChords(null);
+    setArrangement(null);
+    setSplitBeats({});
     setError(null);
   };
 
@@ -178,10 +190,85 @@ export default function App() {
       setSong(detail);
       setScoreDoc(doc.score);
       setNotes(doc.score.notes.map((note) => ({ ...note })));
+      setChords(await api.getChords(song.id));
+      setArrangement(null);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const chooseChord = async (index: number, candidate: api.ChordCandidate) => {
+    if (!song) return;
+    setChordBusy(true);
+    setError(null);
+    try {
+      setChords(
+        await api.patchChord(song.id, index, {
+          root_pc: candidate.root_pc,
+          quality: candidate.quality,
+          inversion: candidate.inversion,
+        }),
+      );
+      setArrangement(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setChordBusy(false);
+    }
+  };
+
+  const splitChordWindow = async (index: number) => {
+    if (!song) return;
+    const beat = Number(splitBeats[index]);
+    if (!Number.isFinite(beat) || beat <= 0) {
+      setError("拆分位置需要是大于 0 的拍数");
+      return;
+    }
+    setChordBusy(true);
+    setError(null);
+    try {
+      setChords(await api.splitChord(song.id, index, beat));
+      setArrangement(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setChordBusy(false);
+    }
+  };
+
+  const restoreAllChords = async () => {
+    if (!song) return;
+    setChordBusy(true);
+    setError(null);
+    try {
+      setChords(await api.restoreChords(song.id));
+      setArrangement(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setChordBusy(false);
+    }
+  };
+
+  const generateArrangement = async () => {
+    if (!song) return;
+    setChordBusy(true);
+    setError(null);
+    try {
+      const created = await api.createArrangement(song.id, {
+        pattern,
+        tempo: tempo.trim() ? Number(tempo) : null,
+        intro_bars: introBars,
+        outro_bars: outroBars,
+        render_audio: true,
+      });
+      setArrangement(created);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setChordBusy(false);
     }
   };
 
@@ -445,6 +532,155 @@ export default function App() {
               <p className="hint">
                 当前支持音高、开始拍、时值、声部、谱表与增删音符；拍号与小节网格修改留到后续里程碑。
                 保存后会生成新的 ScoreRevision，旧的和弦分析与伴奏会被标记为过期。
+              </p>
+            </>
+          )}
+        </section>
+
+        <section className="panel chords">
+          <div className="panel-title">
+            <h2>和弦与伴奏</h2>
+            <span className="muted">候选由分析引擎给出；选择候选即人工锁定该窗口</span>
+          </div>
+          {!chords && <div className="placeholder">识别完成后可查看和弦候选</div>}
+          {chords && (
+            <>
+              <div className="chord-summary">
+                <span>调性 {chords.key_signature}</span>
+                <span>调中心 {chords.tonal_center}</span>
+                {chords.warnings.map((warning) => (
+                  <span key={warning} className="warning">
+                    {warning}
+                  </span>
+                ))}
+                <button className="link" onClick={() => void restoreAllChords()} disabled={chordBusy}>
+                  恢复自动分析
+                </button>
+              </div>
+              <div className="note-table-wrap">
+                <table className="note-table chord-table">
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>小节</th>
+                      <th>拍位</th>
+                      <th>时值</th>
+                      <th>和弦</th>
+                      <th>候选</th>
+                      <th>拆分</th>
+                      <th>状态</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {chords.windows.map((window, index) => (
+                      <tr key={index} className={window.source === "manual" ? "manual" : ""}>
+                        <td>{index + 1}</td>
+                        <td>{measureOf(window.start_beat)}</td>
+                        <td>{window.start_beat}</td>
+                        <td>{window.duration}</td>
+                        <td className="chord-symbol">{window.symbol}</td>
+                        <td className="candidates">
+                          {window.candidates.slice(0, 3).map((candidate, position) => (
+                            <button
+                              key={position}
+                              title={`分析得分 ${candidate.score.toFixed(3)}`}
+                              disabled={chordBusy}
+                              onClick={() => void chooseChord(index, candidate)}
+                            >
+                              {candidate.symbol}
+                            </button>
+                          ))}
+                        </td>
+                        <td>
+                          <input
+                            type="number"
+                            step="0.5"
+                            min={0.5}
+                            placeholder="拍"
+                            value={splitBeats[index] ?? ""}
+                            onChange={(event) =>
+                              setSplitBeats({ ...splitBeats, [index]: event.target.value })
+                            }
+                          />
+                          <button
+                            className="link"
+                            disabled={chordBusy}
+                            onClick={() => void splitChordWindow(index)}
+                          >
+                            拆分
+                          </button>
+                        </td>
+                        <td>
+                          {window.source === "manual" ? "人工" : "推断"}
+                          {window.is_locked ? " · 已锁定" : ""}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="editor-toolbar">
+                <label>
+                  伴奏型
+                  <select value={pattern} onChange={(event) => setPattern(event.target.value)}>
+                    <option value="arpeggio">分解和弦</option>
+                    <option value="block">柱式和弦</option>
+                    <option value="bass_chord">低音加和弦</option>
+                  </select>
+                </label>
+                <label>
+                  速度
+                  <input
+                    type="number"
+                    min={20}
+                    max={240}
+                    placeholder="120"
+                    value={tempo}
+                    onChange={(event) => setTempo(event.target.value)}
+                  />
+                </label>
+                <label>
+                  前奏
+                  <input
+                    type="number"
+                    min={0}
+                    max={16}
+                    value={introBars}
+                    onChange={(event) => setIntroBars(Number(event.target.value))}
+                  />
+                </label>
+                <label>
+                  尾奏
+                  <input
+                    type="number"
+                    min={0}
+                    max={16}
+                    value={outroBars}
+                    onChange={(event) => setOutroBars(Number(event.target.value))}
+                  />
+                </label>
+                <button className="primary" onClick={() => void generateArrangement()} disabled={chordBusy}>
+                  {chordBusy ? "生成中…" : "生成伴奏"}
+                </button>
+                {arrangement && (
+                  <span className="save-note">
+                    伴奏 {arrangement.id} · {arrangement.status}
+                  </span>
+                )}
+                {arrangement?.midi_asset_id && (
+                  <a className="download" href={api.arrangementFileUrl(arrangement.id, "midi")}>
+                    下载 MIDI
+                  </a>
+                )}
+                {arrangement?.wav_asset_id && (
+                  <a className="download" href={api.arrangementFileUrl(arrangement.id, "audio")}>
+                    下载 WAV
+                  </a>
+                )}
+              </div>
+              <p className="hint">
+                点候选和弦即可替换并锁定；拆分会把当前窗口按拍位切成两个和弦窗口。
+                修改音符或和弦后旧伴奏会被标记为过期，重新点击“生成伴奏”即可。
               </p>
             </>
           )}

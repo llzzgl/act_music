@@ -10,7 +10,14 @@ from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse
 
 from backend.api.schemas import (
+    ArrangementOut,
+    ArrangeRequest,
     AssetOut,
+    ChordAnalysisOut,
+    ChordCandidateOut,
+    ChordEditRequest,
+    ChordSplitRequest,
+    ChordWindowOut,
     HealthResponse,
     RecognitionOut,
     RecognitionStartRequest,
@@ -22,6 +29,7 @@ from backend.api.schemas import (
     SongDetail,
     SongOut,
 )
+from backend.services import chord_service
 from backend.services.assets import save_original
 from backend.services.recognition_service import start_recognition
 from backend.services.score_edit import ScoreEditError, apply_score_edit
@@ -264,3 +272,164 @@ def get_score_musicxml(song_id: str, store: StoreDep) -> PlainTextResponse:
     except (OSError, ValueError, zipfile.BadZipFile) as exc:
         raise HTTPException(status_code=422, detail=f"cannot read MusicXML: {exc}") from exc
     return PlainTextResponse(xml, media_type="application/vnd.recordare.musicxml+xml")
+
+
+def _chord_out(row: dict[str, Any], analysis: Any) -> ChordAnalysisOut:
+    from backend.models.chord_event import candidate_to_dict
+
+    windows = [
+        ChordWindowOut(
+            index=index,
+            root_pc=event.root_pc,
+            quality=event.quality,
+            symbol=event.symbol,
+            start_beat=event.start_beat,
+            duration=event.duration,
+            bass_pc=event.bass_pc,
+            inversion=event.inversion,
+            source=event.source.value,
+            is_locked=event.is_locked,
+            candidates=[ChordCandidateOut(**candidate_to_dict(item)) for item in event.candidates],
+        )
+        for index, event in enumerate(analysis.events)
+    ]
+    return ChordAnalysisOut(
+        analysis_id=row["id"],
+        song_id=row["song_id"],
+        revision_id=row["score_revision_id"],
+        source=row["source"],
+        digest=row["digest"],
+        key_signature=analysis.key_signature,
+        tonal_center=analysis.tonal_center,
+        warnings=list(analysis.warnings),
+        windows=windows,
+    )
+
+
+def _chord_error(exc: Exception) -> HTTPException:
+    return HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/songs/{song_id}/chords", response_model=ChordAnalysisOut)
+def get_chords(song_id: str, store: StoreDep) -> ChordAnalysisOut:
+    try:
+        row, analysis = chord_service.get_analysis(store, song_id)
+    except chord_service.ChordEditError as exc:
+        raise _chord_error(exc) from exc
+    return _chord_out(row, analysis)
+
+
+@router.post("/songs/{song_id}/chords/recompute", response_model=ChordAnalysisOut)
+def recompute_chords(song_id: str, store: StoreDep) -> ChordAnalysisOut:
+    try:
+        row, analysis = chord_service.recompute_analysis(store, song_id)
+    except chord_service.ChordEditError as exc:
+        raise _chord_error(exc) from exc
+    return _chord_out(row, analysis)
+
+
+@router.patch("/songs/{song_id}/chords/{index}", response_model=ChordAnalysisOut)
+def edit_chord(
+    song_id: str, index: int, payload: ChordEditRequest, store: StoreDep
+) -> ChordAnalysisOut:
+    try:
+        row, analysis = chord_service.edit_window(
+            store,
+            song_id,
+            index,
+            root_pc=payload.root_pc,
+            quality=payload.quality,
+            inversion=payload.inversion,
+        )
+    except chord_service.ChordEditError as exc:
+        raise _chord_error(exc) from exc
+    return _chord_out(row, analysis)
+
+
+@router.post("/songs/{song_id}/chords/{index}/split", response_model=ChordAnalysisOut)
+def split_chord(
+    song_id: str, index: int, payload: ChordSplitRequest, store: StoreDep
+) -> ChordAnalysisOut:
+    try:
+        row, analysis = chord_service.split_window(store, song_id, index, payload.at_beat)
+    except chord_service.ChordEditError as exc:
+        raise _chord_error(exc) from exc
+    return _chord_out(row, analysis)
+
+
+@router.post("/songs/{song_id}/chords/{index}/restore", response_model=ChordAnalysisOut)
+def restore_chord(song_id: str, index: int, store: StoreDep) -> ChordAnalysisOut:
+    try:
+        row, analysis = chord_service.restore_window(store, song_id, index)
+    except chord_service.ChordEditError as exc:
+        raise _chord_error(exc) from exc
+    return _chord_out(row, analysis)
+
+
+@router.post("/songs/{song_id}/chords/restore-all", response_model=ChordAnalysisOut)
+def restore_chords(song_id: str, store: StoreDep) -> ChordAnalysisOut:
+    try:
+        row, analysis = chord_service.restore_all(store, song_id)
+    except chord_service.ChordEditError as exc:
+        raise _chord_error(exc) from exc
+    return _chord_out(row, analysis)
+
+
+@router.post("/songs/{song_id}/arrangements", response_model=ArrangementOut)
+def create_arrangement(
+    song_id: str, payload: ArrangeRequest, store: StoreDep
+) -> ArrangementOut:
+    try:
+        out = chord_service.render_arrangement(
+            store,
+            song_id,
+            pattern=payload.pattern,
+            tempo=payload.tempo,
+            intro_bars=payload.intro_bars,
+            outro_bars=payload.outro_bars,
+            render_audio=payload.render_audio,
+        )
+    except (chord_service.ChordEditError, ValueError) as exc:
+        raise _chord_error(exc) from exc
+    return ArrangementOut(**out)
+
+
+@router.get("/arrangements/{arrangement_id}", response_model=ArrangementOut)
+def get_arrangement(arrangement_id: str, store: StoreDep) -> ArrangementOut:
+    row = store.get_arrangement(arrangement_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="arrangement not found")
+    midi_path = None
+    wav_path = None
+    if row.get("midi_asset_id"):
+        asset = store.get_asset(row["midi_asset_id"])
+        midi_path = Path(asset["path"]) if asset else None
+    if row.get("wav_asset_id"):
+        asset = store.get_asset(row["wav_asset_id"])
+        wav_path = Path(asset["path"]) if asset else None
+    return ArrangementOut(
+        **chord_service.arrangement_out(row, midi_path=midi_path, wav_path=wav_path)
+    )
+
+
+def _arrangement_file(store: Store, arrangement_id: str, kind: str) -> FileResponse:
+    row = store.get_arrangement(arrangement_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="arrangement not found")
+    asset_id = row.get(f"{kind}_asset_id")
+    asset = store.get_asset(asset_id) if asset_id else None
+    if asset is None:
+        label = "MIDI" if kind == "midi" else "WAV"
+        raise HTTPException(status_code=404, detail=f"arrangement has no {label} asset")
+    media = "audio/midi" if kind == "midi" else "audio/wav"
+    return FileResponse(asset["path"], media_type=media, filename=Path(asset["path"]).name)
+
+
+@router.get("/arrangements/{arrangement_id}/midi")
+def get_arrangement_midi(arrangement_id: str, store: StoreDep) -> FileResponse:
+    return _arrangement_file(store, arrangement_id, "midi")
+
+
+@router.get("/arrangements/{arrangement_id}/audio")
+def get_arrangement_audio(arrangement_id: str, store: StoreDep) -> FileResponse:
+    return _arrangement_file(store, arrangement_id, "wav")

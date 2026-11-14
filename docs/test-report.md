@@ -483,3 +483,52 @@ MusicXML 接口与页面 HTTP 200。视觉验收需在无沙箱的桌面环境�
 - 小节网格（小节数量/起始拍/时长）与拍号事件暂不允许编辑，避免与时间轴不一致。
 - 浏览器内的可视化验收仍受沙箱限制，未做截图。
 
+## 13. 阶段五 M5.4 和弦编辑与伴奏（2026-11-14）
+
+### 13.1 自动化测试
+
+| 测试文件 | 用例数 | 覆盖 |
+| --- | --- | --- |
+| `test_api_m5_chords.py` | 7 | 自动窗口与候选排序；改 Am 并锁定、restore-all 回到 C；按 2.0 拆成 3 窗口、0.1 被拒；单窗口恢复；非法性质/转位 400；block 伴奏 ready（tempo 100、2 小节、MIDI `audio/midi`），改和弦后 `stale`；arpeggio 渲染 WAV |
+| `test_api_m5_recognition.py` | +1 | 末小节 3 拍 → 补齐为 4 拍、`final_bar_repaired` issue、和弦窗口覆盖 8 拍、伴奏 `total_beats=8` |
+
+全量：**228 passed**；`ruff check backend tools` 0；`compileall` 通过。
+
+### 13.2 前端构建
+
+| 检查 | 命令 | 结果 |
+| --- | --- | --- |
+| TypeScript | `tsc --noEmit` | 通过 |
+| 生产构建 | `vite build`（`base="/app/"`） | 通过：`index-BJ9-o24L.js` 1,467,440 B、`index-XJtmqxMl.css` 5,550 B，7.11 s |
+
+构建仍需一次 `danger-full-access`（esbuild 子进程 `spawn` 在沙箱内 EPERM），
+与应用代码无关。
+
+### 13.3 端到端冒烟（`tools/smoke_m54.py`，真实 uvicorn）
+
+| 步骤 | 实际结果 |
+| --- | --- |
+| 识别 | `needs_review` / grade B / `manual_review_required=true` |
+| 自动和弦 | `["C","G"]`；C 候选 `C 2.8 / Dm7 2.1 / Fmaj7 2.1` |
+| 人工改和弦 | 窗口 0 → `Am`，`source=manual`、锁定 |
+| 拆分 2.0 拍 | `[(0.0,2.0),(2.0,2.0),(4.0,4.0)]` |
+| 生成伴奏 | `ready / block / 100 BPM / 2 bars / 8 beats / 4.8 s / 19 notes` |
+| 下载 | MIDI 200 `audio/midi` 255 B；WAV 200 `audio/wav` 1,361,964 B |
+| 改和弦后 | 原伴奏 `stale` |
+
+### 13.4 已修复问题
+
+- `build_score_from_analysis` 原先要求“和弦窗口数 == 小节数”，拆分后无法伴奏；
+  改为检查窗口首尾相接、覆盖 `parsed.total_beats`，body 位移使用窗口自身
+  `start_beat`，支持一小节多个和弦。
+- Audiveris 输出末小节 3 拍（trailing rest 丢失）会让伴奏构建报
+  `"pickup or irregular measures are not supported"`；识别服务现在存储前按拍号补齐，
+  并保留 `measure_duration` + 新增 `final_bar_repaired` 提示。
+- `ChordEditRequest.index` 曾为必填导致 422（路径已带 index），改为 `default=0`。
+
+### 13.5 已知限制
+
+- OSMD 仍显示原始 OMR MusicXML，编辑后的乐谱没有重新渲染（缺 SongScore→MusicXML）。
+- 拆分窗口目前只能按拍位手动输入，没有拖拽/点击小节线交互。
+- 伴奏生成是同步请求，FluidSynth 渲染约 1–3 秒；M5.5 再做播放与任务化导出。
+

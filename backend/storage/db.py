@@ -417,6 +417,30 @@ class Store:
         ).fetchone()
         return _row(row) if row else None
 
+    def latest_chord_analysis(
+        self, song_id: str, score_revision_id: str | None = None
+    ) -> dict[str, Any] | None:
+        if score_revision_id is None:
+            row = self.conn.execute(
+                "SELECT * FROM chord_analyses WHERE song_id = ?"
+                " ORDER BY rowid DESC LIMIT 1",
+                (song_id,),
+            ).fetchone()
+        else:
+            row = self.conn.execute(
+                "SELECT * FROM chord_analyses WHERE song_id = ? AND score_revision_id = ?"
+                " ORDER BY rowid DESC LIMIT 1",
+                (song_id, score_revision_id),
+            ).fetchone()
+        return _row(row) if row else None
+
+    def list_chord_analyses(self, song_id: str) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            "SELECT * FROM chord_analyses WHERE song_id = ? ORDER BY rowid DESC",
+            (song_id,),
+        ).fetchall()
+        return [_row(row) for row in rows]
+
     def mark_arrangements_stale(self, analysis_id: str) -> None:
         self.conn.execute(
             "UPDATE arrangements SET status = 'stale' WHERE chord_analysis_id = ?",

@@ -80,6 +80,35 @@ def test_upload_then_recognition_needs_review(work_dir: Path) -> None:
         assert payload["score"]["format"] == "songscore"
 
 
+def test_short_final_bar_is_repaired_before_arrangement(work_dir: Path) -> None:
+    client, _store, _db = _client(work_dir)
+    with client:
+        song = client.post("/api/v1/songs", json={"title": "short tail"}).json()
+        asset = client.post(
+            f"/api/v1/songs/{song['id']}/assets",
+            files={"file": ("c_major_basic.png", IMAGE.read_bytes(), "image/png")},
+        ).json()
+        run = client.post(
+            f"/api/v1/songs/{song['id']}/recognitions", json={"asset_id": asset["id"]}
+        ).json()
+        finished = _wait(client, run["id"])
+        assert finished["status"] == "needs_review"
+        assert any(issue["kind"] == "final_bar_repaired" for issue in finished["issues"])
+
+        score = client.get(f"/api/v1/songs/{song['id']}/score").json()["score"]
+        assert score["measures"][-1]["duration"] == 4.0
+
+        chords = client.get(f"/api/v1/songs/{song['id']}/chords").json()
+        assert chords["windows"][-1]["start_beat"] + chords["windows"][-1]["duration"] == 8.0
+
+        arrangement = client.post(
+            f"/api/v1/songs/{song['id']}/arrangements",
+            json={"pattern": "block", "intro_bars": 0, "outro_bars": 0, "render_audio": False},
+        )
+        assert arrangement.status_code == 200, arrangement.text
+        assert arrangement.json()["score"]["total_beats"] == 8.0
+
+
 def test_unreadable_upload_fails_without_revision(work_dir: Path) -> None:
     client, _store, _db = _client(work_dir)
     with client:

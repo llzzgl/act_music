@@ -263,9 +263,9 @@ MIDI 写入拆成三层，避免依赖 pretty_midi 的私有 API：
 - 大谱表合并为单 Part，低音声部可能漏音；
 - Audiveris 的量化误差会进入 `SongScore`，不做猜测性修正；
 - AGPL-3.0 合规评估尚未完成；
-- 识别结果的人工校正编辑在 M5.3 实现（音符表 → 新 revision），M5.4 处理和弦编辑。
+- 识别结果的人工校正编辑在 M5.3 实现（音符表 → 新 revision），M5.4 完成和弦编辑与伴奏重生。
 
-## 8. 阶段五：Web 工作台层（M5.0–M5.3）
+## 8. 阶段五：Web 工作台层（M5.0–M5.4）
 
 ```
 React + TypeScript + Vite + OSMD (frontend/)
@@ -274,11 +274,12 @@ React + TypeScript + Vite + OSMD (frontend/)
 FastAPI (backend/api: app.py / routes.py / schemas.py)
         │            │
         │            ├─ services/recognition_service.py  单 worker 线程 + jobs 表
-        │            └─ services/score_edit.py           修订校验 + 新 revision
+        │            ├─ services/score_edit.py           修订校验 + 新 revision
+        │            └─ services/chord_service.py         和弦窗口 / 拆分 / 伴奏生成
         ▼
 Store (backend/storage/db.py) ── SQLite storage/app/midi.sqlite3
         │
-        ├─ assets（原图 / .mxl，内容寻址）
+        ├─ assets（原图 / .mxl / MIDI / WAV，内容寻址）
         ├─ recognition_runs（status / grade / issues / warnings）
         ├─ score_revisions（不可变 SongScore v2 快照，codec 编解码）
         ├─ chord_analyses / arrangements（编辑后标记 stale）
@@ -300,4 +301,11 @@ Store (backend/storage/db.py) ── SQLite storage/app/midi.sqlite3
    `stale`；OMR 修订保留用于对照与回退。
 6. OSMD 当前渲染原始识别 MusicXML；修正后的乐谱重绘需要 SongScore→MusicXML 导出器，
    播放/导出在 M5.5 实现。
+7. M5.4 的和弦窗口以“拍位 + 时长”建模，允许一小节拆成多个窗口；伴奏构建要求窗口
+   首尾相接并覆盖整首修订（`build_score_from_analysis` 检查），拆分点两侧至少 0.25 拍。
+8. 人工选择和弦即写入 `is_locked=true` 的新分析行；旧分析折行保留，旧 `arrangements`
+   标记 `stale`。MIDI/WAV 资产记录 `arrangement_id / song_id / score_revision_id /
+   chord_analysis_id / engine_version / created_at`，过期结果不会被当作最新伴奏。
+9. Audiveris 末小节未写满时，识别服务在存储 revision 前按拍号补齐，并额外写入
+   `final_bar_repaired` issue，同时保留原始 `measure_duration` 提示，避免静默修正。
 
