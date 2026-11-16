@@ -41,12 +41,14 @@ def _ruff_executable() -> str | None:
     found = shutil.which("ruff")
     if found:
         return found
-    candidate = ROOT / ".venv" / "Scripts" / "ruff.exe"
-    if candidate.exists():
-        return str(candidate)
-    candidate = ROOT / ".conda" / "envs" / "midi" / "Library" / "bin" / "ruff.exe"
-    if candidate.exists():
-        return str(candidate)
+    for candidate in (
+        ROOT / ".venv" / "Scripts" / "ruff.exe",
+        ROOT / ".venv" / "bin" / "ruff",
+        ROOT / ".conda" / "envs" / "midi" / "Library" / "bin" / "ruff.exe",
+        ROOT / ".conda" / "envs" / "midi" / "bin" / "ruff",
+    ):
+        if candidate.exists():
+            return str(candidate)
     return None
 
 

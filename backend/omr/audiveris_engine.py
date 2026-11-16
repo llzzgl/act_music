@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
 import subprocess
 import time
 import zipfile
@@ -52,6 +51,24 @@ class AudiverisRun:
         }
 
 
+def _java_executable(root: Path) -> Path | None:
+    """Return the JVM shipped with Audiveris on this platform, if present.
+
+    The Windows/Linux packages use ``runtime/bin/java[.exe]``; the macOS
+    ``.app`` bundle (jpackage layout) puts it under
+    ``runtime/Contents/Home/bin/java``.
+    """
+    for relative in (
+        Path("runtime") / "bin" / "java.exe",
+        Path("runtime") / "bin" / "java",
+        Path("runtime") / "Contents" / "Home" / "bin" / "java",
+    ):
+        candidate = root / relative
+        if candidate.is_file():
+            return candidate
+    return None
+
+
 def find_audiveris_root() -> Path:
     """Locate an Audiveris distribution without assuming a system install."""
     candidates: list[Path] = []
@@ -62,16 +79,20 @@ def find_audiveris_root() -> Path:
         [
             PROJECT_ROOT / "tools" / "audiveris",
             PROJECT_ROOT / "tools" / "audiveris" / "SourceDir" / "Audiveris",
+            Path("/Applications/Audiveris.app") / "Contents",
+            Path("/opt/audiveris"),
+            Path.home() / "Audiveris",
             Path(r"C:\Program Files\Audiveris"),
             Path(r"C:\Program Files (x86)\Audiveris"),
         ]
     )
     for candidate in candidates:
-        if (candidate / "app").is_dir() and (candidate / "runtime" / "bin" / "java.exe").is_file():
+        if (candidate / "app").is_dir() and _java_executable(candidate):
             return candidate.resolve()
     raise AudiverisError(
-        "Audiveris not found. Set AUDIVERIS_HOME or extract the Windows package "
-        "to tools/audiveris (see docs/omr.md)."
+        "Audiveris not found. Set AUDIVERIS_HOME to a distribution that contains "
+        "'app/' and a bundled Java runtime (see docs/omr.md). On macOS, point it "
+        "at '/Applications/Audiveris.app/Contents'."
     )
 
 
@@ -117,7 +138,9 @@ def run_batch(
     for directory in (appdata, localappdata, java_tmp):
         directory.mkdir(parents=True, exist_ok=True)
 
-    java = root / "runtime" / "bin" / "java.exe"
+    java = _java_executable(root)
+    if java is None:  # pragma: no cover - guarded by find_audiveris_root()
+        raise AudiverisError(f"the Audiveris package at {root} has no bundled Java runtime")
     command = [
         str(java),
         "-Djava.awt.headless=true",
@@ -191,8 +214,6 @@ def _find_musicxml(output_dir: Path, stem: str) -> Path | None:
 def ensure_available() -> str:
     """Return the engine version, raising a clear error when it is missing."""
     root = find_audiveris_root()
-    if shutil.which(str(root / "runtime" / "bin" / "java.exe")) is None and not (
-        root / "runtime" / "bin" / "java.exe"
-    ).is_file():
+    if _java_executable(root) is None:
         raise AudiverisError("the Audiveris package is missing its bundled Java runtime")
     return audiveris_version(root)

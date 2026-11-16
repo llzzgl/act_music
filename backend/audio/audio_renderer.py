@@ -37,6 +37,13 @@ _WINDOWS_FALLBACKS = (
     Path(r"C:\Program Files (x86)\FluidSynth\bin\fluidsynth.exe"),
 )
 
+# Homebrew on Apple Silicon and Intel; `shutil.which` covers an activated PATH,
+# these keep direct executions working when PATH is minimal.
+_MACOS_FALLBACKS = (
+    Path("/opt/homebrew/bin/fluidsynth"),
+    Path("/usr/local/bin/fluidsynth"),
+)
+
 
 class AudioRenderError(RuntimeError):
     """Raised when FluidSynth is missing or the rendered audio is unusable."""
@@ -86,17 +93,19 @@ def find_fluidsynth() -> Path:
         if value:
             candidate = Path(value)
             if candidate.is_dir():
-                candidate = candidate / "fluidsynth.exe"
+                candidate = candidate / ("fluidsynth.exe" if os.name == "nt" else "fluidsynth")
             candidates.append(candidate)
 
     bundled = PROJECT_ROOT / "tools" / "fluidsynth"
     if bundled.is_dir():
         candidates.extend(sorted(bundled.glob("**/bin/fluidsynth.exe")))
+        candidates.extend(sorted(bundled.glob("**/bin/fluidsynth")))
 
     on_path = shutil.which("fluidsynth")
     if on_path:
         candidates.append(Path(on_path))
     candidates.extend(_WINDOWS_FALLBACKS)
+    candidates.extend(_MACOS_FALLBACKS)
 
     for candidate in _unique(candidates):
         if candidate.is_file():
@@ -105,6 +114,7 @@ def find_fluidsynth() -> Path:
     searched = "\n  ".join(str(path) for path in _unique(candidates)) or "  (no candidates)"
     raise AudioRenderError(
         "FluidSynth executable not found. Install it and/or set FLUIDSYNTH_PATH.\n"
+        "macOS: brew install fluid-synth.\n"
         "Windows: winget install FluidSynth.FluidSynth, or unzip the official "
         "release under tools/fluidsynth/.\n"
         f"Searched:\n  {searched}"

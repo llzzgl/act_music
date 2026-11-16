@@ -1,0 +1,15 @@
+# Keep the working tree identical across Windows and macOS.
+* text=auto eol=lf
+
+# Binary-ish assets must never be line-ending converted.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.sf2 binary
+*.sf3 binary
+*.wav binary
+*.mid binary
+*.mxl binary
+*.zip binary
+*.pdf binary
+*.musicxml text eol=lf

@@ -34,9 +34,20 @@ conda 环境：`environment.yml`（Python 3.11.18）
 | --- | --- | --- |
 | FluidSynth | 2.6.2 (Windows x64, cpp11 build) | `tools/fluidsynth/fluidsynth-v2.6.2-win10-x64-cpp11/bin/fluidsynth.exe`；或 PATH / `FLUIDSYNTH_PATH` |
 | libfluidsynth | 3.x（随 FluidSynth 包） | 同目录 `libfluidsynth-3.dll` |
-| Audiveris | 未安装（阶段四） | 官方安装包，AGPL-3.0，需单独评估许可 |
-| Node.js | 未安装（阶段五） | 22 LTS |
+| Audiveris | 5.11.0（阶段四） | 官方安装包，AGPL-3.0，需单独评估许可 |
+| Node.js | 22.23.5（阶段五） | 22 LTS |
 | Tesseract / OCR | 未安装（阶段四） | 简谱 OCR 预留 |
+
+macOS 迁移时改用 Homebrew 版本（详细步骤见 `HANDOVER.md` 第 5 节）：
+
+```bash
+brew install python@3.11 node@22 fluid-synth
+brew install lilypond          # 可选：仅重新生成 score_images 时需要
+export AUDIVERIS_HOME="/Applications/Audiveris.app/Contents"   # 可选
+```
+
+原生依赖不是“装了 Python 包就算完成”：FluidSynth 必须能执行 `--version`，
+Audiveris 必须能产出 `.mxl`，否则只能跑不含渲染/识别的测试。
 
 验证命令：
 

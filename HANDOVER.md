@@ -1,0 +1,468 @@
+# AI 智能钢琴伴奏系统 — macOS 迁移与开发交接说明
+
+- 快照日期：2026-11-15
+- 源码快照：阶段五完成（M5.0–M5.5），全部测试通过
+- 原始环境：Windows 11 + Python 3.11.18 + Node 22.23.5 + Audiveris 5.11.0 + FluidSynth 2.6.2
+- 目标环境：macOS（Apple Silicon 或 Intel）+ Homebrew
+
+这份文档面向“另一个会话 / 另一位开发者”：解压后照着做即可运行、验证、继续开发。
+如果只读一节，请读第 2 节和第 10 节。
+
+---
+
+## 1. 压缩包里有什么、没有什么
+
+**包含**
+
+| 内容 | 说明 |
+| --- | --- |
+| 全部已跟踪源码 | `backend/`、`frontend/`（含预构建 `dist/`）、`tools/*.py`、测试与 fixtures |
+| 文档 | `README.md`、`AGENTS.md`、`docs/`（架构、数据模型、API、测试报告、开发日志、OMR、Web 工作台设计） |
+| Git 历史 | 完整 `.git/`，包含阶段一至阶段五的提交 |
+| 钢琴 SoundFont | `assets/soundfonts/FluidR3Mono_GM.sf3`（MIT，23.7 MB，未纳入 Git） |
+| 自动化测试 | `backend/tests/`，当前共 228 个用例 |
+
+**不包含（刻意排除）**
+
+| 内容 | 原因 |
+| --- | --- |
+| `.venv/`、`.conda/`、`.uv-cache/` | Windows 虚拟环境不可跨平台，需在 macOS 新建 |
+| `frontend/node_modules/` | 平台相关，`npm ci` 重建 |
+| `tools/audiveris/`、`tools/lilypond/`、`tools/fluidsynth/`、`tools/node/`、`tools/uv/`、`tools/downloads/` | Windows 二进制，macOS 无法执行；改用 Homebrew / 官方 macOS 包 |
+| `storage/app/` | 运行时 SQLite 与资产，内含 Windows 绝对路径，迁移后会失效；启动时自动重建 |
+| `storage/worktmp/`、`storage/test-artifacts/`、`storage/audio/` | 临时文件与可再生音频 |
+
+> 迁移后的第一次启动会创建空的 `storage/app/midi.sqlite3`，不会有旧歌曲记录，这是预期行为。
+
+---
+
+## 2. 十分钟跑起来
+
+### 2.1 安装系统依赖
+
+```bash
+xcode-select --install            # 若尚未安装命令行工具
+brew install python@3.11 node@22 fluid-synth
+brew install lilypond             # 可选：只在重新生成 score_images 测试图时需要
+```
+
+Audiveris 可选；不装也能跑工作台和全部非 OMR 测试（OMR 用例会自动 skip）。安装方式见 5.3。
+
+### 2.2 解压并初始化
+
+```bash
+tar -xzf ai-piano-macos-20261115.tar.gz
+cd ai-piano
+bash scripts/setup-macos.sh       # 建 .venv、装 Python 依赖、npm ci + 前端构建
+```
+
+### 2.3 验证
+
+```bash
+source .venv/bin/activate
+python tools/check.py             # ruff + compileall + pytest，期望 228 passed 或 OMR 用例 skip
+python tools/check.py --render    # 额外渲染一条 48 秒 MIDI -> WAV
+```
+
+### 2.4 启动工作台
+
+```bash
+bash scripts/run-workbench.sh     # 等价于 uvicorn backend.main:app --port 8000
+open http://127.0.0.1:8000/app/
+```
+
+API 文档：`http://127.0.0.1:8000/docs`（FastAPI 自动生成），健康检查 `/api/v1/health`。
+
+---
+
+## 3. 验收基线（迁移后应看到的结果）
+
+| 检查 | 期望 |
+| --- | --- |
+| `python tools/check.py` | `ruff=ok, compileall=ok, pytest=ok`，228 passed（未装 Audiveris 时 5 个 OMR 用例 skip） |
+| `python tools/check.py --render` | 追加 `render=ok`；`storage/audio/poc-arpeggio-C-80bpm.wav` 约 50.887 s、44.1 kHz、峰值 0.89、RMS 0.152 |
+| `curl -s localhost:8000/api/v1/health` | `{"status":"ok","schema_version":1}` |
+| 打开 `/app/` | 三栏工作台：原图 / OSMD 乐谱 / 质量与修正；页面可直接上传图片 |
+| 命令行 POC | `python -m backend.cli.main --pattern all --json` 生成 16 小节、3 种伴奏型 |
+
+数字会因音频后端版本略有差异；时值、拍位、音高与结构断言必须一致。
+
+---
+
+## 4. 目录结构
+
+```
+ai-piano/
+├── AGENTS.md                  项目开发规范（多智能体协作约定）
+├── README.md                  功能、安装、用法（中文）
+├── HANDOVER.md                本文件
+├── pyproject.toml             Python 依赖（uv / pip 均可）
+├── uv.lock                    uv 锁文件（在 Windows 上解析）
+├── environment.yml            conda-forge 环境（可选路线）
+├── pytest.ini / ruff.toml
+├── backend/
+│   ├── main.py                FastAPI 入口（app = create_app()）
+│   ├── api/                   app.py / routes.py / schemas.py
+│   ├── models/                SongScore v2、ChordEvent、KeySegment
+│   ├── music/                 theory / chord_analysis / key_analysis /
+│   │                          piano_arranger / section_generator /
+│   │                          midi_timeline / tempo_map / musicxml_parser /
+│   │                          chord_evaluation / pipeline
+│   ├── omr/                   image_preprocessor / audiveris_engine /
+│   │                          recognition / quality
+│   ├── audio/                 FluidSynth 渲染与 WAV 校验
+│   ├── evaluation/            五类 validator + 识别分级 + 统一报告
+│   ├── storage/               SQLite schema、SongScore codec
+│   ├── services/              assets / recognition_service / score_edit / chord_service
+│   ├── cli/                   命令行入口
+│   └── tests/                 228 个用例 + fixtures（musicxml / score_images / chords）
+├── frontend/                  React + TS + Vite + OSMD + Tone.js
+│   ├── src/                   App / Playback / api / styles
+│   └── dist/                  预构建产物，FastAPI 挂载到 /app/
+├── tools/                     check.py、bootstrap_wheels.py、engrave_fixtures.py 等
+├── assets/soundfonts/         FluidR3Mono_GM.sf3
+├── storage/                   runtime 数据（app / audio / reports / worktmp）
+└── docs/                      架构、API、数据模型、测试报告、开发日志、OMR、Web 工作台
+```
+
+---
+
+## 5. 环境细节
+
+### 5.1 Python 3.11
+
+两种路线任选其一，任选其一即可，不要混用：
+
+**A. venv + pip（setup 脚本默认）**
+
+```bash
+python3.11 -m venv .venv
+source .venv/bin/activate
+python -m pip install -U pip wheel
+python -m pip install -r backend/requirements-dev.txt
+```
+
+**B. uv（更快，推荐日常开发）**
+
+```bash
+brew install uv        # 或 curl -LsSf https://astral.sh/uv/install.sh | sh
+uv sync                # 读取 pyproject.toml + uv.lock，创建 .venv
+uv run pytest -q
+```
+
+注意：`uv.lock` 是在 Windows 上生成的。如果 macOS 上 `uv sync` 提示某包缺少当前平台 wheel，
+执行一次 `uv lock` 重新解析后再 `uv sync`，并把新的 `uv.lock` 提交。
+
+**C. conda（可选）**
+
+```bash
+conda env create -f environment.yml
+conda activate midi
+python -m pip install -r backend/requirements-dev.txt
+```
+
+### 5.2 Node / 前端
+
+`frontend/dist/` 已预构建，**只跑后端时不需要 Node**。修改前端后：
+
+```bash
+cd frontend
+npm ci                 # 按 package-lock.json 安装
+npm run build          # tsc --noEmit && vite build，产物写入 dist/
+```
+
+要点：
+
+- `vite.config.ts` 的 `base` 必须是 `/app/`，否则 FastAPI 挂载后 JS/CSS 会 404。
+- 开发模式 `npm run dev`（5173 端口）通过代理访问 `127.0.0.1:8000`。
+- Node 22 LTS；Node 18 不保证可用（Vite 7 要求 ≥20.19）。
+
+### 5.3 Audiveris（图片识别，可选）
+
+版本：5.11.0，许可证 **AGPL-3.0**。项目只通过独立 JVM 子进程调用，未修改其源码。
+
+macOS 上按以下顺序尝试：
+
+1. 从 Audiveris 官方 Release 安装 macOS 包（`.dmg` / `.app`）。
+2. 让程序找到它：设置环境变量指向包含 `app/` 与内置 Java 运行时的目录。
+
+```bash
+export AUDIVERIS_HOME="/Applications/Audiveris.app/Contents"
+```
+
+引擎会依次使用：
+
+- `runtime/bin/java`（Linux 解包版）
+- `runtime/Contents/Home/bin/java`（macOS `.app` 的 jpackage 布局）
+- `runtime/bin/java.exe`（Windows）
+
+也可以用 `AUDIVERIS_HOME` 指向任意解包目录，只要其中有 `app/audiveris-*.jar`。
+Apple Silicon 上若官方包只有 x86_64，需要 Rosetta 2（`softwareupdate --install-rosetta`），
+或改用 Docker/UTM 跑 Linux 版 Audiveris，再把 `AUDIVERIS_HOME` 指向解包目录。
+
+没有 Audiveris 时：`test_omr.py` 中 5 个依赖引擎的用例会 `pytest.skip`，其余测试与工作台不受影响；
+上传识别会在 run 状态中返回 `failed`，并给出引擎缺失的可读错误。
+
+### 5.4 FluidSynth 与 SoundFont
+
+```bash
+brew install fluid-synth
+fluidsynth --version        # 应输出 2.x
+```
+
+SoundFont 已随包提供：`assets/soundfonts/FluidR3Mono_GM.sf3`（MIT）。
+如需自定义：设置 `SOUNDFONT_PATH=/path/to/piano.sf2`，或在 CLI 传 `--soundfont`。
+
+验证：
+
+```bash
+.venv/bin/python -m backend.cli.main --pattern arpeggio --json
+# 应生成 storage/midi/*.mid 与 storage/audio/*.wav
+```
+
+### 5.5 环境变量速查
+
+| 变量 | 作用 | 默认 |
+| --- | --- | --- |
+| `AUDIVERIS_HOME` | Audiveris 解包目录 | `tools/audiveris`、`/Applications/Audiveris.app/Contents` 等 |
+| `FLUIDSYNTH_PATH` | `fluidsynth` 可执行文件或所在目录 | PATH、`/opt/homebrew/bin`、`/usr/local/bin` |
+| `SOUNDFONT_PATH` | 指定 `.sf2` / `.sf3` | `assets/soundfonts/*.sf2` 优先，其次 `.sf3` |
+| `MIDI_DB_PATH` | SQLite 路径 | `storage/app/midi.sqlite3` |
+| `LILYPOND_EXE` | LilyPond（仅生成测试图） | PATH 中的 `lilypond` |
+
+### 5.6 为什么没有打包 Windows 二进制
+
+`tools/` 下的 Audiveris、FluidSynth、LilyPond、Node、uv 都是 Windows 构建，macOS 无法执行；
+`tools/bootstrap_wheels.py` 的 wheel 选择逻辑也针对 Windows ABI。迁移后一律用 Homebrew / pip / npm。
+
+---
+
+## 6. 常用命令
+
+```bash
+# 全量检查（推荐每次提交前）
+python tools/check.py --render
+
+# 只跑某个模块
+python -m pytest backend/tests/test_api_m5_chords.py -q
+
+# 规则引擎 POC（不依赖图片）
+python -m backend.cli.main --pattern all --json
+
+# MusicXML -> SongScore -> 和弦分析 -> 伴奏 -> MIDI/WAV
+python -m backend.cli.main --musicxml backend/tests/fixtures/musicxml/c_major_basic.musicxml \
+    --pattern arpeggio --json
+
+# 图片 -> Audiveris -> SongScore -> 伴奏（需要 Audiveris）
+python -m backend.cli.main --image backend/tests/fixtures/score_images/c_major_basic-p1.png \
+    --pattern arpeggio --reference backend/tests/fixtures/musicxml/c_major_basic.musicxml --json
+
+# 启动工作台
+.venv/bin/python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
+
+# 前端开发
+cd frontend && npm run dev
+```
+
+---
+
+## 7. 架构速览
+
+```
+图片 ──► image_preprocessor ──► Audiveris (JVM 子进程) ──► MusicXML
+                                                          │
+MusicXML ──────────────────────► musicxml_parser ──► SongScore v2
+                                                          │
+          key_analysis / chord_analysis / chord_evaluation ┤
+                                                          ▼
+                                   piano_arranger + section_generator
+                                                          │
+                                     midi_timeline (mido) ├──► MIDI
+                                                          ▼
+                                        FluidSynth CLI ──► WAV + 校验
+```
+
+Web 层（阶段五）：
+
+```
+React 工作台 ──► FastAPI /api/v1 ──► Store (SQLite)
+                     │                  ├─ songs / assets
+                     │                  ├─ recognition_runs（后台单线程 worker）
+                     │                  ├─ score_revisions（不可变，manual 修订）
+                     │                  ├─ chord_analyses（可锁定/拆分）
+                     │                  └─ arrangements（stale 规则 + MIDI/WAV 资产）
+                     └─ 静态挂载 frontend/dist 到 /app/
+```
+
+关键设计约束：
+
+1. `SongScore` 是唯一音乐数据结构，所有模块不得自定义不兼容格式。
+2. 绝对拍位以全曲为基准；小节只是时间轴上的窗口，音符允许跨小节。
+3. MIDI 写入使用自有 `midi_timeline` + mido，不再依赖 pretty_midi 私有 tempo API。
+4. 识别成功标准不是进程退出码：必须产生可解析、可验证的 `SongScore`。
+5. 人工修改永远生成新 revision，不覆盖 OMR 原始结果；旧分析/伴奏标记 `stale`。
+6. 任何“质量”输出都是逐项检查与风险提示，不给出单一音乐分数。
+
+---
+
+## 8. 数据模型与数据库
+
+### SongScore v2 要点
+
+- `MusicNote(pitch, start_beat, duration, velocity, voice, part_id, staff_id, voice_id, tie)`
+- `Measure` 是窗口，`source_measure_number` 保留原始小节号；允许 pickup 与不等长小节
+- `KeySignatureEvent` / `TimeSignatureEvent` / `TempoMap` 独立建模
+- `performance_notes()` 合并延音线；`validate()` 检查时间轴、声部、重叠、事件完整性
+- `ChordEvent(root_pc, quality, bass_pc, inversion, start_beat, duration, candidates, source, is_locked)`
+- `KeySegment` 支持转调分段；`ChordAnalysis.key_segments` 记录调制位置
+
+### SQLite 表
+
+`songs`、`assets`、`recognition_runs`、`score_revisions`、`chord_analyses`、`arrangements`、`jobs`、`schema_meta`。
+资产按内容寻址存放在 `storage/app/assets/<song_id>/{original,prepared,mxl,midi,audio,reports}`。
+
+> 旧版本的资产路径以绝对路径写入数据库。迁移包没有带 `storage/app`，因此不存在失效路径；
+> 新记录使用当前的绝对路径，仍然只适合本机使用。
+
+### API 概览
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/api/v1/songs` | 新建歌曲 |
+| POST | `/api/v1/songs/{id}/assets` | 上传图片/PDF（≤20 MB） |
+| POST | `/api/v1/songs/{id}/recognitions` | 启动后台识别，202 |
+| GET | `/api/v1/recognitions/{run_id}` | 轮询识别状态与问题 |
+| GET | `/api/v1/songs/{id}/score` | 当前修订 SongScore |
+| PATCH | `/api/v1/songs/{id}/score` | 音符修正，生成新修订 |
+| GET | `/api/v1/songs/{id}/chords` | 和弦窗口与候选 |
+| PATCH | `/api/v1/songs/{id}/chords/{index}` | 选择和弦并锁定 |
+| POST | `/api/v1/songs/{id}/chords/{index}/split` | 按拍位拆分窗口 |
+| POST | `/api/v1/songs/{id}/arrangements` | 生成伴奏（MIDI，可选 WAV） |
+| GET | `/api/v1/arrangements/{id}/midi` | 下载 MIDI |
+| GET | `/api/v1/arrangements/{id}/audio` | 下载 WAV |
+| GET | `/app/` | 工作台静态页面 |
+
+完整契约见 `docs/api.md`。
+
+---
+
+## 9. Git 历史与分支
+
+仓库自带完整 `.git/`，可直接 `git log --oneline` 查看阶段一至阶段五的提交。
+
+若迁移后 `git status` 显示大量“已修改”，几乎一定是换行符问题：
+
+```bash
+git config core.autocrlf input
+git config core.eol lf
+git status          # 应恢复干净
+```
+
+当前 HEAD 提交信息形如：
+
+```
+feat: add M5.5 browser playback with tempo, loop and export controls
+```
+
+建议在新机器上从 `main` 建分支开发，例如 `feature/phase6-player`。
+
+---
+
+## 10. 平台迁移注意事项（重点）
+
+1. **路径已做跨平台处理**：`backend/omr/audiveris_engine.py` 支持 Windows/Linux/macOS 三种
+   Java 布局；`backend/audio/audio_renderer.py` 支持 Homebrew 路径；`tools/check.py` 支持
+   `.venv/bin/ruff`。这些改动在迁移快照中已包含。
+2. **不要运行 `tools/bootstrap_wheels.py`**：它是为受限 Windows 沙箱写的离线 wheel 安装器，
+   wheel 选择逻辑面向 Windows ABI。macOS 用 pip/uv 即可。
+3. **`tools/check.py` 的 TMP/MPLCONFIGDIR 设置**：它把临时目录指到 `storage/worktmp`，
+   在 macOS 上同样安全，无需修改。
+4. **music21 缓存**：解析器把 `directoryScratch` 指到 `storage/worktmp/music21`，
+   避免写入用户目录；macOS 上保持该行为即可。
+5. **文件权限**：`scripts/*.sh` 已在 Git 索引中标记为可执行；若解压工具丢失权限，
+   执行 `chmod +x scripts/*.sh`。
+6. **大小写敏感**：macOS 默认卷不区分大小写。不要新增仅大小写不同的文件名。
+7. **端口**：8000 被占用时用 `PORT=8010 bash scripts/run-workbench.sh`，并注意 Vite 代理
+   默认指向 8000（开发模式需同步修改 `frontend/vite.config.ts`）。
+8. **浏览器播放**：Tone.js 需要用户手势后才能启动 AudioContext；点“播放”即可。
+9. **Audiveris 的 `.omr` 只读警告**：在受限环境里保存 `.omr` 会警告但导出照常；macOS 正常
+   可写，不会再出现该警告。
+10. **Apple Silicon**：Python 依赖有 arm64 wheel；FluidSynth/LilyPond 由 Homebrew 提供 arm64；
+    Audiveris 若只有 x86_64 包，需 Rosetta。
+
+---
+
+## 11. 已知限制与未完成项
+
+- **OMR 鲁棒性**：10 张测试图中 6 张产出 MusicXML、5 张能形成可用 SongScore；
+  2–5 个音的稀疏谱例仍会 `No system found`（引擎限制，已做 20 组对照实验，不再继续调参）。
+- **大谱表低音丢失**：Audiveris 对 `grand_staff` 只输出高音谱表；系统会给出
+  `staff_expectation` 警告并要求人工检查，不会当作完整成功。
+- **简谱识别**：只有设计文档 `docs/jianpu-recognition-design.md`，未实现。
+- **乐谱回写**：音符修正后 OSMD 仍显示原始 OMR MusicXML；需要 SongScore→MusicXML 导出器。
+- **浏览器播放**：Tone.js 合成音色仅用于预览；正式音色以 FluidSynth 导出的 WAV 为准。
+  真实听感尚未由工程代理确认，需要人工试听。
+- **专业听辨**：`docs/listening-checklist.md` 中的专业复核仍待人工完成。
+- **和弦算法**：阶段三功能已冻结，只增加了 Dev/Held-out 评测集；未引入生成式模型。
+- **认证与多用户**：没有账号、云存储、协作或实时演唱跟踪。
+- **WAV 尾音**：FluidSynth 混响尾约 2–3 秒，刻意保留；导出裁剪是后续选项。
+
+---
+
+## 12. 下一步建议（阶段六候选）
+
+1. 播放器增强：真实钢琴采样（Tone.js Sampler）、导出时选择是否裁剪尾音、A/B 对比。
+2. SongScore→MusicXML 导出器，让修正后的乐谱在 OSMD 中重绘并可下载。
+3. 简谱识别 PoC（独立模块，不与五线谱 OMR 混用）。
+4. 真实乐谱抽检集，逐步替代合成和弦评测集。
+5. 若要商业化 / SaaS：先完成 Audiveris AGPL-3.0 合规评估。
+
+---
+
+## 13. 故障排查
+
+| 症状 | 处理 |
+| --- | --- |
+| `ModuleNotFoundError: backend` | 在仓库根目录运行，或 `export PYTHONPATH=.` |
+| `FluidSynth executable not found` | `brew install fluid-synth`；或 `export FLUIDSYNTH_PATH=$(which fluidsynth)` |
+| `Audiveris not found` | 设置 `AUDIVERIS_HOME`；或忽略，OMR 用例会 skip |
+| `test_omr` 全部 skip | 正常：未安装 Audiveris |
+| `/app/` 白屏、JS 404 | 确认 `frontend/dist/index.html` 引用 `/app/assets/...`；`npm run build` 重构建 |
+| 上传后一直 `queued` | 查看 uvicorn 日志；识别是单线程串行，前一个任务可能仍在跑 |
+| `database is locked` | 确认只启动了一个 uvicorn；SQLite 已启用 WAL 与 busy_timeout |
+| OSMD 不显示乐谱 | 检查 `/songs/{id}/score/musicxml` 是否 200；识别为 `failed` 时没有 MusicXML |
+| 音频无声 | 浏览器需先点“播放”授权；确认 `/midi` 接口返回 200 |
+| `uv sync` 报平台 wheel 缺失 | `uv lock` 重新解析后 `uv sync` |
+
+---
+
+## 14. 交接检查表
+
+- [ ] `python tools/check.py --render` 通过（228 passed 或含 skip）
+- [ ] `/api/v1/health` 返回 `schema_version: 1`
+- [ ] `/app/` 可打开，上传一张 `backend/tests/fixtures/score_images/c_major_basic-p1.png` 能完成识别
+- [ ] 识别结果 grade B、`manual_review_required=true`、可见 `measure_duration` 问题
+- [ ] 能修改一个音符并保存为修订 2
+- [ ] 能编辑和弦、拆分窗口并生成伴奏（MIDI/WAV 可下载）
+- [ ] 能播放、变速、循环、跳转
+- [ ] `git status` 干净，`git log` 可见阶段一至阶段五历史
+
+---
+
+## 15. 来源环境记录
+
+| 组件 | 版本 / 说明 |
+| --- | --- |
+| 操作系统 | Windows 11（DSH 沙箱，工作区 `D:\LLMProject\MIDI`） |
+| Python | 3.11.18（conda-forge 环境 `midi`；另有 uv `.venv`） |
+| Node | 22.23.5，npm 10.9.9 |
+| Audiveris | 5.11.0，Windows console 包，AGPL-3.0，经 lessmsi 解包 |
+| FluidSynth | 2.6.2，Windows x64 构建，CLI 调用 |
+| SoundFont | FluidR3Mono_GM.sf3，MIT，23,712,790 字节 |
+| LilyPond | 2.24.4（仅用于生成 `score_images` 测试图） |
+| 测试 | 228 passed（ruff 0，compileall 通过） |
+| 渲染基线 | 48.0 s MIDI → 50.887 s WAV，44.1 kHz，峰值 0.89，RMS 0.152 |
+| 最终提交 | `feat: add M5.5 browser playback with tempo, loop and export controls` |
+
+迁移到 macOS 后，请把本表更新为实际版本，并把验证结果写入
+`docs/development-log.md` 与 `docs/test-report.md`。
