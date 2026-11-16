@@ -30,6 +30,7 @@ from backend.music.pipeline import (
     PocConfig,
     generate,
     generate_from_image,
+    generate_from_jianpu,
     generate_from_musicxml,
     summarize,
 )
@@ -49,8 +50,17 @@ def build_parser() -> argparse.ArgumentParser:
         default="all",
         help="accompaniment pattern (default: all three)",
     )
-    parser.add_argument("--tempo", type=float, default=80.0, help="BPM (default: 80)")
-    parser.add_argument("--key", default="C", help="major key, e.g. C or G (default: C)")
+    parser.add_argument(
+        "--tempo",
+        type=float,
+        default=None,
+        help="BPM; jianpu defaults to the value in the image (else 80)",
+    )
+    parser.add_argument(
+        "--key",
+        default=None,
+        help="override the key, e.g. C or G (jianpu defaults to the image)",
+    )
     parser.add_argument(
         "--musicxml",
         default=None,
@@ -60,6 +70,17 @@ def build_parser() -> argparse.ArgumentParser:
         "--image",
         default=None,
         help="recognise a score image (PNG/JPG/PDF) and arrange the result",
+    )
+    parser.add_argument(
+        "--jianpu",
+        default=None,
+        help="recognise a printed jianpu (numbered notation) image and arrange it",
+    )
+    parser.add_argument(
+        "--base-octave",
+        type=int,
+        default=3,
+        help="octave of jianpu degree 1 without dots (default: 3, so 1=A3)",
     )
     parser.add_argument(
         "--reference",
@@ -224,15 +245,72 @@ def _image_results(
     return results
 
 
+def _jianpu_results(
+    args: argparse.Namespace,
+    patterns: Sequence[str],
+) -> list[dict[str, Any]]:
+    results: list[dict[str, Any]] = []
+    for pattern in patterns:
+        build = generate_from_jianpu(
+            args.jianpu,
+            pattern=pattern,
+            intro_bars=args.intro_bars,
+            outro_bars=args.outro_bars,
+            render=not args.no_render,
+            midi_dir=args.midi_dir,
+            wav_dir=args.wav_dir,
+            soundfont=args.soundfont,
+            normalize=not args.no_normalize,
+            base_octave=args.base_octave,
+            key=args.key,
+            tempo=args.tempo,
+        )
+        payload = _result_payload(pattern, build.score, build.midi_path, build.wav_path)
+        payload["recognition"] = build.score.metadata.get("recognition")
+        payload["source_warnings"] = list(
+            build.score.metadata.get("recognition_warnings", [])
+        )
+        if not args.no_evaluate:
+            _attach_evaluation(
+                payload,
+                build.score,
+                build.midi_path,
+                build.wav_path,
+                args.report_dir,
+                recognition=build.score.metadata.get("recognition_result"),
+            )
+        results.append(payload)
+    return results
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
 
     patterns = PATTERNS if args.pattern == "all" else (args.pattern,)
     extra_lines: list[str] = []
     try:
-        if args.musicxml and args.image:
-            raise ValueError("use either --musicxml or --image, not both")
-        if args.image:
+        sources = [name for name in ("musicxml", "image", "jianpu") if getattr(args, name)]
+        if len(sources) > 1:
+            raise ValueError("use only one of --musicxml, --image or --jianpu")
+        if args.jianpu:
+            results = _jianpu_results(args, patterns)
+            header = f"Jianpu recognition - {Path(args.jianpu).name} - {len(results)} pattern(s)"
+            recognition = results[0].get("recognition") if results else None
+            if recognition:
+                extra_lines.append(
+                    f"  recognition: {recognition['status']} "
+                    f"({recognition['engine']} {recognition['engine_version']})"
+                )
+                for warning in recognition.get("warnings", [])[:5]:
+                    extra_lines.append(f"  recognition warning: {warning}")
+            report: dict[str, Any] = {
+                "generator": "jianpu-recognition",
+                "source": str(Path(args.jianpu).resolve()),
+                "recognition": recognition,
+                "rendered": not args.no_render,
+                "results": results,
+            }
+        elif args.image:
             results = _image_results(args, patterns)
             header = f"Image recognition - {Path(args.image).name} - {len(results)} pattern(s)"
             recognition = results[0].get("recognition") if results else None
@@ -281,8 +359,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             base = PocConfig(
                 pattern=patterns[0],
-                key=args.key,
-                tempo=args.tempo,
+                key=args.key or "C",
+                tempo=args.tempo or 80.0,
                 progression=_progression(args.progression),
                 intro_bars=args.intro_bars,
                 body_bars=args.body_bars,

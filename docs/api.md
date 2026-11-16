@@ -103,8 +103,21 @@
 | GET | `/songs/{song_id}/score` | 当前 `SongScore`（codec v2）；无 revision 时 404 |
 | GET | `/songs/{song_id}/revisions` | revision 历史 |
 | POST | `/songs/{song_id}/assets` | multipart `file` 上传图片/PDF；201 返回 asset；超过 20 MB 或类型不支持返回 400 |
-| POST | `/songs/{song_id}/recognitions` | 可选 `{"asset_id": "..."}`；202 返回 run（`status="queued"`） |
+| POST | `/songs/{song_id}/recognitions` | 可选 `{"asset_id": "...", "kind": "staff"\|"jianpu"}`；202 返回 run（`status="queued"`） |
 | GET | `/recognitions/{run_id}` | 轮询识别状态、grade、warnings、statistics、quality |
+
+### M6.2 简谱识别
+
+`kind` 缺省为 `staff`（Audiveris 五线谱）；`kind="jianpu"` 时使用规则简谱识别器：
+
+```
+POST /api/v1/songs/{song_id}/recognitions
+{"asset_id": "...", "kind": "jianpu"}
+```
+
+返回的 run：`engine="rule_based_jianpu"`、`engine_version="0.1.0"`、`mxl_asset_id=null`；
+识别结果仍写入 revision（`source="omr"`），后续音符校对、和弦编辑、伴奏生成与五线谱一致。
+简谱识别只接受图片（不支持 PDF），只支持规范印刷版、单旋律、大调。限制见 `docs/jianpu.md`。
 
 ### 识别状态机
 

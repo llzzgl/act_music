@@ -117,6 +117,8 @@ python tools\check.py --render
 
 ## 阶段依赖边界
 
-阶段 1–2 只需要上表第一、二类依赖。FastAPI、uvicorn、python-multipart、
-pydantic-settings、OpenCV、Pillow、Audiveris、Node.js / Tone.js 属于后续阶段，
-当前不安装，避免把未使用的依赖算作“环境已就绪”。
+阶段 1–2 只需要上表第一、二类依赖。阶段五 Web 工作台增加了 FastAPI、uvicorn、
+python-multipart、pydantic-settings；M6.2 简谱识别增加了 OpenCV、Pillow、
+RapidOCR/onnxruntime；阶段四增加 Audiveris；工作台前端需要 Node.js / Tone.js。
+这些依赖现在都在 `backend/requirements.txt`、`environment.yml` 与 `pyproject.toml`
+中声明，并在 macOS `midi` 环境中实际验证。

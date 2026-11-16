@@ -11,6 +11,8 @@
 - 阶段五：FastAPI + SQLite Web 工作台（上传 → 识别 → 对照 → 音符修正 → 和弦编辑 →
   伴奏生成 → 浏览器播放/下载）。
 - M6.1：`SongScore → MusicXML` 导出器，修正后的乐谱在 OSMD 中重绘并可下载 `.musicxml`。
+- M6.2（实验性）：印刷版简谱图片识别（OpenCV 版面分析 + RapidOCR 数字 + 规则解析），
+  输出 `SongScore` 后复用和弦/伴奏/MIDI/WAV 链路。
 
 迁移到 macOS 的环境、打包内容与交接步骤见 **[HANDOVER.md](HANDOVER.md)**。
 
@@ -56,7 +58,7 @@
 - M6.1 SongScore→MusicXML 导出器（`backend/music/musicxml_export.py`）：12 份样本
   往返验证音高/拍位/时值/谱表/Tie/调号/拍号/速度一致，跨小节音符自动拆 Tie，
   导出 `source=revision` 接口与 `.musicxml` 下载；见 `docs/musicxml-export.md`。
-- 259 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
+- 270 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
 
 ## 目录结构
 
@@ -91,7 +93,8 @@ MIDI/
 │   │   └── pipeline.py          # 歌曲构建、MusicXML 集成、渲染编排
 │   ├── audio/audio_renderer.py  # FluidSynth 调用、WAV 校验与归一化
 │   ├── evaluation/              # 自动质量评价（结构/MIDI/和声/编曲/音频/识别）
-│   ├── omr/                     # 阶段四图片识别：预处理 / Audiveris / 结果 / 质量
+│   ├── omr/                     # 图片识别：预处理 / Audiveris / 简谱 / 结果 / 质量
+│   │   └── jianpu_recognition.py # 简谱版面分析 + OCR + 规则解析
 │   ├── api/                     # 阶段五 FastAPI：schemas / routes / app
 │   ├── services/                # 资产保存、后台识别任务
 │   ├── storage/                 # SQLite Store、SongScore 编解码
@@ -123,6 +126,10 @@ MIDI/
 | pretty_midi | 0.2.11.post0 | MIDI 写入 / 读取 |
 | mido | 1.3.3 | 测试中做独立 MIDI 解析校验 |
 | soundfile | 0.14.0 | 音频文件读写（libsndfile 1.2.2） |
+| opencv-python-headless | 5.0.0.93 | 简谱图片版面分析 |
+| Pillow | 13.0.0 | 图片读取 |
+| rapidocr-onnxruntime | 1.4.4 | 简谱数字 OCR（CPU、离线） |
+| onnxruntime | 1.32.0 | RapidOCR 推理运行时 |
 | pytest | 9.2.0 | 自动化测试 |
 | ruff | 0.17.5 | 静态检查 |
 | FluidSynth | 2.6.2（Windows x64） | **原生程序**，不是 pip 包 |
@@ -272,6 +279,20 @@ python -m backend.cli.main `
 识别链路与已知限制见 [`docs/omr.md`](docs/omr.md)：Audiveris 5.11.0（AGPL-3.0）以独立 CLI 子进程运行，
 参考真值始终是人工核对的 MusicXML；短小稀疏谱例可能返回 `No system found`，此时不会用猜测结果冒充成功。
 
+### 从简谱图片生成（M6.2，实验性）
+
+```bash
+conda activate midi
+python -m backend.cli.main \
+  --jianpu storage/worktmp/jianpu/ref.jpg \
+  --pattern arpeggio --base-octave 3 --json
+```
+
+`--base-octave` 表示首调 `1` 的八度（默认 3，即 `1=A3`）；图片头部有 `1=A`、`4/4`、
+`♩=80` 时自动采用，也可用 `--key` / `--tempo` 覆盖。识别详情、参考图实测与限制见
+[`docs/jianpu.md`](docs/jianpu.md)。当前只支持规范印刷版、单旋律、大调简谱；
+Web 工作台上传时选择“简谱（数字谱图片）”，识别后同样可校对音符、编辑和弦并生成伴奏。
+
 ## 阶段五 Web 乐谱工作台（M5.3）
 
 ```powershell
@@ -294,7 +315,7 @@ OSMD，并提供“下载 MusicXML”；识别原稿仍可通过 `?source=recogn
 - 接口、版本链与状态机见 [`docs/phase5-data-model.md`](docs/phase5-data-model.md)，
   页面与校正范围见 [`docs/web-workbench-architecture.md`](docs/web-workbench-architecture.md)。
 
-统一检查（ruff + compileall + pytest，共 259 个测试）：
+统一检查（ruff + compileall + pytest，共 270 个测试）：
 
 ```powershell
 python tools\check.py
@@ -387,7 +408,10 @@ MIDI 为 48.0 秒（16 小节 × 4 拍 @ 80 BPM）；WAV 比 MIDI 长约 2.9 秒
 - 前奏/尾奏使用固定级数模板（IV–V–I–V / IV–V–I–I），换调会换和弦，但模板本身固定。
 - 五线谱图片识别已接入 Audiveris，但短小稀疏谱例（2–5 个音）会返回
   `No system found`；大谱表可能漏低音声部。10 张图片中 6 张有 MusicXML、
-  5 张能形成可用 SongScore。简谱识别目前只有设计文档，没有实现。
+  5 张能形成可用 SongScore。
+- 简谱识别是实验功能：只支持规范印刷版、单旋律、大调；参考图 42 小节/162 音符已逐行
+  核对音级，其中 `6` 被 OCR 读成 `4` 的案例已用“闭孔数量”特征修正。时值、八度基准和
+  其他字体仍可能出错，不能把自动识别当作无需校对。
 - 工作台已支持“上传 → 识别 → 对照查看 → 音符修正 → 和弦编辑 → 生成伴奏 →
   浏览器播放 / 下载”的完整闭环；修正后的乐谱由 SongScore→MusicXML 导出器
   在 OSMD 中重绘并可下载，浏览器播放使用 Tone.js 合成音色，最终音色以
@@ -406,7 +430,8 @@ MIDI 为 48.0 秒（16 小节 × 4 拍 @ 80 BPM）；WAV 比 MIDI 长约 2.9 秒
 - `docs/musicxml-export.md` — SongScore→MusicXML 导出器、往返验证与限制
 - `docs/web-workbench-architecture.md` — 阶段五 Web 音乐工作台方案
 - `docs/phase5-data-model.md` — 阶段五数据库表、API、状态机与版本链
-- `docs/jianpu-recognition-design.md` — 简谱识别设计（未实现）
+- `docs/jianpu-recognition-design.md` — 简谱识别设计
+- `docs/jianpu.md` — 简谱识别实现、命令、API、实测与限制
 - `docs/development-log.md` — 开发记录
 - `docs/test-report.md` — 实际执行的测试与验收结果
 

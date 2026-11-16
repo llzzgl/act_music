@@ -53,6 +53,7 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [kind, setKind] = useState<"staff" | "jianpu">("staff");
   const scoreRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -94,7 +95,7 @@ export default function App() {
       setSong(created);
       const asset = await api.uploadAsset(created.id, file);
       setAssetId(asset.id);
-      const started = await api.startRecognition(created.id, asset.id);
+      const started = await api.startRecognition(created.id, asset.id, kind);
       setRun(started);
 
       let current = started;
@@ -125,7 +126,7 @@ export default function App() {
     } finally {
       setBusy(false);
     }
-  }, []);
+  }, [kind]);
 
   const onDrop = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -318,6 +319,29 @@ export default function App() {
           <strong>{busy ? "正在上传并识别…" : "把乐谱图片拖到这里，或点击选择文件"}</strong>
           <span>支持 PNG / JPG / TIFF / BMP / WebP / PDF，最大 20 MB</span>
           <span>清晰单行旋律效果最好；钢琴大谱表会检查低声部是否丢失</span>
+          <div
+            className="kind-picker"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <label>
+              <input
+                type="radio"
+                name="recognition-kind"
+                checked={kind === "staff"}
+                onChange={() => setKind("staff")}
+              />
+              五线谱
+            </label>
+            <label>
+              <input
+                type="radio"
+                name="recognition-kind"
+                checked={kind === "jianpu"}
+                onChange={() => setKind("jianpu")}
+              />
+              简谱（数字谱图片）
+            </label>
+          </div>
           <input
             ref={fileRef}
             type="file"

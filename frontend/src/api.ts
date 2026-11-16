@@ -58,11 +58,15 @@ export async function uploadAsset(songId: string, file: File): Promise<{ id: str
   return request<{ id: string }>(`/songs/${songId}/assets`, { method: "POST", body: form });
 }
 
-export async function startRecognition(songId: string, assetId: string): Promise<Recognition> {
+export async function startRecognition(
+  songId: string,
+  assetId: string,
+  kind: "staff" | "jianpu" = "staff",
+): Promise<Recognition> {
   return request<Recognition>(`/songs/${songId}/recognitions`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ asset_id: assetId }),
+    body: JSON.stringify({ asset_id: assetId, kind }),
   });
 }
 

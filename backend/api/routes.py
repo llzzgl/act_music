@@ -208,6 +208,7 @@ def create_recognition(
             store,
             song_id,
             asset_id=body.asset_id if body else None,
+            kind=body.kind if body else "staff",
             db_path=request.app.state.db_path,
         )
     except ValueError as exc:

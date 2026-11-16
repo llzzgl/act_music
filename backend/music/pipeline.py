@@ -633,6 +633,76 @@ def generate_from_image(
     )
 
 
+def generate_from_jianpu(
+    image: str | Path,
+    *,
+    pattern: str = "arpeggio",
+    intro_bars: int = 4,
+    outro_bars: int = 4,
+    render: bool = True,
+    midi_dir: str | Path = DEFAULT_MIDI_DIR,
+    wav_dir: str | Path = DEFAULT_AUDIO_DIR,
+    soundfont: str | None = None,
+    sample_rate: int = DEFAULT_SAMPLE_RATE,
+    gain: float = DEFAULT_GAIN,
+    normalize: bool = True,
+    base_octave: int = 3,
+    key: str | None = None,
+    tempo: float | None = None,
+) -> ScoreBuildResult:
+    """Jianpu image -> SongScore -> accompaniment -> MIDI (-> WAV)."""
+    from backend.omr.jianpu_recognition import JianpuRecognitionError, recognize_jianpu
+
+    try:
+        recognition = recognize_jianpu(
+            image,
+            base_octave=base_octave,
+            key=key,
+            tempo=tempo,
+        )
+    except JianpuRecognitionError as exc:
+        raise ValueError(f"jianpu recognition failed: {exc}") from exc
+    if recognition.song_score is None:
+        details = "; ".join(recognition.errors) or "no score was produced"
+        raise ValueError(f"jianpu recognition failed: {details}")
+
+    recognized, repaired = _extend_incomplete_final_bar(recognition.song_score)
+    score = build_score_from_musicxml(
+        recognized,
+        pattern=pattern,
+        intro_bars=intro_bars,
+        outro_bars=outro_bars,
+    )
+    score.metadata["final_bar_repaired"] = repaired
+    score.metadata["source_image"] = str(recognition.source_path)
+    score.metadata["recognition_status"] = recognition.status.value
+    score.metadata["recognition_warnings"] = list(recognition.warnings)
+    score.metadata["recognition"] = recognition.as_dict()
+    score.metadata["recognition_result"] = recognition
+
+    midi_path = Path(midi_dir) / f"{score.song_id}.mid"
+    write_midi(score, midi_path)
+
+    wav_path: Path | None = None
+    if render:
+        wav_path = Path(wav_dir) / f"{score.song_id}.wav"
+        result: RenderResult = render_midi_to_wav(
+            midi_path,
+            wav_path,
+            soundfont=soundfont,
+            sample_rate=sample_rate,
+            gain=gain,
+            normalize=normalize,
+        )
+        verify_expected_duration(result.info, score.duration_seconds, tolerance=1.0)
+
+    return ScoreBuildResult(
+        score=score,
+        midi_path=str(midi_path),
+        wav_path=str(wav_path) if wav_path else None,
+    )
+
+
 def _extend_incomplete_final_bar(score: SongScore) -> tuple[SongScore, bool]:
     """OMR often drops trailing rests; trust the time signature for the last bar."""
     if not score.measures:

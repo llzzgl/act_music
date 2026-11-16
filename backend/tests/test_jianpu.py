@@ -1,0 +1,209 @@
+"""Tests for the rule-based jianpu recognizer.
+
+The pure parser is tested with hand-built glyphs so the suite does not need OCR
+or a copyrighted score image.  A real-image test is opt-in through
+``JIANPU_REFERENCE_IMAGE`` and is the manual end-to-end check used during
+development.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import numpy as np
+import pytest
+from pydantic import ValidationError
+
+from backend.api.schemas import RecognitionStartRequest
+from backend.music.theory import parse_key_name
+from backend.omr.jianpu_recognition import (
+    JianpuLayout,
+    JianpuParser,
+    _BarSpan,
+    _correct_label,
+    _duration,
+    _Glyph,
+    _midi_for,
+    _parse_header_text,
+    _System,
+)
+
+
+def _digit(x: int, label: str, **kwargs: object) -> _Glyph:
+    values = {
+        "kind": "digit",
+        "x": x,
+        "y": 100,
+        "w": 10,
+        "h": 20,
+        "label": label,
+    }
+    values.update(kwargs)
+    return _Glyph(**values)  # type: ignore[arg-type]
+
+
+def _bar(x: float) -> _Glyph:
+    return _Glyph(kind="barline", x=int(x), y=80, w=2, h=70)
+
+
+def _layout(digits: list[_Glyph], barlines: list[_Glyph]) -> JianpuLayout:
+    system = _System(
+        barlines=barlines,
+        digits=digits,
+        dots=[],
+        lines=[],
+        cy=110.0,
+        bar_height=70.0,
+        width=500,
+    )
+    return JianpuLayout(image=np.zeros((200, 500, 3), dtype=np.uint8), systems=[system])
+
+
+def test_duration_rules() -> None:
+    plain = _digit(0, "5")
+    dotted = _digit(0, "5", dotted=True)
+    underlined = _digit(0, "5", underlines=1)
+    double_underlined = _digit(0, "5", underlines=2)
+    extended = _digit(0, "5", dashes=2)
+    dotted_eighth = _digit(0, "5", dotted=True, underlines=1)
+
+    assert _duration(plain, 4) == pytest.approx(1.0)
+    assert _duration(dotted, 4) == pytest.approx(1.5)
+    assert _duration(underlined, 4) == pytest.approx(0.5)
+    assert _duration(double_underlined, 4) == pytest.approx(0.25)
+    assert _duration(extended, 4) == pytest.approx(3.0)
+    assert _duration(dotted_eighth, 4) == pytest.approx(0.75)
+
+
+def test_pitch_mapping_a_major_base_octave_three() -> None:
+    tonic, mode = parse_key_name("A major")
+    assert mode == "major"
+    assert _midi_for("1", 0, tonic, 3) == 57  # A3
+    assert _midi_for("3", 0, tonic, 3) == 61  # C#4
+    assert _midi_for("5", 0, tonic, 3) == 64  # E4
+    assert _midi_for("1", 1, tonic, 3) == 69  # A4
+    assert _midi_for("1", 2, tonic, 3) == 81  # A5
+    assert _midi_for("1", -1, tonic, 3) == 45  # A2
+
+
+def test_parser_builds_valid_score_with_dash_and_fill() -> None:
+    digits = [
+        _digit(60, "5", dashes=2),  # 5 - - : 3 beats
+        _digit(130, "1"),  # 1 : 1 beat
+        _digit(300, "6"),  # bare final note, padded to 4 beats
+    ]
+    layout = _layout(digits, [_bar(50), _bar(250), _bar(450)])
+    parsed = JianpuParser(
+        key="A major", tempo=80, base_octave=3, title="test"
+    ).parse(layout)
+
+    score = parsed.score
+    assert len(score.measures) == 2
+    assert len(score.notes) == 3
+    assert score.key == "A major"
+    assert score.total_beats == pytest.approx(8.0)
+    assert [note.pitch for note in score.notes] == [64, 57, 66]
+    assert [note.duration for note in score.notes] == [3.0, 1.0, 4.0]
+    assert score.measures[0].notes[0].start_beat == pytest.approx(0.0)
+    assert score.measures[1].notes[0].start_beat == pytest.approx(4.0)
+    assert any("extending" in warning for warning in parsed.warnings)
+    score.validate()
+
+
+def test_high_and_low_octave_dots() -> None:
+    digits = [
+        _digit(60, "1", high_dots=2),  # A5
+        _digit(120, "5", low_dots=1),  # E3
+        _digit(180, "0"),  # rest
+        _digit(240, "3", high_dots=1),  # C#5
+    ]
+    layout = _layout(digits, [_bar(50), _bar(450)])
+    parsed = JianpuParser(key="A major", base_octave=3).parse(layout)
+    assert [note.pitch for note in parsed.score.notes] == [81, 52, 73]
+    assert len(parsed.score.rests) == 1
+    assert parsed.score.measures[0].notes[0].start_beat == pytest.approx(0.0)
+
+
+def test_parser_clips_overfull_bar() -> None:
+    digits = [
+        _digit(60, "5", underlines=1),
+        _digit(90, "5", underlines=1),
+        _digit(120, "5", underlines=1),
+        _digit(150, "5", underlines=1),
+        _digit(180, "5", underlines=1),
+        _digit(210, "5", underlines=1),
+        _digit(240, "5", underlines=1),
+        _digit(270, "5", underlines=1),
+        _digit(300, "5", underlines=1),  # 9 eighths = 4.5 beats
+    ]
+    layout = _layout(digits, [_bar(50), _bar(450)])
+    parsed = JianpuParser(key="A major", base_octave=3).parse(layout)
+    assert len(parsed.score.notes) == 8
+    assert parsed.score.total_beats == pytest.approx(4.0)
+    assert any("clipping" in warning for warning in parsed.warnings)
+
+
+def test_header_parser_reads_key_time_and_tempo() -> None:
+    header = _parse_header_text("标题\n1=A 4/4\nJ=80")
+    assert header.key == "A major"
+    assert str(header.time_signature) == "4/4"
+    assert header.tempo == 80
+    assert header.title == "标题"
+
+
+def test_header_parser_defaults_with_warnings() -> None:
+    header = _parse_header_text("")
+    assert header.key == "C major"
+    assert str(header.time_signature) == "4/4"
+    assert header.tempo == 80
+    assert len(header.warnings) == 3
+
+
+def test_spans_include_leading_measure() -> None:
+    system = _System(
+        barlines=[_bar(249), _bar(449)],
+        digits=[_digit(60, "5"), _digit(120, "1")],
+        dots=[],
+        lines=[],
+        cy=110,
+        bar_height=70,
+        width=500,
+    )
+    spans = system.spans
+    assert spans[0] == _BarSpan(1, 0.0, 250.0)
+    assert len(spans) == 2
+
+
+@pytest.mark.skipif(
+    not os.environ.get("JIANPU_REFERENCE_IMAGE"),
+    reason="set JIANPU_REFERENCE_IMAGE to the hand-checked jianpu photo",
+)
+def test_reference_image_end_to_end() -> None:
+    from backend.omr.jianpu_recognition import recognize_jianpu
+
+    path = Path(os.environ["JIANPU_REFERENCE_IMAGE"])
+    result = recognize_jianpu(path)
+    assert result.song_score is not None
+    score = result.song_score
+    assert score.key == "A major"
+    assert len(score.measures) == 42
+    assert len(score.notes) == 162
+    assert score.notes[0].pitch == 64  # 5 in A major, base octave 3
+    assert score.notes[1].pitch == 69  # i (high 1)
+    # The 4/6 hole-count correction fixes the last note of line 4 m3 (6, not 4).
+    assert score.measures[20].notes[-1].pitch == 66
+
+
+def test_recognition_kind_contract() -> None:
+    assert RecognitionStartRequest().kind == "staff"
+    assert RecognitionStartRequest(kind="jianpu").kind == "jianpu"
+    with pytest.raises(ValidationError):
+        RecognitionStartRequest(kind="omr")
+
+
+def test_hole_count_resolves_four_six_confusion() -> None:
+    assert _correct_label("4", 0.85, notch=0, holes=2) == "6"
+    assert _correct_label("4", 1.0, notch=0, holes=1) == "4"
+    assert _correct_label("8", 0.99, notch=0, holes=2) == "6"
+    assert _correct_label("8", 0.77, notch=4, holes=2) == "3"

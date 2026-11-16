@@ -664,3 +664,51 @@ OMR 相关用例在本机实际执行（不是 skip）：`test_omr.py` 5 例 +
 
 - OSMD 在浏览器中的实际视觉结果仍需人工确认（本会话无交互式浏览器）。
 - 力度、发音法、踏板、歌词、排版不进入导出；以 MIDI/WAV 与原始 OMR MusicXML 为准。
+
+
+## M6.2 简谱识别（2026-11-17）
+
+执行环境：macOS 26.5 arm64，conda `midi`（Python 3.11.18），OpenCV 5.0.0.93，
+RapidOCR 1.4.4 / onnxruntime 1.32.0，FluidSynth 2.6.2。
+
+### 自动化
+
+```bash
+python tools/check.py
+# ruff=ok, compileall=ok, pytest=ok
+# 270 tests collected, 1 skipped（简谱真实图测试默认跳过）
+```
+
+`backend/tests/test_jianpu.py` 覆盖：时值（四分/附点/八分/十六分/延音）、A 大调
+音高映射（base 3）、延音线与末小节补齐、八度点（±2）、休止、超拍裁剪、头部解析、
+缺失开头小节线；`JIANPU_REFERENCE_IMAGE=...` 时额外验证 42 小节/162 音符/首音 64,69。
+
+### 参考图端到端
+
+```bash
+PYTHONPATH=storage/worktmp/pylibs python -m backend.cli.main \
+  --jianpu storage/worktmp/jianpu/ref.jpg --pattern arpeggio --base-octave 3 --json
+```
+
+| 项目 | 实际结果 |
+| --- | --- |
+| 识别状态 | ok，engine=rule_based_jianpu，42 小节，162 音符 |
+| 调性/拍号/速度 | A major / 4/4 / 80 BPM |
+| 伴奏 | 50 小节（4+42+4），446 MIDI 音符 |
+| MIDI | storage/midi/jianpu-980c1b9e2b-arpeggio.mid |
+| WAV | 152.841 s，44.1 kHz，立体声，峰值 0.890，RMS 0.1416，削波 0 |
+| 字符纠错 | 第 4 行第 3 小节末尾 `6`→`4` 已由闭孔数量特征修正 |
+| 警告 | 头部漏识别 `4/4`；第 24、42 小节末音补齐到 4 拍 |
+
+### API / 工作台
+
+`POST /api/v1/songs/{id}/recognitions` 携带 `{"kind":"jianpu"}` 时：
+- `engine=rule_based_jianpu`，`mxl_asset_id=null`；
+- 生成 revision（`source="omr"`，162 音符），grade A，状态 completed；
+- 工作台可选择“简谱（数字谱图片）”，后续校对/和弦/伴奏流程与五线谱一致。
+
+### 结论
+
+简谱链路已能真实跑通，但不是“免校对”：参考图中的 4/6 混淆已修正，但拍号/八度基准
+需要人工确认。验收时应以 `docs/jianpu.md` 的逐行人工核对结果为准，不能只看 MIDI/WAV
+是否生成。

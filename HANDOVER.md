@@ -20,7 +20,7 @@
 | 文档 | `README.md`、`AGENTS.md`、`docs/`（架构、数据模型、API、测试报告、开发日志、OMR、Web 工作台设计） |
 | Git 历史 | 完整 `.git/`，包含阶段一至阶段五的提交 |
 | 钢琴 SoundFont | `assets/soundfonts/FluidR3Mono_GM.sf3`（MIT，23.7 MB，未纳入 Git） |
-| 自动化测试 | `backend/tests/`，当前共 228 个用例 |
+| 自动化测试 | `backend/tests/`，当前共 270 个用例 |
 
 **不包含（刻意排除）**
 
@@ -63,7 +63,7 @@ bash scripts/setup-macos.sh       # 建 .venv、装 Python 依赖、npm ci + 前
 
 ```bash
 source .venv/bin/activate
-python tools/check.py             # ruff + compileall + pytest，期望 228 passed 或 OMR 用例 skip
+python tools/check.py             # ruff + compileall + pytest，期望 270 passed（简谱真实图测试默认 skip）
 python tools/check.py --render    # 额外渲染一条 48 秒 MIDI -> WAV
 ```
 
@@ -82,7 +82,7 @@ API 文档：`http://127.0.0.1:8000/docs`（FastAPI 自动生成），健康检�
 
 | 检查 | 期望 |
 | --- | --- |
-| `python tools/check.py` | `ruff=ok, compileall=ok, pytest=ok`，228 passed（未装 Audiveris 时 5 个 OMR 用例 skip） |
+| `python tools/check.py` | `ruff=ok, compileall=ok, pytest=ok`，270 passed（未装 Audiveris 时 OMR 用例 skip） |
 | `python tools/check.py --render` | 追加 `render=ok`；`storage/audio/poc-arpeggio-C-80bpm.wav` 约 50.887 s、44.1 kHz、峰值 0.89、RMS 0.152 |
 | `curl -s localhost:8000/api/v1/health` | `{"status":"ok","schema_version":1}` |
 | 打开 `/app/` | 三栏工作台：原图 / OSMD 乐谱 / 质量与修正；页面可直接上传图片 |
@@ -118,7 +118,7 @@ ai-piano/
 │   ├── storage/               SQLite schema、SongScore codec
 │   ├── services/              assets / recognition_service / score_edit / chord_service
 │   ├── cli/                   命令行入口
-│   └── tests/                 228 个用例 + fixtures（musicxml / score_images / chords）
+│   └── tests/                 270 个用例 + fixtures（musicxml / score_images / chords）
 ├── frontend/                  React + TS + Vite + OSMD + Tone.js
 │   ├── src/                   App / Playback / api / styles
 │   └── dist/                  预构建产物，FastAPI 挂载到 /app/
@@ -442,7 +442,7 @@ feat: add M5.5 browser playback with tempo, loop and export controls
 
 ## 14. 交接检查表
 
-- [ ] `python tools/check.py --render` 通过（228 passed 或含 skip）
+- [ ] `python tools/check.py --render` 通过（270 passed，1 个真实图测试默认 skip）
 - [ ] `/api/v1/health` 返回 `schema_version: 1`
 - [ ] `/app/` 可打开，上传一张 `backend/tests/fixtures/score_images/c_major_basic-p1.png` 能完成识别
 - [ ] 识别结果 grade B、`manual_review_required=true`、可见 `measure_duration` 问题
@@ -487,7 +487,7 @@ feat: add M5.5 browser playback with tempo, loop and export controls
 
 已验证：
 
-- `python tools/check.py` → ruff=ok、compileall=ok、pytest=ok，**228 passed**（OMR 用例真实执行，不 skip）。
+- `python tools/check.py` → ruff=ok、compileall=ok、pytest=ok，**270 passed**（OMR 用例真实执行；简谱真实图测试默认 skip，设置 `JIANPU_REFERENCE_IMAGE` 后执行）。
 - `python -m backend.cli.main --pattern arpeggio --json` → WAV 50.881 s、44.1 kHz、峰值 0.890、RMS 0.1520。
 - `/api/v1/health` → `{"status":"ok","schema_version":1}`，`/app/` 与 `/docs` 均 200。
 - `npm ci && npm run build` → 与提交的 `dist/` 相同的产物哈希。
@@ -496,3 +496,17 @@ feat: add M5.5 browser playback with tempo, loop and export controls
 `test_api_m5_recognition.py` 在缺少 Audiveris 时 skip。
 
 仍未由工程代理确认：浏览器内的真实播放听感与 OSMD 视觉结果。
+
+### M6.2 简谱识别（2026-11-17）
+
+- 新增 `backend/omr/jianpu_recognition.py`：OpenCV 连通域/小节线版面分析 → RapidOCR
+  数字标签 → 3/6 左边缘凹口纠错 → 确定性时值/音高解析 → `SongScore`。
+- 新增 `generate_from_jianpu`、CLI `--jianpu/--base-octave`；API
+  `POST /songs/{id}/recognitions` 支持 `{"kind":"jianpu"}`；工作台上传区可选择
+  “五线谱 / 简谱（数字谱图片）”。
+- 参考图（1224×2720，`1=A`/`4/4`/80 BPM）实测：42 小节、162 音符、A major；
+  4 小节前奏 + 42 小节主体 + 4 小节尾奏，MIDI 446 音符，WAV 152.841 s、峰值 0.890。
+  第 4 行 m3 末尾 `6` 曾被 OCR 读成 `4`，已用 4/6 闭孔数量特征修正；162 个音级逐行核对。
+- 依赖新增 `opencv-python-headless 5.0.0.93`、`Pillow 13.0.0`、
+  `rapidocr-onnxruntime 1.4.4`、`onnxruntime 1.32.0`；RapidOCR 模型随包离线运行。
+- 文档：`docs/jianpu.md`；测试 `backend/tests/test_jianpu.py`（9 个常规用例 + 1 个真实图 opt-in）。

@@ -10,6 +10,7 @@ from pathlib import Path
 from backend.evaluation.recognition_validator import assess_recognition
 from backend.music.pipeline import _extend_incomplete_final_bar
 from backend.omr.audiveris_engine import AudiverisError, audiveris_version
+from backend.omr.jianpu_recognition import recognize_jianpu
 from backend.omr.recognition import RecognitionStatus, recognize_score
 from backend.storage.db import Store, connect
 
@@ -39,6 +40,7 @@ def start_recognition(
     song_id: str,
     *,
     asset_id: str | None = None,
+    kind: str = "staff",
     db_path: str,
     work_dir: str | Path | None = None,
 ) -> dict:
@@ -51,13 +53,19 @@ def start_recognition(
         raise RecognitionStartError("no uploaded image/PDF is available for this song")
     if asset["song_id"] != song_id:
         raise RecognitionStartError("asset does not belong to this song")
+    if kind not in {"staff", "jianpu"}:
+        raise RecognitionStartError(f"unsupported recognition kind: {kind}")
 
-    job = store.create_job(song_id, "recognize", {"asset_id": asset["id"]})
+    engine = "rule_based_jianpu" if kind == "jianpu" else "audiveris"
+    version = "0.1.0" if kind == "jianpu" else _engine_version()
+    job = store.create_job(
+        song_id, "recognize", {"asset_id": asset["id"], "kind": kind}
+    )
     run = store.create_recognition_run(
         song_id,
         asset["id"],
-        engine="audiveris",
-        engine_version=_engine_version(),
+        engine=engine,
+        engine_version=version,
         job_id=job["id"],
     )
     store.set_song_status(song_id, "queued")
@@ -70,6 +78,7 @@ def start_recognition(
         song_id,
         asset["path"],
         str(work),
+        kind,
     )
     return run
 
@@ -92,6 +101,7 @@ def _run_recognition(
     song_id: str,
     image_path: str,
     work_dir: str,
+    kind: str = "staff",
 ) -> None:
     """Worker body; runs in the single recognition thread."""
     store = Store(connect(db_path))
@@ -100,7 +110,11 @@ def _run_recognition(
         store.update_recognition_run(run_id, status="processing", started_at=_now())
         store.set_song_status(song_id, "processing")
 
-        result = recognize_score(image_path, work_dir=work_dir)
+        result = (
+            recognize_jianpu(image_path, work_dir=work_dir)
+            if kind == "jianpu"
+            else recognize_score(image_path, work_dir=work_dir)
+        )
         assessment = assess_recognition(result)
 
         mxl_asset_id = None

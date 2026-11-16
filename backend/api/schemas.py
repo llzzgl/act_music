@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -75,6 +75,7 @@ class AssetOut(BaseModel):
 
 class RecognitionStartRequest(BaseModel):
     asset_id: str | None = None
+    kind: Literal["staff", "jianpu"] = "staff"
 
 
 class RecognitionOut(BaseModel):
