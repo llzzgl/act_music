@@ -631,7 +631,7 @@ P0/P1 的和弦模型只处理“单一调性 + 调内和弦”。真实乐谱�
 - 集成：`generate_from_jianpu`、CLI `--jianpu/--base-octave`、API `kind="jianpu"`、
   工作台识别类型选择；识别结果写入 revision（`source="omr"`），可继续人工校对。
 - 参考图实测：42 小节 / 162 音符 / A major / 4/4 / 80 BPM；伴奏 50 小节、446 MIDI
-  音符、WAV 152.841 s、峰值 0.890、RMS 0.1416。4/6 闭孔数量特征修正了第 4 行 m3 末尾 6→4 的 OCR 错误。
+  音符、WAV 152.841 s、峰值 0.890、RMS 0.1416。4/6 闭孔数量特征修正了第 4 行 m3 末尾“6 被读成 4”的 OCR 错误。
 - 测试：`backend/tests/test_jianpu.py` 10 个常规用例 + 1 个真实图 opt-in；全套 270 个测试通过，ruff/compileall 通过。
 - 依赖：opencv-python-headless 5.0.0.93、Pillow 13.0.0、rapidocr-onnxruntime 1.4.4、
   onnxruntime 1.32.0。

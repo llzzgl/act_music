@@ -697,7 +697,7 @@ PYTHONPATH=storage/worktmp/pylibs python -m backend.cli.main \
 | 伴奏 | 50 小节（4+42+4），446 MIDI 音符 |
 | MIDI | storage/midi/jianpu-980c1b9e2b-arpeggio.mid |
 | WAV | 152.841 s，44.1 kHz，立体声，峰值 0.890，RMS 0.1416，削波 0 |
-| 字符纠错 | 第 4 行第 3 小节末尾 `6`→`4` 已由闭孔数量特征修正 |
+| 字符纠错 | 第 4 行第 3 小节末尾 `6` 曾被读成 `4`，已由闭孔数量特征修正 |
 | 警告 | 头部漏识别 `4/4`；第 24、42 小节末音补齐到 4 拍 |
 
 ### API / 工作台
