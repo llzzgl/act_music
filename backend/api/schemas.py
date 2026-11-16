@@ -138,6 +138,7 @@ class ChordEditRequest(BaseModel):
     root_pc: int | None = Field(default=None, ge=0, le=11)
     quality: str | None = None
     inversion: int = Field(default=0, ge=0, le=3)
+    symbol: str | None = Field(default=None, max_length=24)
 
 
 class ChordSplitRequest(BaseModel):
@@ -150,6 +151,8 @@ class ArrangeRequest(BaseModel):
     tempo: float | None = Field(default=None, gt=0, le=300)
     intro_bars: int = Field(default=4, ge=0, le=16)
     outro_bars: int = Field(default=4, ge=0, le=16)
+    body_repeats: int = Field(default=1, ge=1, le=8)
+    song_sections: bool = False
     render_audio: bool = True
 
 

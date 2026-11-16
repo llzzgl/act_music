@@ -25,6 +25,7 @@ from typing import Any, Protocol
 
 import numpy as np
 
+from backend.models.chord_event import ChordEvent, ChordSource
 from backend.models.song_score import (
     VOICE_RIGHT,
     ArrangementConfig,
@@ -40,7 +41,12 @@ from backend.models.song_score import (
     TimeSignatureEvent,
     with_measure_notes,
 )
-from backend.music.theory import key_fifths, parse_key_name
+from backend.music.theory import (
+    key_fifths,
+    parse_chord_symbol,
+    parse_key_name,
+    pitch_class,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -364,14 +370,58 @@ class RapidOCRDigitReader:
         cleaned = re.sub(r"[^0-9A-Za-z]", "", str(text))
         return cleaned, float(score)
 
+    def read_text(self, image_bgr: np.ndarray) -> tuple[str, float]:
+        """Recognition-only OCR for one tightly cropped chord label."""
+        import cv2
+
+        image = cv2.resize(
+            image_bgr,
+            None,
+            fx=self._scale,
+            fy=self._scale,
+            interpolation=cv2.INTER_CUBIC,
+        )
+        image = cv2.copyMakeBorder(
+            image,
+            self._padding,
+            self._padding,
+            self._padding,
+            self._padding,
+            cv2.BORDER_CONSTANT,
+            value=(255, 255, 255),
+        )
+        result = self._engine(
+            image,
+            use_det=False,
+            use_cls=False,
+            use_rec=True,
+        )
+        items = result[0] if isinstance(result, tuple) else result
+        if not items:
+            return "", 0.0
+        first = items[0]
+        if len(first) >= 3:
+            return str(first[1]).strip(), float(first[2])
+        return str(first[0]).strip(), float(first[1])
+
     def read_lines(self, image_bgr: np.ndarray) -> list[tuple[str, float]]:
         """Run full OCR (detection + recognition) and return text lines."""
+        return [(text, score) for text, score, _box in self.read_line_boxes(image_bgr)]
+
+    def read_line_boxes(
+        self, image_bgr: np.ndarray
+    ) -> list[tuple[str, float, tuple[float, float, float, float]]]:
+        """Run full OCR and return ``(text, score, (x0, y0, x1, y1))`` records."""
         result = self._engine(image_bgr)
         items = result[0] if isinstance(result, tuple) else result
-        lines: list[tuple[str, float]] = []
+        lines: list[tuple[str, float, tuple[float, float, float, float]]] = []
         for item in items or []:
-            if len(item) >= 3:
-                lines.append((str(item[1]).strip(), float(item[2])))
+            if len(item) < 3:
+                continue
+            box, text, score = item[0], str(item[1]).strip(), float(item[2])
+            xs = [float(point[0]) for point in box]
+            ys = [float(point[1]) for point in box]
+            lines.append((text, score, (min(xs), min(ys), max(xs), max(ys))))
         return lines
 
 
@@ -632,6 +682,394 @@ def _midi_for(label: str, octave: int, tonic_pc: int, base_octave: int) -> int:
         + MAJOR_STEPS[degree - 1]
         + 12 * octave
     )
+
+
+# ---------------------------------------------------------------------------
+# Printed chord symbols above the notation
+
+
+@dataclass(frozen=True)
+class PrintedChord:
+    """One chord label read from the printed chord row."""
+
+    bar_number: int
+    start_beat: float
+    duration: float
+    symbol: str
+    root_pc: int
+    quality: str
+    bass_pc: int | None
+    inversion: int
+    confidence: float | None
+    raw_text: str
+
+
+_CHORD_TOKEN_RE = re.compile(
+    r"([A-Ga-g])([#b]?)(maj7|m7b5|m7|sus2|sus4|dim|aug|m|7|)"
+    r"(?:/([A-Ga-g])([#b]?))?"
+)
+
+
+def _chord_plausibility(
+    symbol: str, *, tonic_pc: int, key_pcs: set[int]
+) -> float:
+    """Small key-aware bonus used to pick between OCR readings of one label."""
+    try:
+        spec, _bass, _inv = parse_chord_symbol(symbol)
+    except ValueError:
+        return -0.20
+    if spec.root_pc not in key_pcs:
+        return -0.10
+    relative = (spec.root_pc - tonic_pc) % 12
+    quality = spec.quality
+    if relative in (0, 5, 7):  # I, IV, V
+        return 0.08 if quality in ("maj", "") else -0.05
+    if relative in (2, 4, 9):  # ii, iii, vi
+        return 0.08 if quality in ("m", "min") else -0.05
+    if relative == 11:  # vii
+        return 0.08 if quality == "dim" else -0.05
+    return 0.02
+
+
+def _normalize_chord_text(text: str) -> str:
+    """Normalise common OCR errors in a chord label."""
+    value = text.strip().replace("♯", "#").replace("♭", "b").replace("＃", "#")
+    value = value.replace("Ｌ", "/").replace("L", "/")
+    value = re.sub(r"\s+", "", value)
+    # A trailing letter after a slash bass is usually a misread sharp (E/GA).
+    value = re.sub(r"/([A-G])[AaIi]$", r"/\1#", value)
+    # OCR often reads a superscript sharp as h/f/d/t/4/* (Cfm, Ctm, F4m).
+    value = re.sub(r"([A-G])[hHfFdDtT4*](?=$|[m/0-9])", r"\1#", value)
+    value = re.sub(r"[^A-Za-z0-9#/]", "", value)
+    if value and value[0].islower():
+        value = value[0].upper() + value[1:]
+    return value
+
+
+def _chord_tokens(text: str) -> list[str]:
+    """Split OCR text into chord tokens (handles merged labels like CmF#m)."""
+    value = _normalize_chord_text(text)
+    return [match.group(0) for match in _CHORD_TOKEN_RE.finditer(value)]
+
+
+def _fix_chord_key(token: str, key_pcs: set[int]) -> str:
+    """Add an omitted sharp when the natural root is outside the song key."""
+    match = _CHORD_TOKEN_RE.fullmatch(token)
+    if not match:
+        return token
+    letter, accidental, suffix, bass_letter, bass_accidental = match.groups()
+
+    def _root(name: str, acc: str) -> tuple[str, str]:
+        if acc:
+            return name, acc
+        pc = pitch_class(name)
+        sharp = (pc + 1) % 12
+        if pc not in key_pcs and sharp in key_pcs:
+            return name, "#"
+        return name, acc
+
+    letter, accidental = _root(letter.upper(), accidental or "")
+    bass = ""
+    if bass_letter:
+        bass_letter, bass_accidental = _root(
+            bass_letter.upper(), bass_accidental or ""
+        )
+        bass = f"/{bass_letter}{bass_accidental}"
+    return f"{letter}{accidental}{suffix}{bass}"
+
+
+def _bar_for_x(spans: Sequence[_BarSpan], x: float) -> _BarSpan:
+    """Bar containing x; a label on a barline belongs to the next bar."""
+    for span in spans[:-1]:
+        if x < span.x0 + (span.x1 - span.x0) * 0.94:
+            return span
+    return spans[-1]
+
+
+def extract_printed_chords(
+    layout: JianpuLayout,
+    *,
+    key: str,
+    bar_beats: float,
+    reader: Any,
+) -> tuple[list[PrintedChord], list[str]]:
+    """Read chord symbols above every system and map them to bars."""
+    if not hasattr(reader, "read_line_boxes"):
+        return [], []
+    import cv2
+
+    tonic_pc, _mode = parse_key_name(key)
+    key_pcs = {(tonic_pc + step) % 12 for step in MAJOR_STEPS}
+    warnings: list[str] = []
+    raw: list[tuple[int, float, str, float, bool, str]] = []
+    bar_spans: dict[int, tuple[float, float, float, float]] = {}
+    system_first_bars: set[int] = set()
+    bar_offset = 0
+    for system in layout.systems:
+        spans = system.spans
+        if not spans or not system.digits:
+            bar_offset += len(spans)
+            continue
+        digit_top = min(digit.y for digit in system.digits)
+        bar_h = system.bar_height
+        y0 = max(0, int(digit_top - 1.55 * bar_h))
+        y1 = min(layout.image.shape[0], int(digit_top - 0.18 * bar_h))
+        if y1 <= y0:
+            bar_offset += len(spans)
+            continue
+        for span in spans:
+            bar_spans[bar_offset + span.bar_number] = (span.x0, span.x1, y0, y1)
+        system_first_bars.add(bar_offset + spans[0].bar_number)
+
+        for scale, top, bottom in (
+            (1, 1.55, 0.18),
+            (2, 1.55, 0.18),
+            (1, 2.20, 0.10),
+        ):
+            pass_y0 = max(0, int(digit_top - top * bar_h))
+            pass_y1 = min(
+                layout.image.shape[0], int(digit_top - bottom * bar_h)
+            )
+            crop = layout.image[pass_y0:pass_y1]
+            if scale == 2:
+                crop = cv2.resize(
+                    crop, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC
+                )
+            try:
+                items = reader.read_line_boxes(crop)
+            except Exception as exc:  # noqa: BLE001 - OCR failure must not lose notes
+                warnings.append(
+                    f"printed chord OCR failed for system at "
+                    f"y={system.cy:.0f}: {exc}"
+                )
+                break
+            for text, confidence, box in items:
+                x0, _box_y0, x1, _box_y1 = box
+                tokens = _chord_tokens(text)
+                if not tokens:
+                    continue
+                merged = len(tokens) > 1
+                for index, token in enumerate(tokens):
+                    fixed = _fix_chord_key(token, key_pcs)
+                    try:
+                        spec, bass_pc, inversion = parse_chord_symbol(fixed)
+                    except ValueError:
+                        continue
+                    x = (x0 + (index + 0.5) * (x1 - x0) / len(tokens)) / scale
+                    span = _bar_for_x(spans, x)
+                    bar = bar_offset + span.bar_number
+                    raw.append(
+                        (bar, x, spec.symbol, float(confidence), merged, fixed)
+                    )
+        bar_offset += len(spans)
+
+    # Collapse the 1x/2x passes (and the two halves of a merged label) by x.
+    groups: list[dict[str, Any]] = []
+    for bar, x, symbol, confidence, merged, raw_text in sorted(
+        raw, key=lambda item: (item[0], item[1])
+    ):
+        for group in groups:
+            if group["bar"] == bar and abs(group["x"] - x) <= 9.0:
+                group["members"].append(
+                    (x, symbol, confidence, merged, raw_text)
+                )
+                group["x"] = (group["x"] + x) / 2
+                break
+        else:
+            groups.append(
+                {
+                    "bar": bar,
+                    "x": x,
+                    "members": [(x, symbol, confidence, merged, raw_text)],
+                }
+            )
+
+    by_bar: dict[int, list[tuple[float, str, float, str]]] = {}
+    for group in groups:
+        def _rank(member: tuple[float, str, float, bool, str]) -> float:
+            _x, symbol, confidence, _merged, _raw = member
+            return confidence + _chord_plausibility(
+                symbol, tonic_pc=tonic_pc, key_pcs=key_pcs
+            )
+
+        x, symbol, confidence, _merged, raw_text = max(
+            group["members"], key=_rank
+        )
+        by_bar.setdefault(group["bar"], []).append(
+            (x, symbol, confidence, raw_text)
+        )
+
+    # A system's first bar occasionally has its label printed low/close to the
+    # octave dots, where detection misses it.  The following bar's harmony is
+    # usually the best printable guess; mark it low-confidence for review.
+    for bar in sorted(system_first_bars):
+        if by_bar.get(bar) or not by_bar.get(bar + 1):
+            continue
+        _x, symbol, _conf, raw_text = by_bar[bar + 1][0]
+        x0, _x1, _y0, _y1 = bar_spans[bar]
+        by_bar[bar] = [(x0 + 12.0, symbol, 0.50, raw_text)]
+        warnings.append(
+            f"bar {bar}: printed chord missing; copied {symbol} from the next bar"
+        )
+
+    # If detection missed a lone label (common for a bare "A"), retry that bar
+    # with recognition-only OCR.  It is slower, but only runs for gaps.
+    for bar in range(1, max(bar_spans, default=0) + 1):
+        if by_bar.get(bar):
+            continue
+        bounds = bar_spans.get(bar)
+        if bounds is None:
+            continue
+        x0, x1, y0, y1 = bounds
+        crop = layout.image[y0:y1, max(0, int(x0) + 2) : int(x1) - 2]
+        if crop.size == 0 or not hasattr(reader, "read_text"):
+            continue
+        try:
+            text, confidence = reader.read_text(crop)
+        except Exception:  # noqa: BLE001
+            continue
+        tokens = _chord_tokens(text)
+        if len(tokens) != 1 or confidence < 0.45:
+            continue
+        fixed = _fix_chord_key(tokens[0], key_pcs)
+        try:
+            spec, _bass_pc, _inversion = parse_chord_symbol(fixed)
+        except ValueError:
+            continue
+        by_bar[bar] = [(x0 + (x1 - x0) / 2, spec.symbol, confidence, fixed)]
+        warnings.append(
+            f"bar {bar}: recovered printed chord {spec.symbol} with per-bar OCR"
+        )
+
+    chords: list[PrintedChord] = []
+    for bar in sorted(by_bar):
+        deduped: list[tuple[float, str, float, str]] = []
+        seen: set[str] = set()
+        for item in sorted(by_bar[bar], key=lambda entry: entry[0]):
+            if item[1] in seen:
+                continue
+            seen.add(item[1])
+            deduped.append(item)
+        items = deduped[:3]
+        count = len(items)
+        bar_start = (bar - 1) * bar_beats
+        for index, (_x, symbol, confidence, raw_text) in enumerate(items):
+            start = bar_start + index * (bar_beats / count)
+            spec, bass_pc, inversion = parse_chord_symbol(symbol)
+            chords.append(
+                PrintedChord(
+                    bar_number=bar,
+                    start_beat=start,
+                    duration=bar_beats / count,
+                    symbol=spec.symbol,
+                    root_pc=spec.root_pc,
+                    quality=spec.quality,
+                    bass_pc=bass_pc,
+                    inversion=inversion,
+                    confidence=confidence,
+                    raw_text=raw_text,
+                )
+            )
+            if confidence < 0.60:
+                warnings.append(
+                    f"bar {bar}: low-confidence printed chord {symbol} "
+                    f"({confidence:.2f})"
+                )
+    return chords, warnings
+
+
+def _apply_printed_chords(
+    score: SongScore,
+    printed: Sequence[PrintedChord],
+) -> tuple[SongScore, list[str], list[dict[str, Any]]]:
+    """Build a complete chord grid: printed labels, inferred where missing."""
+    from backend.music.chord_analysis import analyze_chords
+
+    inferred = analyze_chords(score)
+    bar_beats = score.time_signature.bar_beats
+    total_bars = len(score.measures)
+    warnings: list[str] = []
+    grid: list[dict[str, Any]] = []
+    events: list[ChordEvent] = []
+
+    def _inferred_at(beat: float) -> ChordEvent:
+        for event in inferred.events:
+            if event.start_beat - 1e-6 <= beat < event.end_beat - 1e-6:
+                return event
+        return inferred.events[-1]
+
+    by_bar: dict[int, list[PrintedChord]] = {}
+    for chord in printed:
+        if 1 <= chord.bar_number <= total_bars:
+            by_bar.setdefault(chord.bar_number, []).append(chord)
+
+    for bar in range(1, total_bars + 1):
+        start = (bar - 1) * bar_beats
+        items = sorted(by_bar.get(bar, []), key=lambda item: item.start_beat)
+        bar_events: list[ChordEvent] = []
+        if items:
+            cursor = start
+            for index, item in enumerate(items):
+                end = start + (index + 1) * bar_beats / len(items)
+                bar_events.append(
+                    ChordEvent(
+                        root_pc=item.root_pc,
+                        quality=item.quality,
+                        start_beat=cursor,
+                        duration=end - cursor,
+                        bass_pc=item.bass_pc,
+                        inversion=item.inversion,
+                        symbol=item.symbol,
+                        confidence=item.confidence,
+                        source=ChordSource.PRINTED,
+                    )
+                )
+                cursor = end
+        else:
+            fallback = _inferred_at(start)
+            bar_events.append(
+                ChordEvent(
+                    root_pc=fallback.root_pc,
+                    quality=fallback.quality,
+                    start_beat=start,
+                    duration=bar_beats,
+                    bass_pc=fallback.bass_pc,
+                    inversion=fallback.inversion,
+                    symbol=fallback.symbol,
+                    candidates=fallback.candidates,
+                    confidence=fallback.confidence,
+                    source=ChordSource.INFERRED,
+                )
+            )
+            warnings.append(
+                f"bar {bar}: printed chord missing; using inferred {fallback.symbol}"
+            )
+        events.extend(bar_events)
+        for event in bar_events:
+            grid.append(
+                {
+                    "bar": bar,
+                    "start_beat": event.start_beat,
+                    "duration": event.duration,
+                    "symbol": event.symbol,
+                    "root_pc": event.root_pc,
+                    "quality": event.quality,
+                    "bass_pc": event.bass_pc,
+                    "inversion": event.inversion,
+                    "source": event.source.value,
+                    "confidence": event.confidence,
+                }
+            )
+
+    metadata = {
+        **score.metadata,
+        "chord_grid": grid,
+        "chord_warnings": warnings,
+        "printed_chord_count": sum(1 for event in events if event.source is ChordSource.PRINTED),
+    }
+    updated = replace(score, chords=tuple(event.to_chord() for event in events), metadata=metadata)
+    updated.validate()
+    return updated, warnings, grid
 
 
 @dataclass
@@ -1006,15 +1444,34 @@ def recognize_jianpu(
     )
     parsed = parser.parse(layout)
     warnings = list(header.warnings) + list(parsed.warnings)
+    score = parsed.score
+    try:
+        printed, chord_warnings = extract_printed_chords(
+            layout,
+            key=header.key,
+            bar_beats=header.time_signature.bar_beats,
+            reader=ocr,
+        )
+        warnings.extend(chord_warnings)
+        if printed:
+            score, prefill_warnings, _grid = _apply_printed_chords(score, printed)
+            warnings.extend(prefill_warnings)
+            parsed.metadata["printed_chords"] = len(printed)
+            parsed.metadata["chord_fallbacks"] = len(prefill_warnings)
+            parsed.metadata["chord_source"] = "printed"
+    except Exception as exc:  # noqa: BLE001 - accompaniment still works without chords
+        warnings.append(f"printed chord extraction skipped: {exc}")
+
     statistics = {
         "parts": 1,
         "staves": ["P1:1"],
-        "measures": len(parsed.score.measures),
-        "notes": len(parsed.score.notes),
-        "rests": len(parsed.score.rests),
-        "duration_beats": parsed.score.total_beats,
+        "measures": len(score.measures),
+        "notes": len(score.notes),
+        "rests": len(score.rests),
+        "chords": len(score.chords),
+        "duration_beats": score.total_beats,
     }
-    status = RecognitionStatus.OK if parsed.score.notes else RecognitionStatus.FAILED
+    status = RecognitionStatus.OK if score.notes else RecognitionStatus.FAILED
     metadata = {
         **parsed.metadata,
         "header": {
@@ -1031,7 +1488,7 @@ def recognize_jianpu(
         source_type="jianpu",
         engine=JIANPU_ENGINE,
         engine_version=JIANPU_ENGINE_VERSION,
-        song_score=parsed.score,
+        song_score=score,
         mxl_path=None,
         prepared_images=(),
         warnings=tuple(warnings),

@@ -34,6 +34,7 @@ class ChordSource(str, Enum):
 
     INFERRED = "inferred"
     MUSICXML = "musicxml"
+    PRINTED = "printed"
     MANUAL = "manual"
 
 

@@ -95,6 +95,10 @@ MODE_SEVENTH_QUALITIES: dict[str, tuple[str | None, ...]] = {
 }
 
 _CHORD_RE = re.compile(r"^\s*([A-Ga-g])([#b]?)(maj7|m7b5|m7|sus2|sus4|dim|aug|m|7|)\s*$")
+_CHORD_SYMBOL_RE = re.compile(
+    r"^\s*([A-Ga-g])([#b]?)(maj7|m7b5|m7|sus2|sus4|dim|aug|m|7|)"
+    r"(?:\s*/\s*([A-Ga-g])([#b]?))?\s*$"
+)
 
 _SUFFIX_TO_QUALITY: dict[str, str] = {
     "": "maj",
@@ -177,6 +181,51 @@ def parse_chord(symbol: str) -> ChordSpec:
     quality = _SUFFIX_TO_QUALITY[suffix]
     root_pc = pitch_class(name)
     return ChordSpec(root_pc=root_pc, quality=quality, symbol=chord_symbol(root_pc, quality))
+
+
+def parse_chord_symbol(symbol: str) -> tuple[ChordSpec, int | None, int]:
+    """Parse a chord symbol, including slash-bass notation.
+
+    Returns ``(spec, bass_pc, inversion)``.  ``bass_pc`` is ``None`` for root
+    position; a slash bass that is not a chord tone (e.g. ``E/A``) keeps
+    ``inversion=0`` while still recording the requested bass pitch class.  The
+    spec's ``symbol`` is the display form, preserving a non-chord slash bass.
+    """
+    match = _CHORD_SYMBOL_RE.match(symbol)
+    if not match:
+        raise ValueError(
+            f"invalid chord symbol {symbol!r}; examples: C, Am, F, G7, D/A, E/G#"
+        )
+    letter, accidental, suffix, bass_letter, bass_accidental = match.groups()
+    root_pc = pitch_class(letter.upper() + accidental)
+    quality = _SUFFIX_TO_QUALITY[suffix]
+    if not bass_letter:
+        return ChordSpec(root_pc=root_pc, quality=quality, symbol=chord_symbol(root_pc, quality)), None, 0
+
+    bass_pc = pitch_class(bass_letter.upper() + (bass_accidental or ""))
+    intervals = CHORD_INTERVALS[quality]
+    relative = (bass_pc - root_pc) % 12
+    if relative in intervals:
+        inversion = intervals.index(relative)
+        return (
+            ChordSpec(
+                root_pc=root_pc,
+                quality=quality,
+                symbol=chord_symbol(root_pc, quality, inversion),
+            ),
+            bass_pc,
+            inversion,
+        )
+    base = chord_symbol(root_pc, quality)
+    return (
+        ChordSpec(
+            root_pc=root_pc,
+            quality=quality,
+            symbol=f"{base}/{PITCH_CLASS_NAMES[bass_pc]}",
+        ),
+        bass_pc,
+        0,
+    )
 
 
 def chord_bass_pc(root_pc: int, quality: str, inversion: int = 0) -> int:

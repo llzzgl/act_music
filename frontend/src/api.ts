@@ -212,7 +212,7 @@ export async function getChords(songId: string): Promise<ChordDoc> {
 export async function patchChord(
   songId: string,
   index: number,
-  body: { root_pc?: number; quality?: string; inversion?: number },
+  body: { root_pc?: number; quality?: string; inversion?: number; symbol?: string },
 ): Promise<ChordDoc> {
   return request<ChordDoc>(`/songs/${songId}/chords/${index}`, {
     method: "PATCH",
@@ -235,7 +235,15 @@ export async function restoreChords(songId: string): Promise<ChordDoc> {
 
 export async function createArrangement(
   songId: string,
-  body: { pattern: string; tempo: number | null; intro_bars: number; outro_bars: number; render_audio: boolean },
+  body: {
+    pattern: string;
+    tempo: number | null;
+    intro_bars: number;
+    outro_bars: number;
+    body_repeats: number;
+    song_sections: boolean;
+    render_audio: boolean;
+  },
 ): Promise<Arrangement> {
   return request<Arrangement>(`/songs/${songId}/arrangements`, {
     method: "POST",

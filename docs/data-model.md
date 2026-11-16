@@ -224,8 +224,8 @@ ChordAnalysis(key_signature, tonal_center, events, warnings=(), key_segments=())
 ArrangementVersion(version, chords_digest, midi_path, wav_path=None, created_at="")
 ```
 
-- `ChordSource ∈ {inferred, musicxml, manual}`；`manual_edited(**changes)` 会把 `source`
-  置为 `manual` 并锁定，自动分析不得覆盖锁定事件。
+- `ChordSource ∈ {inferred, musicxml, printed, manual}`；`printed` 表示简谱谱面上 OCR 的
+  和弦，`manual_edited(**changes)` 会把 `source` 置为 `manual` 并锁定，自动分析不得覆盖锁定事件。
 - `candidates` 是 Top-K 候选，`score` 是启发式评分，`confidence` 默认 `None`；
   任何界面都不能把评分显示为概率。
 - `ChordAnalysis.to_chords()` 产出编曲器使用的 `Chord`；`chord_digest(events)` 对
@@ -233,6 +233,8 @@ ArrangementVersion(version, chords_digest, midi_path, wav_path=None, created_at=
 - 候选包含三和弦与 `maj7`/`min7`/`dom7`/`m7b5`，以及 `sus2`/`sus4`/`aug`（和声小调 III+、vii°7 暂不支持）。
 - 和弦事件带 `bass_pc` / `inversion`；推断器在大调、自然小调、和声小调内评分，
   每个 root/quality 取低音证据支持的最佳转位，`symbol` 用斜杠形式（如 `C/E`）。
+- 简谱识别可把按小节对齐的谱面和弦网格写入 `SongScore.metadata["chord_grid"]`，
+  每项含 `symbol/root_pc/quality/bass_pc/inversion/source/confidence`，供和弦编辑器预填。
 - `ChordAnalysis.digest` 等于 `chord_digest(events)`；`backend/music/chord_editing.py`
   提供 `manual_edit` / `set_inversion` / `lock_event` / `unlock_event` /
   `restore_auto` / `merge_preserving_locks` / `new_arrangement_version` /

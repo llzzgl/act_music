@@ -23,13 +23,14 @@ from backend.audio.audio_renderer import (
 )
 from backend.models.chord_event import (
     ChordAnalysis,
+    ChordEvent,
     ChordSource,
     analysis_from_dict,
     analysis_to_dict,
 )
 from backend.models.song_score import QUALITY_SYMBOLS, SongScore
 from backend.music.chord_analysis import analyze_chords
-from backend.music.chord_editing import manual_edit, restore_auto
+from backend.music.chord_editing import manual_edit, manual_symbol, restore_auto
 from backend.music.midi_generator import write_midi
 from backend.music.pipeline import build_score_from_analysis
 from backend.music.theory import CHORD_INTERVALS
@@ -58,6 +59,58 @@ def _row_analysis(row: dict[str, Any]) -> ChordAnalysis:
     return analysis_from_dict(json.loads(row["analysis_json"]))
 
 
+def analysis_from_score(score: SongScore) -> ChordAnalysis | None:
+    """Return the score's prefilled chord grid, if it carries one.
+
+    Jianpu recognition stores a complete bar-aligned grid in metadata (printed
+    symbols plus inferred fallbacks); MusicXML scores normally have none.  This
+    keeps the first chord view faithful to the page while leaving the manual
+    chord editor fully editable.
+    """
+    grid = score.metadata.get("chord_grid")
+    if grid:
+        events = tuple(
+            ChordEvent(
+                root_pc=int(item["root_pc"]),
+                quality=str(item["quality"]),
+                start_beat=float(item["start_beat"]),
+                duration=float(item["duration"]),
+                bass_pc=None if item.get("bass_pc") is None else int(item["bass_pc"]),
+                inversion=int(item.get("inversion", 0)),
+                symbol=str(item.get("symbol", "")),
+                confidence=item.get("confidence"),
+                source=ChordSource(str(item.get("source", "printed"))),
+            )
+            for item in grid
+        )
+        if events:
+            return ChordAnalysis(
+                key_signature=score.key,
+                tonal_center=score.tonal_center or score.key,
+                events=events,
+                warnings=tuple(str(item) for item in score.metadata.get("chord_warnings", [])),
+            )
+    if score.chords:
+        events = tuple(
+            ChordEvent(
+                root_pc=chord.root_pc,
+                quality=chord.quality,
+                start_beat=chord.start_beat,
+                duration=chord.duration,
+                bass_pc=chord.bass_pc,
+                symbol=chord.symbol,
+                source=ChordSource.PRINTED,
+            )
+            for chord in score.chords
+        )
+        return ChordAnalysis(
+            key_signature=score.key,
+            tonal_center=score.tonal_center or score.key,
+            events=events,
+        )
+    return None
+
+
 def load_analysis(
     store: Store,
     song_id: str,
@@ -70,6 +123,19 @@ def load_analysis(
         row = store.latest_chord_analysis(song_id, revision["id"])
         if row is not None:
             return row, _row_analysis(row)
+        prefilled = analysis_from_score(score)
+        if prefilled is not None:
+            source = "printed" if any(
+                event.source is ChordSource.PRINTED for event in prefilled.events
+            ) else "score"
+            row = store.add_chord_analysis(
+                song_id,
+                revision["id"],
+                digest=prefilled.digest,
+                analysis=analysis_to_dict(prefilled),
+                source=source,
+            )
+            return row, prefilled
     analysis = analyze_chords(score)
     row = store.add_chord_analysis(
         song_id,
@@ -118,6 +184,7 @@ def edit_window(
     root_pc: int | None = None,
     quality: str | None = None,
     inversion: int = 0,
+    symbol: str | None = None,
 ) -> tuple[dict[str, Any], ChordAnalysis]:
     if quality is not None and quality not in QUALITY_SYMBOLS:
         raise ChordEditError(f"unsupported chord quality {quality!r}")
@@ -125,6 +192,14 @@ def edit_window(
     if not 0 <= index < len(analysis.events):
         raise ChordEditError(f"chord index {index} is outside the current windows")
     event = analysis.events[index]
+    if symbol is not None:
+        try:
+            edited = manual_symbol(analysis, index, symbol)
+        except (IndexError, ValueError) as exc:
+            raise ChordEditError(str(exc)) from exc
+        revision, _ = _current(store, song_id)
+        return _save(store, song_id, revision["id"], edited, previous=row)
+
     chosen_quality = event.quality if quality is None else quality
     if inversion >= len(CHORD_INTERVALS[chosen_quality]):
         raise ChordEditError(
@@ -185,7 +260,7 @@ def restore_window(
 ) -> tuple[dict[str, Any], ChordAnalysis]:
     row, analysis = load_analysis(store, song_id)
     revision, score = _current(store, song_id)
-    automatic = analyze_chords(score)
+    automatic = analysis_from_score(score) or analyze_chords(score)
     if len(automatic.events) != len(analysis.events):
         raise ChordEditError(
             "the automatic analysis has a different window layout after a split; "
@@ -202,8 +277,11 @@ def restore_all(
 ) -> tuple[dict[str, Any], ChordAnalysis]:
     row, _ = load_analysis(store, song_id)
     revision, score = _current(store, song_id)
-    automatic = analyze_chords(score)
-    return _save(store, song_id, revision["id"], automatic, previous=row)
+    automatic = analysis_from_score(score) or analyze_chords(score)
+    source = "printed" if any(
+        event.source is ChordSource.PRINTED for event in automatic.events
+    ) else "inferred"
+    return _save(store, song_id, revision["id"], automatic, previous=row, source=source)
 
 
 def _sha256(path: Path) -> str:
@@ -244,6 +322,8 @@ def render_arrangement(
     tempo: float | None = None,
     intro_bars: int = 4,
     outro_bars: int = 4,
+    body_repeats: int = 1,
+    song_sections: bool = False,
     render_audio: bool = True,
     soundfont: str | Path | None = None,
     sample_rate: int = DEFAULT_SAMPLE_RATE,
@@ -263,6 +343,8 @@ def render_arrangement(
         pattern=pattern,
         intro_bars=intro_bars,
         outro_bars=outro_bars,
+        body_repeats=body_repeats,
+        song_sections=song_sections,
         tempo=tempo,
     )
     root = Path(asset_root) if asset_root else DEFAULT_ASSET_ROOT
@@ -275,6 +357,8 @@ def render_arrangement(
         "tempo": arrangement_score.tempo,
         "intro_bars": intro_bars,
         "outro_bars": outro_bars,
+        "body_repeats": body_repeats,
+        "song_sections": song_sections,
         "soundfont": str(soundfont) if soundfont else None,
         "sample_rate": sample_rate,
         "gain": gain,

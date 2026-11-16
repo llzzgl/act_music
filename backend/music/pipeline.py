@@ -6,6 +6,7 @@ what the CLI exposes as a single command.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from itertools import pairwise
 from pathlib import Path
@@ -18,7 +19,7 @@ from backend.audio.audio_renderer import (
     render_midi_to_wav,
     verify_expected_duration,
 )
-from backend.models.chord_event import ChordAnalysis
+from backend.models.chord_event import ChordAnalysis, ChordEvent, ChordSource
 from backend.models.song_score import (
     EPS,
     ArrangementConfig,
@@ -43,7 +44,13 @@ from backend.music.chord_analysis import (
 from backend.music.midi_generator import write_midi
 from backend.music.piano_arranger import arrange_progression, split_by_hand
 from backend.music.section_generator import build_intro, build_outro
-from backend.music.theory import key_fifths, key_pitch_class, parse_chord, parse_key_name
+from backend.music.theory import (
+    chord_symbol,
+    key_fifths,
+    key_pitch_class,
+    parse_chord,
+    parse_key_name,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_MIDI_DIR = PROJECT_ROOT / "storage" / "midi"
@@ -313,6 +320,84 @@ def build_score_from_musicxml(
     )
 
 
+def _repeat_window(
+    chords: Sequence[Chord],
+    *,
+    pattern_beats: float,
+    window_start: float,
+    window_beats: float,
+) -> list[Chord]:
+    """Copy a chord pattern into an arbitrary window on the absolute timeline."""
+    if not chords or pattern_beats <= 0 or window_beats <= 0:
+        return []
+    result: list[Chord] = []
+    rep = max(0, int(window_start // pattern_beats))
+    while rep * pattern_beats < window_start + window_beats - EPS:
+        for chord in chords:
+            start = rep * pattern_beats + chord.start_beat
+            end = start + chord.duration
+            if end <= window_start + EPS or start >= window_start + window_beats - EPS:
+                continue
+            clipped_start = max(start, window_start)
+            clipped_end = min(end, window_start + window_beats)
+            result.append(
+                replace(
+                    chord,
+                    start_beat=clipped_start - window_start,
+                    duration=clipped_end - clipped_start,
+                )
+            )
+        rep += 1
+    return result
+
+
+def _song_intro(
+    body: Sequence[Chord],
+    *,
+    pattern_beats: float,
+    bars: int,
+    bar_beats: float,
+) -> list[Chord]:
+    """Use the song's opening bars as the intro instead of a generic cadence."""
+    if bars <= 0:
+        return []
+    window = bars * bar_beats
+    return _repeat_window(
+        body, pattern_beats=pattern_beats, window_start=0.0, window_beats=window
+    )
+
+
+def _song_outro(
+    body: Sequence[Chord],
+    *,
+    pattern_beats: float,
+    bars: int,
+    bar_beats: float,
+    tonic: int,
+    start_beat: float,
+) -> list[Chord]:
+    """Use the song's closing bars and resolve the last bar to the tonic."""
+    if bars <= 0:
+        return []
+    window = bars * bar_beats
+    window_start = max(0.0, pattern_beats - window)
+    chords = _repeat_window(
+        body, pattern_beats=pattern_beats, window_start=window_start, window_beats=window
+    )
+    last_start = window - bar_beats
+    chords = [chord for chord in chords if chord.start_beat < last_start - EPS]
+    chords.append(
+        Chord(
+            symbol=chord_symbol(tonic, "maj"),
+            root_pc=tonic,
+            quality="maj",
+            start_beat=last_start,
+            duration=bar_beats,
+        )
+    )
+    return [replace(chord, start_beat=start_beat + chord.start_beat) for chord in chords]
+
+
 def build_score_from_analysis(
     parsed: SongScore,
     analysis: ChordAnalysis,
@@ -321,6 +406,8 @@ def build_score_from_analysis(
     intro_bars: int = 4,
     outro_bars: int = 4,
     tempo: float | None = None,
+    body_repeats: int = 1,
+    song_sections: bool = False,
 ) -> SongScore:
     """Arrange an explicit chord analysis (automatic or manually corrected).
 
@@ -333,6 +420,8 @@ def build_score_from_analysis(
         raise ValueError("the parsed score contains no notes")
     if intro_bars < 0 or outro_bars < 0:
         raise ValueError("intro/outro bar counts must be >= 0")
+    if body_repeats < 1:
+        raise ValueError("body_repeats must be >= 1")
     if tempo is not None and tempo <= 0:
         raise ValueError("tempo must be > 0")
     if analysis.events and abs(analysis.events[0].start_beat) > EPS:
@@ -363,28 +452,49 @@ def build_score_from_analysis(
 
     tonic, key_mode = parse_key_name(parsed.key)
     mode = analysis_mode(parsed)
-    intro = build_intro(tonic, bars=intro_bars, bar_beats=bar_beats, start_beat=0.0, mode=mode)
 
     body_source = analysis.to_chords()
     if not body_source:
         raise ValueError("chord inference produced no bars")
     body_start = intro_bars * bar_beats
-    body = [replace(chord, start_beat=body_start + chord.start_beat) for chord in body_source]
-    outro_start = body_start + max(parsed.total_beats, sum(chord.duration for chord in body_source))
-    outro = build_outro(
-        tonic,
-        bars=outro_bars,
-        bar_beats=bar_beats,
-        start_beat=outro_start,
-        mode=mode,
-    )
-    chords = [*intro, *body, *outro]
     body_bars = round(parsed.total_beats / bar_beats)
+    body: list[Chord] = []
+    for repeat_index in range(body_repeats):
+        offset = body_start + repeat_index * parsed.total_beats
+        body.extend(
+            replace(chord, start_beat=offset + chord.start_beat) for chord in body_source
+        )
+    outro_start = body_start + body_repeats * parsed.total_beats
+    if song_sections:
+        intro = _song_intro(
+            body_source,
+            pattern_beats=parsed.total_beats,
+            bars=intro_bars,
+            bar_beats=bar_beats,
+        )
+        outro = _song_outro(
+            body_source,
+            pattern_beats=parsed.total_beats,
+            bars=outro_bars,
+            bar_beats=bar_beats,
+            tonic=tonic,
+            start_beat=outro_start,
+        )
+    else:
+        intro = build_intro(tonic, bars=intro_bars, bar_beats=bar_beats, start_beat=0.0, mode=mode)
+        outro = build_outro(
+            tonic,
+            bars=outro_bars,
+            bar_beats=bar_beats,
+            start_beat=outro_start,
+            mode=mode,
+        )
+    chords = [*intro, *body, *outro]
 
     arrangement = ArrangementConfig(
         pattern=pattern,
         intro_bars=intro_bars,
-        body_bars=body_bars,
+        body_bars=body_bars * body_repeats,
         outro_bars=outro_bars,
     )
     notes: list[MusicNote] = []
@@ -408,7 +518,7 @@ def build_score_from_analysis(
             )
         )
 
-    total_bars = len(intro) + body_bars + len(outro)
+    total_bars = intro_bars + body_bars * body_repeats + outro_bars
     measures = notes_by_measure(notes, bar_beats, total_bars)
     by_hand = split_by_hand(notes)
     tracks = (
@@ -418,7 +528,12 @@ def build_score_from_analysis(
 
     sections: list[Section] = []
     cursor = 1
-    for name, count in (("intro", len(intro)), ("body", body_bars), ("outro", len(outro))):
+    section_counts: list[tuple[str, int]] = [("intro", intro_bars)]
+    for repeat_index in range(body_repeats):
+        name = "body" if repeat_index == 0 else f"body_{repeat_index + 1}"
+        section_counts.append((name, body_bars))
+    section_counts.append(("outro", outro_bars))
+    for name, count in section_counts:
         if count:
             sections.append(Section(name=name, start_bar=cursor, end_bar=cursor + count - 1))
             cursor += count
@@ -474,6 +589,8 @@ def build_score_from_analysis(
             "pattern": pattern,
             "source_bars": len(parsed.measures),
             "body_chords": [chord.symbol for chord in body],
+            "body_repeats": body_repeats,
+            "song_sections": song_sections,
             "bar_beats": bar_beats,
             "analysis_mode": mode,
             "chord_digest": analysis.digest,
@@ -649,6 +766,8 @@ def generate_from_jianpu(
     base_octave: int = 3,
     key: str | None = None,
     tempo: float | None = None,
+    body_repeats: int = 2,
+    song_sections: bool = True,
 ) -> ScoreBuildResult:
     """Jianpu image -> SongScore -> accompaniment -> MIDI (-> WAV)."""
     from backend.omr.jianpu_recognition import JianpuRecognitionError, recognize_jianpu
@@ -667,11 +786,59 @@ def generate_from_jianpu(
         raise ValueError(f"jianpu recognition failed: {details}")
 
     recognized, repaired = _extend_incomplete_final_bar(recognition.song_score)
-    score = build_score_from_musicxml(
+    analysis: ChordAnalysis | None = None
+    grid = recognized.metadata.get("chord_grid") or []
+    if grid:
+        analysis = ChordAnalysis(
+            key_signature=recognized.key,
+            tonal_center=recognized.tonal_center or recognized.key,
+            events=tuple(
+                ChordEvent(
+                    root_pc=int(item["root_pc"]),
+                    quality=str(item["quality"]),
+                    start_beat=float(item["start_beat"]),
+                    duration=float(item["duration"]),
+                    bass_pc=None
+                    if item.get("bass_pc") is None
+                    else int(item["bass_pc"]),
+                    inversion=int(item.get("inversion", 0)),
+                    symbol=str(item.get("symbol", "")),
+                    confidence=item.get("confidence"),
+                    source=ChordSource(str(item.get("source", "printed"))),
+                )
+                for item in grid
+            ),
+            warnings=tuple(
+                str(item) for item in recognized.metadata.get("chord_warnings", [])
+            ),
+        )
+    elif recognized.chords:
+        analysis = ChordAnalysis(
+            key_signature=recognized.key,
+            tonal_center=recognized.tonal_center or recognized.key,
+            events=tuple(
+                ChordEvent(
+                    root_pc=chord.root_pc,
+                    quality=chord.quality,
+                    start_beat=chord.start_beat,
+                    duration=chord.duration,
+                    bass_pc=chord.bass_pc,
+                    symbol=chord.symbol,
+                    source=ChordSource.PRINTED,
+                )
+                for chord in recognized.chords
+            ),
+        )
+    if analysis is None:
+        analysis = analyze_chords(recognized)
+    score = build_score_from_analysis(
         recognized,
+        analysis,
         pattern=pattern,
         intro_bars=intro_bars,
         outro_bars=outro_bars,
+        body_repeats=body_repeats,
+        song_sections=song_sections,
     )
     score.metadata["final_bar_repaired"] = repaired
     score.metadata["source_image"] = str(recognition.source_path)

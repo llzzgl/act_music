@@ -13,6 +13,8 @@
 - M6.1：`SongScore → MusicXML` 导出器，修正后的乐谱在 OSMD 中重绘并可下载 `.musicxml`。
 - M6.2（实验性）：印刷版简谱图片识别（OpenCV 版面分析 + RapidOCR 数字 + 规则解析），
   输出 `SongScore` 后复用和弦/伴奏/MIDI/WAV 链路。
+- M6.3（实验性）：简谱谱面上方的和弦符号 OCR 预填 + 任意和弦符号人工修正；
+  伴奏支持主体重复与歌曲自身前奏/尾奏，参考曲默认 2 遍主体、92 小节 / 约 4 分 39 秒。
 
 迁移到 macOS 的环境、打包内容与交接步骤见 **[HANDOVER.md](HANDOVER.md)**。
 
@@ -52,13 +54,14 @@
   M5.3 增加音符修正表：可改音高 / 开始拍 / 时值 / 声部 / 谱表、增删音符，
   保存后生成新的 `manual` 修订并自动把旧和弦分析与伴奏标记为过期。
   M5.4 增加和弦与伴奏面板：Top-K 候选一键替换并锁定、恢复自动分析、
-  按拍位拆分和弦窗口，选择伴奏型 / 速度 / 前奏 / 尾奏后重新生成 MIDI + WAV。
+  按拍位拆分和弦窗口、直接输入和弦符号（含 `E/G#` 等斜线和弦），选择伴奏型 / 速度 /
+  前奏 / 尾奏 / 主体重复后重新生成 MIDI + WAV。
   M5.5 增加浏览器播放条：Tone.js 合成音色预览、变速不变调、按小节循环、
   跳转与段落按钮、MIDI / WAV 下载；暂停/停止/跳转都会释放全部发声。
 - M6.1 SongScore→MusicXML 导出器（`backend/music/musicxml_export.py`）：12 份样本
   往返验证音高/拍位/时值/谱表/Tie/调号/拍号/速度一致，跨小节音符自动拆 Tie，
   导出 `source=revision` 接口与 `.musicxml` 下载；见 `docs/musicxml-export.md`。
-- 270 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
+- 274 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
 
 ## 目录结构
 
@@ -288,6 +291,9 @@ python -m backend.cli.main \
   --pattern arpeggio --base-octave 3 --json
 ```
 
+默认使用谱面上方的和弦符号（OCR 预填，漏识别处推断补齐）、2 遍主体和歌曲自身
+前奏/尾奏；要回到单遍或通用前奏/尾奏，加 `--body-repeats 1 --no-song-sections`。
+
 `--base-octave` 表示首调 `1` 的八度（默认 3，即 `1=A3`）；图片头部有 `1=A`、`4/4`、
 `♩=80` 时自动采用，也可用 `--key` / `--tempo` 覆盖。识别详情、参考图实测与限制见
 [`docs/jianpu.md`](docs/jianpu.md)。当前只支持规范印刷版、单旋律、大调简谱；
@@ -315,7 +321,7 @@ OSMD，并提供“下载 MusicXML”；识别原稿仍可通过 `?source=recogn
 - 接口、版本链与状态机见 [`docs/phase5-data-model.md`](docs/phase5-data-model.md)，
   页面与校正范围见 [`docs/web-workbench-architecture.md`](docs/web-workbench-architecture.md)。
 
-统一检查（ruff + compileall + pytest，共 270 个测试）：
+统一检查（ruff + compileall + pytest，共 274 个测试）：
 
 ```powershell
 python tools\check.py
@@ -390,13 +396,14 @@ MIDI 为 48.0 秒（16 小节 × 4 拍 @ 80 BPM）；WAV 比 MIDI 长约 2.9 秒
 
 - 小调目前按“自然小调 / 和声小调”二选一，尚未支持旋律小调、调式交替与离调；
   转位只在低音有明确证据时才被选中。
-- 人工改和弦已经支持数据层与重编排，但还没有前端编辑器，也尚未接入 HTTP API。
+- 人工改和弦已接入 HTTP API 与工作台：候选替换、任意符号输入、拆分、恢复；简谱的
+  谱面和弦 OCR 仍可能漏检/误检，必须在工作台确认后再作为最终伴奏依据。
 - 编曲器暂不支持弱起 / 不规则小节、同曲中途变拍号；遇到时会给出明确错误。
   解析器本身可以读取这些信息。
 - 和弦类型包括大三、小三、减、增、挂二、挂四、属七、大七、小七、半减七；
   C 大调四个基础和弦已覆盖。
-- 和弦推断以自然音阶拟合 + 简单评分为主，可返回 Top-K 候选与人工修改/锁定结构，
-  但还没有人工校正界面；借用和弦只取同名大小调，转调只按整小节分段，
+- 和弦推断以自然音阶拟合 + 简单评分为主，可返回 Top-K 候选与人工修改/锁定结构；
+  借用和弦只取同名大小调，转调只按整小节分段，
   七和弦限 `maj7` / `min7` / `dom7` / `m7b5`，增三/挂留只在主音与属音上生成。
 - 基础和弦评测集（8 条 / 30 窗口）是简单进行，指标不能代表真实乐谱难度。
 - 新增的 Dev/Held-out 独立评测集（30 乐句 / 124 窗口）显示：单和弦小节 Top-1 0.91，

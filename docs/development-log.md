@@ -646,3 +646,63 @@ P0/P1 的和弦模型只处理“单一调性 + 调内和弦”。真实乐谱�
   SongScore → MusicXML 导出器生成只读五线谱预览；标题标注“简谱识别结果（五线谱预览）”。
 - 验证：上述接口返回 200、39,646 字节 MusicXML，music21 可解析出 1 个 part / 162 个音符；
   `npm run build` 通过，产物包含“五线谱预览”文案。
+
+## 2026-11-17 — M6.3 谱面和弦预填 + 主体重复 / 歌曲曲式
+
+### 背景
+
+M6.2 的伴奏和声来自单旋律推断，与参考曲谱面上方的印刷和弦（`A → E/A → D/A → Dm/A`、
+`F#m → C#m → Bm → E` 等）冲突；同时 42 小节单遍只有约 2 分 33 秒，而原唱约 5 分 34 秒，
+前奏/尾奏还是通用的 IV–V–I–V。P0 解决“和声不对”，P1 解决“长度/曲式不像”。
+
+### P0：谱面和弦 OCR 与预填
+
+- `backend/omr/jianpu_recognition.py`：新增 `read_line_boxes`、`PrintedChord`、
+  `_normalize_chord_text`、`_chord_tokens`、`_fix_chord_key`、`_bar_for_x`、
+  `extract_printed_chords`、`_apply_printed_chords`。
+- 和弦行裁剪为数字上方 1.55×小节线高到 0.18×；1×、2× 与加高 1× 三次检测；
+  按小节 + x 邻近合并候选，用置信度 + 调性内和弦品质打分选优；合并标签（`CmF#m`）
+  拆分；`Fm→F#m`、`Cm→C#m`、`E/G→E/G#` 按调内音补回 OCR 丢失的 `#`。
+- 每个小节最多 3 个和弦；单个填满小节，多个等分。系统首小节漏识别时复制下一小节
+  和弦（低置信度 + warning）；整行漏检时对单小节做 rec-only 兜底。
+- 输出 `metadata["chord_grid"]`（完整 42 小节）与 `chord_warnings`；漏识别小节用
+  `analyze_chords` 的推断结果补齐，`source="inferred"`，不静默伪造谱面结果。
+- `ChordSource.PRINTED`；`backend/services/chord_service.py` 的 `analysis_from_score`
+  把网格作为首次 `GET /chords` 的分析（DB source `"printed"`）；`restore-all` 回到该网格，
+  `recompute` 仍强制按旋律重新推断。
+
+### 人工修正
+
+- `backend/music/theory.py` 新增 `parse_chord_symbol`，支持 `A`、`F#m`、`D/A`、`E/G#`；
+  和弦音作低音时换算真实转位，非和弦音低音保留 `bass_pc` 与显示符号。
+- `backend/music/chord_editing.py` 新增 `manual_symbol`；`ChordEditRequest.symbol`
+  接入 `PATCH /chords/{index}`；工作台和弦名改为可编辑输入框，回车/失焦提交。
+
+### P1：主体重复与歌曲自身前奏/尾奏
+
+- `build_score_from_analysis(..., body_repeats=1, song_sections=False)`；重复主体和弦并
+  平移拍位，sections 为 `intro / body / body_2 / ... / outro`。
+- `song_sections=True` 时前奏复制歌曲开头和弦、尾奏复制结尾并把最后一小节强制回主和弦，
+  不再使用通用 D–E–A–E。
+- 简谱 CLI 默认 `--body-repeats 2` 与 `--song-sections`（可 `--no-song-sections` 关闭）；
+  API/工作台同步暴露两个参数；MusicXML 路径默认仍是单遍、通用前奏/尾奏。
+
+### 测试与实测
+
+- 新增/扩展 `test_api_m5_chords.py`、`test_musicxml_integration.py`、`test_jianpu.py`：
+  谱面网格预填、`symbol` 修改（`E/G#` → root 4 / bass 8 / inversion 1）、`restore-all`、
+  `body_repeats=2 + song_sections` 的 12 小节结构、参考图 43 个和弦窗口。
+- 全量：274 collected，默认 273 passed + 1 skipped；设置 `JIANPU_REFERENCE_IMAGE` 后
+  12 个简谱用例全通过；ruff/compileall/pytest 全绿。
+- 参考曲端到端：识别 42 小节 / 162 音符 / 43 和弦窗口；伴奏 4 + 42×2 + 4 = 92 小节，
+  842 MIDI 音符，WAV 278.841 s、44.1 kHz 立体声、峰值 0.890、RMS 0.1507；
+  `storage/audio/jianpu-980c1b9e2b-arpeggio.wav`。
+- API 实测：`source="printed"`、43 窗口；`PATCH .../chords/26 {"symbol":"E/G#"}` 成功；
+  `body_repeats=2,song_sections=true` 返回 92 小节、842 音符、276 s。
+
+### 限制
+
+- 谱面和弦 OCR 仍是实验能力，单字母标签与上标 `#` 会漏检/误检；只作为可编辑预填，
+  不能当作已确认的最终和声。
+- 2 遍主体来自参考录音的结构估计，不是通用曲式识别；其他歌曲需按实际录音调整。
+- 评估报告仍提示 `E/A` 非和弦低音（谱面如此记写）与 2 个小节分解和弦音符数偏多。

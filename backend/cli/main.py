@@ -83,6 +83,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="octave of jianpu degree 1 without dots (default: 3, so 1=A3)",
     )
     parser.add_argument(
+        "--body-repeats",
+        type=int,
+        default=2,
+        help="jianpu: how many times to repeat the body (default: 2)",
+    )
+    parser.add_argument(
+        "--no-song-sections",
+        action="store_true",
+        help="jianpu: use generic intro/outro instead of the song's own bars",
+    )
+    parser.add_argument(
         "--reference",
         default=None,
         help="hand-checked MusicXML reference used to score image recognition",
@@ -264,6 +275,8 @@ def _jianpu_results(
             base_octave=args.base_octave,
             key=args.key,
             tempo=args.tempo,
+            body_repeats=args.body_repeats,
+            song_sections=not args.no_song_sections,
         )
         payload = _result_payload(pattern, build.score, build.midi_path, build.wav_path)
         payload["recognition"] = build.score.metadata.get("recognition")

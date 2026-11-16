@@ -1,7 +1,8 @@
 # 简谱图片识别（实验性）
 
-状态：**M6.2 实验性实现**。只支持规范印刷版、单旋律简谱；输出统一 `SongScore`，
-再走现有和弦分析 → 钢琴伴奏 → MIDI/WAV 链路。手写谱、多声部简谱、任意排版艺术字
+状态：**M6.3 实验性实现**。只支持规范印刷版、单旋律简谱；输出统一 `SongScore`，
+再走现有和弦分析 → 钢琴伴奏 → MIDI/WAV 链路。M6.3 增加谱面和弦预填、任意和弦符号
+人工修正，以及主体重复与歌曲自身前奏/尾奏。手写谱、多声部简谱、任意排版艺术字
 不在本阶段范围内。
 
 ## 1. 识别链路
@@ -13,7 +14,8 @@
  → 3/6 结构特征纠错（数字中段左边缘凹口）
  → 确定性时值/音高解析（首调、1=X、八度点、附点、下划线、延音线）
  → SongScore（单声部、单谱表）
- → 和弦分析 → 伴奏 → MIDI → FluidSynth WAV
+ → 谱面和弦行 OCR + 调性感知纠错 + 小节映射 → 完整和弦网格
+ → 伴奏（可重复主体、歌曲自身前奏/尾奏）→ MIDI → FluidSynth WAV
 ```
 
 实现位置：`backend/omr/jianpu_recognition.py`。入口：
@@ -31,6 +33,11 @@ recognize_jianpu(
     base_octave=3,
 ) -> ScoreRecognitionResult
 ```
+
+识别结果在 `SongScore.metadata["chord_grid"]` 中带一份完整的、按小节对齐的和弦网格：
+每个窗口记录 `symbol/root_pc/quality/bass_pc/inversion/source/confidence`。谱面漏识别或
+低置信度的窗口用旋律推断和弦补齐，`source="inferred"`，并写入 warning；谱面识别到的
+窗口 `source="printed"`。工作台首次打开和弦面板时直接使用这份网格，而不是重新推断。
 
 `source_type="jianpu"`，`engine="rule_based_jianpu"`。识别失败返回 `FAILED`，
 不会用空乐谱冒充成功。
@@ -69,6 +76,9 @@ python -m backend.cli.main \
 
 # 只识别、不渲染，先检查结构化结果
 python -m backend.cli.main --jianpu path/to/jianpu.jpg --no-render --no-evaluate --json
+
+# 只走一遍主体（默认 2 遍），或关闭“歌曲自身前奏/尾奏”
+python -m backend.cli.main --jianpu path/to/jianpu.jpg --body-repeats 1 --no-song-sections
 ```
 
 - `--base-octave`：首调 `1` 所在的八度，默认 `3`（`1=A3`，高八度点 `1=A4`）。
@@ -76,6 +86,9 @@ python -m backend.cli.main --jianpu path/to/jianpu.jpg --no-render --no-evaluate
 - `--key` / `--tempo` / `--time-signature` 可覆盖图片头部识别结果；不传时优先使用
   图片中的 `1=X`、`♩=...`、`4/4`。
 - `--pattern` 支持 `block` / `arpeggio` / `bass_chord` / `all`。
+- `--body-repeats`：主体重复遍数，简谱默认 `2`（与参考录音约两遍主体一致），`1` 为单遍。
+- `--no-song-sections`：关闭“用歌曲自身开头/结尾和弦”的前奏/尾奏，回到通用模板；
+  简谱默认开启，尾奏最后一小节强制回到主和弦。
 
 ## 4. Web API
 
@@ -94,9 +107,14 @@ Content-Type: application/json
 - 结构化乐谱仍写入 revision（`source="omr"`），可在工作台校对、编辑和弦、生成伴奏；
 - 工作台不请求 `source=recognition` 的 MusicXML（简谱没有 `.mxl`），而是用
   `source=revision` 把 `SongScore` 重排成五线谱预览；下载与编辑后刷新也走 revision；
-- `warnings` 包含缺调号/拍号、末小节补齐、时值裁剪等提示。
+- `warnings` 包含缺调号/拍号、末小节补齐、时值裁剪、谱面和弦漏识别/低置信度等提示；
+- `GET /songs/{id}/chords` 直接返回 `source="printed"` 的预填网格；
+- `PATCH /songs/{id}/chords/{index}` 除 `root_pc/quality/inversion` 外支持 `symbol`
+  （如 `E/G#`、`D/A`），用于修正 OCR 错字，修改后 `source="manual"` 并锁定；
+- `POST /songs/{id}/arrangements` 支持 `body_repeats` 与 `song_sections`。
 
-工作台上传区提供“五线谱 / 简谱（数字谱图片）”选择。
+工作台上传区提供“五线谱 / 简谱（数字谱图片）”选择；和弦表的和弦名可直接输入并回车
+修正；简谱模式下额外显示“主体重复”和“用歌曲自身前奏/尾奏”。
 
 ## 5. 参考图实测（2026-11-17）
 
@@ -115,11 +133,13 @@ PYTHONPATH=storage/worktmp/pylibs python -m backend.cli.main \
 | 识别小节 | 42 |
 | 识别音符 | 162（与人工逐音核对的数量一致） |
 | 调性 / 拍号 / 速度 | A major / 4/4 / 80 BPM |
-| 伴奏 | 4 小节前奏 + 42 小节主体 + 4 小节尾奏，共 50 小节 |
-| MIDI | 446 个音符，`storage/midi/jianpu-980c1b9e2b-arpeggio.mid` |
-| WAV | 152.841 s，44.1 kHz，峰值 0.890，RMS 0.1416，削波 0 |
+| 谱面和弦 | 43 个窗口（第 14 小节 `C#m`/`F#m` 各 2 拍）；`source="printed"` |
+| 伴奏（默认） | 4 小节前奏 + 42×2 小节主体 + 4 小节尾奏，共 92 小节 / 276 s |
+| MIDI | 842 个音符，`storage/midi/jianpu-980c1b9e2b-arpeggio.mid` |
+| WAV | 278.841 s（含混响尾音），44.1 kHz，峰值 0.890，RMS 0.1507，削波 0 |
 | 字符纠错 | 第 4 行 m3 末尾 `6` 曾被 OCR 读成 `4`；加入 4/6 闭孔数量特征后已修正 |
-| 已知警告 | 头部漏识别 `4/4`（按 4/4 处理）；第 24、42 小节末音被补齐到 4 拍 |
+| 和弦纠错 | `Fm→F#m`、`Cm→C#m`、`E/G→E/G#` 等按 A 大调补回被 OCR 丢掉的 `#`；合并标签 `CmF#m` 拆开 |
+| 已知警告 | 头部漏识别 `4/4`（按 4/4 处理）；第 24、42 小节末音补齐到 4 拍；第 25 小节谱面和弦漏识别，按后一小节 `A` 预填（低置信度，可人工修正） |
 
 逐行人工核对（`i` 表示高八度的 `1`）：
 
@@ -145,6 +165,8 @@ i. i 2 i | 5 - - 5 5 | 6 4 4 4 4 | 3 3 2 i. i | 3 2 2 i 2 i | 2 - 2 2 | i - -
 | 一条 / 两条下划线 | 八分 / 十六分音符（0.5 / 0.25 拍） |
 | 小节线 | 切分小节；缺失开头/结尾小节线时按图片边界补齐 |
 | 连音线、反复、力度记号 | 暂不展开，记录 warning |
+| 谱面和弦行 | OCR → 调性感知纠错 → 映射到小节；一个窗口最多 3 个和弦，多个时等分该小节 |
+| 漏识别/含糊和弦 | 用旋律推断补齐并 warning；工作台可直接输入任意和弦符号修正 |
 
 限制：
 
@@ -153,6 +175,10 @@ i. i 2 i | 5 - - 5 5 | 6 4 4 4 4 | 3 3 2 i. i | 3 2 2 i 2 i | 2 - 2 2 | i - -
 - 单旋律、单谱表；多声部简谱、歌词逐字对齐、装饰音不在范围内。
 - 字体、字号、扫描质量差异会影响 OCR；3/6 这类同形字依靠结构特征纠错，仍可能出错。
 - `base_octave` 没有唯一正确答案，产品中应让用户可调或根据旋律音域自动建议。
+- 谱面和弦 OCR 仍是实验能力：单字母标签、上标 `#`、合并标签会漏检/误检；系统只把
+  “完整网格”作为预填，漏识别项有 warning，必须在工作台确认后再作为最终伴奏依据。
+- 主体重复默认 2 遍来自参考录音的结构估计，不是通用的曲式识别；其他歌曲应按实际
+  录音/谱面调整 `body_repeats`。
 
 ## 7. 测试
 
@@ -162,7 +188,9 @@ python -m pytest backend/tests/test_jianpu.py -q
 ```
 
 - 纯解析器测试：时值规则、A 大调音高映射、延音线、附点、八度点、休止、超拍裁剪、
-  头部解析、缺失开头小节线、4/6 闭孔纠错。
+  头部解析、缺失开头小节线、4/6 闭孔纠错、谱面和弦文本归一化/合并标签拆分。
+- API 测试：`kind` 契约、`source="printed"` 预填、`symbol` 人工修正（含 `E/G#` 转位）、
+  `restore-all` 回到谱面网格、`body_repeats=2 + song_sections` 的 12 小节结构。
 - 真实图片测试默认跳过；设置 `JIANPU_REFERENCE_IMAGE` 后执行：
 
 ```bash
@@ -170,12 +198,13 @@ JIANPU_REFERENCE_IMAGE=storage/worktmp/jianpu/ref.jpg \
   python -m pytest backend/tests/test_jianpu.py -q
 ```
 
-参考图测试断言 42 小节、162 音符、首音 `E4`（64）与高八度 `1=A4`（69）。
+参考图测试断言 42 小节、162 音符、43 个和弦窗口、首音 `E4`（64）与高八度 `1=A4`（69）。
 
 ## 8. 后续工作
 
 1. 为 3/4、6/8 等拍号做头部/小节时值联合推断。
 2. 用更多字体与扫描样本校准 3/6/4/9 等易混字符，并输出低置信度清单。
+   谱面和弦 OCR 同样需要更多调性/字体样本，尤其是单字母 `A/G/E` 与上标 `#`。
 3. 支持小调与临时升降号（`#`/`b` 前缀）。
 4. 把歌词行与简谱行建立粗略对齐，供工作台逐字校对。
 5. 在识别结果上提供“按小节试听/逐音对比”的校正界面。

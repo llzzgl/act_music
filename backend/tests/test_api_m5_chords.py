@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -21,6 +22,50 @@ def _setup(work_dir: Path):
     assert parsed.song_score is not None
     song = store.create_song("chord edit")
     store.add_revision(song["id"], parsed.song_score, source="omr")
+    return client, store, song
+
+
+def _setup_with_printed_grid(work_dir: Path):
+    store = Store(connect(work_dir / "app" / "midi.sqlite3"))
+    client = TestClient(create_app(store=store))
+    parsed = parse_musicxml(REFERENCE)
+    assert parsed.song_score is not None
+    grid = [
+        {
+            "bar": 1,
+            "start_beat": 0.0,
+            "duration": 4.0,
+            "symbol": "A",
+            "root_pc": 9,
+            "quality": "maj",
+            "bass_pc": None,
+            "inversion": 0,
+            "source": "printed",
+            "confidence": 0.98,
+        },
+        {
+            "bar": 2,
+            "start_beat": 4.0,
+            "duration": 4.0,
+            "symbol": "D/A",
+            "root_pc": 2,
+            "quality": "maj",
+            "bass_pc": 9,
+            "inversion": 2,
+            "source": "printed",
+            "confidence": 0.97,
+        },
+    ]
+    score = replace(
+        parsed.song_score,
+        metadata={
+            **parsed.song_score.metadata,
+            "chord_grid": grid,
+            "chord_warnings": ["bar 2: low-confidence printed chord D/A (0.55)"],
+        },
+    )
+    song = store.create_song("printed chords")
+    store.add_revision(song["id"], score, source="omr")
     return client, store, song
 
 
@@ -134,3 +179,57 @@ def test_render_audio(work_dir: Path) -> None:
     assert audio.status_code == 200
     assert audio.headers["content-type"] == "audio/wav"
     assert len(audio.content) > 44
+
+
+def test_printed_chord_grid_prefills_and_symbol_edit(work_dir: Path) -> None:
+    client, _, song = _setup_with_printed_grid(work_dir)
+
+    body = client.get(f"/api/v1/songs/{song['id']}/chords").json()
+    assert body["source"] == "printed"
+    assert [window["symbol"] for window in body["windows"]] == ["A", "D/A"]
+    assert body["windows"][0]["source"] == "printed"
+    assert body["windows"][0]["candidates"] == []
+    assert body["warnings"] == ["bar 2: low-confidence printed chord D/A (0.55)"]
+
+    edited = client.patch(
+        f"/api/v1/songs/{song['id']}/chords/1",
+        json={"symbol": "E/G#"},
+    ).json()
+    window = edited["windows"][1]
+    assert window["symbol"] == "E/G#"
+    assert window["root_pc"] == 4
+    assert window["bass_pc"] == 8
+    assert window["inversion"] == 1
+    assert window["source"] == "manual"
+    assert edited["source"] == "manual"
+
+    restored = client.post(f"/api/v1/songs/{song['id']}/chords/restore-all").json()
+    assert [window["symbol"] for window in restored["windows"]] == ["A", "D/A"]
+    assert restored["source"] == "printed"
+
+
+def test_arrangement_repeats_and_song_sections(work_dir: Path) -> None:
+    client, _, song = _setup_with_printed_grid(work_dir)
+
+    response = client.post(
+        f"/api/v1/songs/{song['id']}/arrangements",
+        json={
+            "pattern": "block",
+            "intro_bars": 4,
+            "outro_bars": 4,
+            "body_repeats": 2,
+            "song_sections": True,
+            "render_audio": False,
+        },
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["score"]["total_bars"] == 12
+    assert [section["name"] for section in body["score"]["sections"]] == [
+        "intro",
+        "body",
+        "body_2",
+        "outro",
+    ]
+    assert body["config"]["body_repeats"] == 2
+    assert body["config"]["song_sections"] is True

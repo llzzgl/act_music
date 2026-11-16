@@ -397,6 +397,23 @@ body {
   min-width: 64px;
 }
 
+.chord-table .chord-symbol input {
+  width: 72px;
+  font: inherit;
+  font-weight: 700;
+  padding: 3px 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+}
+
+.chord-table .chord-symbol input:hover,
+.chord-table .chord-symbol input:focus {
+  border-color: var(--border);
+  background: #fff;
+  outline: none;
+}
+
 .chord-table .candidates {
   display: flex;
   gap: 6px;

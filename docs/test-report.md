@@ -712,3 +712,64 @@ PYTHONPATH=storage/worktmp/pylibs python -m backend.cli.main \
 简谱链路已能真实跑通，但不是“免校对”：参考图中的 4/6 混淆已修正，但拍号/八度基准
 需要人工确认。验收时应以 `docs/jianpu.md` 的逐行人工核对结果为准，不能只看 MIDI/WAV
 是否生成。
+
+## M6.3 谱面和弦预填 + 主体重复 / 歌曲曲式（2026-11-17）
+
+执行环境：macOS 26.5 arm64，conda `midi`（Python 3.11.18），OpenCV 5.0.0.93，
+RapidOCR 1.4.4 / onnxruntime 1.32.0，FluidSynth 2.6.2，Node 22。
+
+### 自动化
+
+```bash
+python tools/check.py
+# ruff=ok, compileall=ok, pytest=ok
+# 274 tests collected, 273 passed, 1 skipped（简谱真实图测试默认跳过）
+
+JIANPU_REFERENCE_IMAGE=storage/worktmp/jianpu/ref.jpg \
+  python -m pytest backend/tests/test_jianpu.py -q
+# 12 passed
+```
+
+新增/扩展覆盖：
+
+- 谱面和弦文本归一化、合并标签拆分、`Fm→F#m` / `Cm→C#m` 调性纠错；
+- `GET /chords` 使用 `metadata["chord_grid"]` 预填，`source="printed"`；
+- `PATCH /chords/{index}` 的 `symbol`（`E/G#`：root 4 / bass 8 / inversion 1 / manual）；
+- `restore-all` 回到谱面网格；
+- `POST /arrangements` 的 `body_repeats=2` + `song_sections=true`（12 小节，
+  `intro/body/body_2/outro`，尾奏末和弦回主和弦）；
+- 参考图 43 个和弦窗口、第 14 小节 `C#m` + `F#m`。
+
+### API 端到端
+
+| 步骤 | 实际结果 |
+| --- | --- |
+| 创建歌曲 + 上传参考图 + `kind=jianpu` | run completed，42 小节 / 162 音符 |
+| `GET /songs/{id}/chords` | `source="printed"`，43 窗口，首窗口 `A` @ beat 0 |
+| `PATCH /chords/26 {"symbol":"E/G#"}` | 200，root 4 / bass 8 / inversion 1 / manual |
+| `POST /arrangements`（2 遍主体 + 歌曲曲式） | 92 小节 / 842 音符 / 276 s；sections 1–4 / 5–46 / 47–88 / 89–92 |
+
+### 音频
+
+```bash
+python -m backend.cli.main --jianpu storage/worktmp/jianpu/ref.jpg \
+  --pattern arpeggio --base-octave 3 --json
+```
+
+| 项目 | 实际结果 |
+| --- | --- |
+| 识别 | 42 小节，162 音符，A major / 4/4 / 80 BPM，43 和弦窗口 |
+| 伴奏 | 92 小节（4 + 42×2 + 4），842 MIDI 音符 |
+| MIDI | `storage/midi/jianpu-980c1b9e2b-arpeggio.mid` |
+| WAV | 278.841 s，44.1 kHz 立体声，峰值 0.890，RMS 0.1507，削波 0 |
+| 警告 | 头部漏识别 `4/4`；第 24、42 小节末音补齐；第 25 小节谱面和弦漏识别按 `A` 预填 |
+
+评估报告 `storage/reports/jianpu-980c1b9e2b-arpeggio-evaluation.json`：
+结构/MIDI/音频检查通过；和声检查提示 5 处 `E/A` 低音不在 E 和弦内（谱面即如此记写），
+编曲检查提示 2 个小节分解和弦 18 个音（预期 9），`manual_review_required=true`。
+这些是风险提示，不是数据错误。
+
+### 结论
+
+P0/P1 全链路已跑通：谱面和弦可预填、可人工修正，伴奏长度/曲式接近原唱，而不是
+42 小节单遍。谱面和弦 OCR 仍是实验能力，必须在工作台确认漏检/低置信度项。

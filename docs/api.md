@@ -106,7 +106,7 @@
 | POST | `/songs/{song_id}/recognitions` | 可选 `{"asset_id": "...", "kind": "staff"\|"jianpu"}`；202 返回 run（`status="queued"`） |
 | GET | `/recognitions/{run_id}` | 轮询识别状态、grade、warnings、statistics、quality |
 
-### M6.2 简谱识别
+### M6.2 简谱识别与 M6.3 谱面和弦预填
 
 `kind` 缺省为 `staff`（Audiveris 五线谱）；`kind="jianpu"` 时使用规则简谱识别器：
 
@@ -117,6 +117,9 @@ POST /api/v1/songs/{song_id}/recognitions
 
 返回的 run：`engine="rule_based_jianpu"`、`engine_version="0.1.0"`、`mxl_asset_id=null`；
 识别结果仍写入 revision（`source="omr"`），后续音符校对、和弦编辑、伴奏生成与五线谱一致。
+M6.3 起，简谱识别会同时 OCR 每行上方的印刷和弦符号，按小节生成完整和弦网格；
+`GET /songs/{id}/chords` 首次调用直接保存 `source="printed"` 的分析，漏识别窗口用推断
+和弦补齐并带 warning。工作台可输入任意和弦符号修正，再生成伴奏。
 简谱没有 `mxl_asset_id`，客户端预览/下载应使用
 `/songs/{id}/score/musicxml?source=revision`（从 `SongScore` 重排），不要请求
 `source=recognition`。简谱识别只接受图片（不支持 PDF），只支持规范印刷版、单旋律、大调。
@@ -173,12 +176,12 @@ PATCH /api/v1/songs/{song_id}/score
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/songs/{id}/chords` | 取得当前修订的和弦分析；没有则即时推断并保存 |
-| POST | `/songs/{id}/chords/recompute` | 强制重新推断（丢弃当前分析并新建一行） |
-| PATCH | `/songs/{id}/chords/{index}` | 人工改根音 / 性质 / 转位，`is_locked=true` |
+| GET | `/songs/{id}/chords` | 取得当前修订的和弦分析；有谱面网格时预填 `source="printed"`，否则即时推断并保存 |
+| POST | `/songs/{id}/chords/recompute` | 强制按旋律重新推断（丢弃当前分析并新建一行） |
+| PATCH | `/songs/{id}/chords/{index}` | 人工改根音 / 性质 / 转位 / 和弦符号，`is_locked=true` |
 | POST | `/songs/{id}/chords/{index}/split` | 在 `at_beat` 处把一个窗口拆成两个 |
-| POST | `/songs/{id}/chords/{index}/restore` | 恢复单个窗口为自动推断（拆分后的窗口会拒绝） |
-| POST | `/songs/{id}/chords/restore-all` | 重新分析整首，清空所有人工修改 |
+| POST | `/songs/{id}/chords/{index}/restore` | 恢复单个窗口为谱面预填或自动推断（拆分后的窗口会拒绝） |
+| POST | `/songs/{id}/chords/restore-all` | 恢复整首为谱面预填；没有预填时重新推断，清空所有人工修改 |
 | POST | `/songs/{id}/arrangements` | 按当前和弦与参数生成伴奏（MIDI，可选 WAV） |
 | GET | `/arrangements/{id}` | 读取伴奏状态、配置与文件资产 id |
 | GET | `/arrangements/{id}/midi` | 下载 MIDI（`audio/midi`） |
@@ -189,7 +192,7 @@ PATCH /api/v1/songs/{song_id}/score
 ```json
 {
   "analysis_id": "...", "song_id": "...", "revision_id": "...",
-  "source": "inferred | manual", "digest": "sha256...",
+  "source": "inferred | printed | manual", "digest": "sha256...",
   "key_signature": "C major", "tonal_center": "C major",
   "warnings": [],
   "windows": [{
@@ -201,17 +204,31 @@ PATCH /api/v1/songs/{song_id}/score
 }
 ```
 
-`PATCH` 请求体：`{root_pc?: 0-11, quality?: "maj|min|dim|aug|dom7|maj7|min7|m7b5|sus2|sus4", inversion?: 0-3}`。
-转位超出和弦音数时返回 400（例如 `"C has 3 chord tones; inversion 3 is not available"`）。
-拆分要求两侧都不少于 0.25 拍，否则 400。
+`PATCH` 请求体：`{root_pc?: 0-11, quality?: "maj|min|dim|aug|dom7|maj7|min7|m7b5|sus2|sus4", inversion?: 0-3, symbol?: "E/G#"}`。
+`symbol` 与 `root_pc/quality/inversion` 二选一或同时给出；解析成功时以 `symbol` 为准，
+支持 `A`、`F#m`、`D/A`、`E/G#` 等斜线和弦。转位超出和弦音数时返回 400
+（例如 `"C has 3 chord tones; inversion 3 is not available"`）。拆分要求两侧都不少于
+0.25 拍，否则 400。
 
 `POST /songs/{id}/arrangements` 请求体：
 
 ```json
-{"pattern": "arpeggio|block|bass_chord", "tempo": 100, "intro_bars": 4, "outro_bars": 4, "render_audio": true}
+{
+  "pattern": "arpeggio|block|bass_chord",
+  "tempo": 100,
+  "intro_bars": 4,
+  "outro_bars": 4,
+  "body_repeats": 2,
+  "song_sections": true,
+  "render_audio": true
+}
 ```
 
-返回 `ArrangementOut`：`status`（`ready|stale|failed`）、`config`、`midi_asset_id`、
+`body_repeats` 缺省 1，重复主体和弦/音符；`song_sections` 缺省 false，为 true 时前奏取
+歌曲开头和弦、尾奏取结尾和弦并把最后一小节强制回主和弦。简谱 CLI 默认开启 2 遍主体
+与歌曲自身前奏/尾奏；MusicXML 路径保持旧默认。
+
+返回 `ArrangementOut`：`status`（`ready|stale|failed`）、`config`（回显 `body_repeats`/`song_sections`）、`midi_asset_id`、
 `wav_asset_id`、`score{total_bars,total_beats,duration_seconds,note_count,bar_beats,sections}`（`sections` 供前端段落跳转，空段落会被过滤）。
 生成使用当前修订和当前和弦分析；任何音符或和弦修改都会把旧伴奏标记为 `stale`，
 需要重新生成，不会把过期音频当成最新结果。

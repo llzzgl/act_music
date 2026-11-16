@@ -21,10 +21,13 @@ from backend.omr.jianpu_recognition import (
     JianpuLayout,
     JianpuParser,
     _BarSpan,
+    _chord_tokens,
     _correct_label,
     _duration,
+    _fix_chord_key,
     _Glyph,
     _midi_for,
+    _normalize_chord_text,
     _parse_header_text,
     _System,
 )
@@ -193,6 +196,25 @@ def test_reference_image_end_to_end() -> None:
     assert score.notes[1].pitch == 69  # i (high 1)
     # The 4/6 hole-count correction fixes the last note of line 4 m3 (6, not 4).
     assert score.measures[20].notes[-1].pitch == 66
+    # Printed chord OCR prefills a complete grid (bar 14 is split in two).
+    assert len(score.chords) == 43
+    assert score.chords[0].symbol == "A"
+    assert score.metadata["chord_grid"][0]["source"] == "printed"
+    assert [c.symbol for c in score.chords[13:17]] == ["C#m", "F#m", "Bm", "E"]
+
+
+def test_chord_text_normalization_and_tokens() -> None:
+    key_pcs = {9, 11, 1, 2, 4, 6, 8}  # A major
+    assert _normalize_chord_text("DLA") == "D/A"
+    assert _normalize_chord_text("E/GA") == "E/G#"
+    assert _normalize_chord_text("Ctm") == "C#m"
+    assert _normalize_chord_text("F4m") == "F#m"
+    assert _chord_tokens("CmF#m") == ["Cm", "F#m"]
+    assert _chord_tokens("E/GA") == ["E/G#"]
+    assert _fix_chord_key("Fm", key_pcs) == "F#m"
+    assert _fix_chord_key("Cm", key_pcs) == "C#m"
+    assert _fix_chord_key("E/G", key_pcs) == "E/G#"
+    assert _fix_chord_key("Dm/A", key_pcs) == "Dm/A"
 
 
 def test_recognition_kind_contract() -> None:

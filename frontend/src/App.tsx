@@ -49,12 +49,20 @@ export default function App() {
   const [tempo, setTempo] = useState("");
   const [introBars, setIntroBars] = useState(4);
   const [outroBars, setOutroBars] = useState(4);
+  const [bodyRepeats, setBodyRepeats] = useState(1);
+  const [songSections, setSongSections] = useState(false);
+  const [symbolDrafts, setSymbolDrafts] = useState<Record<number, string>>({});
   const [arrangement, setArrangement] = useState<api.Arrangement | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [kind, setKind] = useState<"staff" | "jianpu">("staff");
   const isJianpu = run?.engine === "rule_based_jianpu";
+
+  useEffect(() => {
+    setBodyRepeats(isJianpu ? 2 : 1);
+    setSongSections(isJianpu);
+  }, [isJianpu]);
   const scoreRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -257,6 +265,25 @@ export default function App() {
     }
   };
 
+  const editChordSymbol = async (index: number) => {
+    if (!song) return;
+    const symbol = (symbolDrafts[index] ?? "").trim();
+    if (!symbol) return;
+    setChordBusy(true);
+    setError(null);
+    try {
+      setChords(await api.patchChord(song.id, index, { symbol }));
+      setArrangement(null);
+      const next = { ...symbolDrafts };
+      delete next[index];
+      setSymbolDrafts(next);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setChordBusy(false);
+    }
+  };
+
   const restoreAllChords = async () => {
     if (!song) return;
     setChordBusy(true);
@@ -281,6 +308,8 @@ export default function App() {
         tempo: tempo.trim() ? Number(tempo) : null,
         intro_bars: introBars,
         outro_bars: outroBars,
+        body_repeats: bodyRepeats,
+        song_sections: songSections,
         render_audio: true,
       });
       setArrangement(created);
@@ -636,7 +665,23 @@ export default function App() {
                         <td>{measureOf(window.start_beat)}</td>
                         <td>{window.start_beat}</td>
                         <td>{window.duration}</td>
-                        <td className="chord-symbol">{window.symbol}</td>
+                        <td className="chord-symbol">
+                          <input
+                            value={symbolDrafts[index] ?? window.symbol}
+                            disabled={chordBusy}
+                            onChange={(event) =>
+                              setSymbolDrafts({ ...symbolDrafts, [index]: event.target.value })
+                            }
+                            onKeyDown={(event) => {
+                              if (event.key === "Enter") void editChordSymbol(index);
+                            }}
+                            onBlur={() => {
+                              if ((symbolDrafts[index] ?? window.symbol) !== window.symbol) {
+                                void editChordSymbol(index);
+                              }
+                            }}
+                          />
+                        </td>
                         <td className="candidates">
                           {window.candidates.slice(0, 3).map((candidate, position) => (
                             <button
@@ -669,7 +714,11 @@ export default function App() {
                           </button>
                         </td>
                         <td>
-                          {window.source === "manual" ? "人工" : "推断"}
+                          {window.source === "manual"
+                            ? "人工"
+                            : window.source === "printed"
+                              ? "谱面和弦"
+                              : "推断"}
                           {window.is_locked ? " · 已锁定" : ""}
                         </td>
                       </tr>
@@ -717,6 +766,28 @@ export default function App() {
                     onChange={(event) => setOutroBars(Number(event.target.value))}
                   />
                 </label>
+                {isJianpu && (
+                  <>
+                    <label>
+                      主体重复
+                      <input
+                        type="number"
+                        min={1}
+                        max={8}
+                        value={bodyRepeats}
+                        onChange={(event) => setBodyRepeats(Number(event.target.value))}
+                      />
+                    </label>
+                    <label className="checkbox">
+                      <input
+                        type="checkbox"
+                        checked={songSections}
+                        onChange={(event) => setSongSections(event.target.checked)}
+                      />
+                      用歌曲自身前奏/尾奏
+                    </label>
+                  </>
+                )}
                 <button className="primary" onClick={() => void generateArrangement()} disabled={chordBusy}>
                   {chordBusy ? "生成中…" : "生成伴奏"}
                 </button>

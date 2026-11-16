@@ -21,7 +21,7 @@ from backend.models.chord_event import (
     ChordEvent,
     ChordSource,
 )
-from backend.music.theory import chord_bass_pc, chord_symbol
+from backend.music.theory import chord_bass_pc, chord_symbol, parse_chord_symbol
 
 
 def _event_at(analysis: ChordAnalysis, index: int) -> ChordEvent:
@@ -65,6 +65,23 @@ def manual_edit(
         symbol=chord_symbol(root, quality_name, inversion),
         source=ChordSource.MANUAL,
         is_locked=is_locked,
+    )
+    return _replace_event(analysis, index, updated)
+
+
+def manual_symbol(analysis: ChordAnalysis, index: int, symbol: str) -> ChordAnalysis:
+    """Replace one window from a user-entered chord symbol (slash chords allowed)."""
+    spec, bass_pc, inversion = parse_chord_symbol(symbol)
+    event = _event_at(analysis, index)
+    updated = replace(
+        event,
+        root_pc=spec.root_pc,
+        quality=spec.quality,
+        inversion=inversion,
+        bass_pc=bass_pc,
+        symbol=spec.symbol,
+        source=ChordSource.MANUAL,
+        is_locked=True,
     )
     return _replace_event(analysis, index, updated)
 

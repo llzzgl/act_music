@@ -79,6 +79,35 @@ def test_pickup_measures_are_reported_as_unsupported() -> None:
         build_score_from_musicxml(parsed("pickup.musicxml"))
 
 
+def test_body_repeats_and_song_derived_sections() -> None:
+    source = parsed("c_major_basic.musicxml")
+    analysis = analyze_chords(source)
+
+    built = build_score_from_analysis(
+        source,
+        analysis,
+        pattern="arpeggio",
+        intro_bars=4,
+        outro_bars=4,
+        body_repeats=2,
+        song_sections=True,
+    )
+
+    assert built.total_bars == 4 + 2 * len(source.measures) + 4
+    assert [(s.name, s.start_bar, s.end_bar) for s in built.sections] == [
+        ("intro", 1, 4),
+        ("body", 5, 6),
+        ("body_2", 7, 8),
+        ("outro", 9, 12),
+    ]
+    # Repeating the body also repeats its chord windows.
+    body_symbols = [c.symbol for c in built.chords[4:6]]
+    assert [c.symbol for c in built.chords[6:8]] == body_symbols
+    assert built.chords[-1].symbol in ("C", "Cmaj")
+    assert built.metadata["body_repeats"] == 2
+    assert built.metadata["song_sections"] is True
+
+
 def test_manually_edited_chords_drive_the_arrangement() -> None:
     chords_dir = Path(__file__).resolve().parent / "fixtures" / "chords" / "major"
     parsed_result = parse_musicxml(chords_dir / "c_major_progression.musicxml")

@@ -373,6 +373,7 @@ def edit_chord(
             root_pc=payload.root_pc,
             quality=payload.quality,
             inversion=payload.inversion,
+            symbol=payload.symbol,
         )
     except chord_service.ChordEditError as exc:
         raise _chord_error(exc) from exc
@@ -420,6 +421,8 @@ def create_arrangement(
             tempo=payload.tempo,
             intro_bars=payload.intro_bars,
             outro_bars=payload.outro_bars,
+            body_repeats=payload.body_repeats,
+            song_sections=payload.song_sections,
             render_audio=payload.render_audio,
         )
     except (chord_service.ChordEditError, ValueError) as exc:
