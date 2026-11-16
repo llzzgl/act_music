@@ -51,7 +51,8 @@ def _iter_git_archive() -> list[tuple[str, bytes, int]]:
             handle = archive.extractfile(member)
             if handle is None:
                 continue
-            entries.append((member.name, handle.read(), member.mode))
+            mode = 0o755 if member.mode & 0o111 else 0o644
+            entries.append((member.name, handle.read(), mode))
     return entries
 
 

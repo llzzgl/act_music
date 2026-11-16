@@ -59,3 +59,5 @@ frontend/node_modules/
 .dsh-project-memory/
 
 release/
+MANIFEST.sha256
+PACKAGE_INFO.json
