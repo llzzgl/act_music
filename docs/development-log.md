@@ -524,3 +524,45 @@ P0/P1 的和弦模型只处理“单一调性 + 调内和弦”。真实乐谱�
 - 验证：`pytest` 228 passed；ruff、compileall、tsc 通过；构建产物
   `index-DoeC2huW.js` 1,741.73 kB / `index-BhOlY0ox.css` 6.76 kB。
 - 未解决：浏览器真实播放需人工确认；OSMD 仍显示原始 OMR MusicXML。
+
+## 2026-11-16 — macOS 环境接续（换机后基线验证）
+
+本机环境：macOS 26.5 / Apple Silicon（arm64）/ Miniforge conda 26.9.4 / Homebrew 7.0.13。
+迁移包自带的 Git 索引为空，先执行一次 `git reset` 重建索引（不改工作区），`git status` 恢复干净。
+
+### 环境
+
+- Python：`conda env create -f environment.yml` 创建 `midi` 环境（Python 3.11.18），
+  再 `python -m pip install -r backend/requirements-dev.txt` 补齐 FastAPI / uvicorn /
+  pydantic-settings / httpx2。`numpy 2.4.6`、`scipy 1.17.1`、`music21 10.5.2`、
+  `fastapi 0.162.7`、`pytest 9.2.0`、`ruff 0.17.5` 与 pyproject 声明一致。
+- FluidSynth：`brew install fluid-synth` → 2.6.2（`/opt/homebrew/bin/fluidsynth`），
+  配合随包提供的 `assets/soundfonts/FluidR3Mono_GM.sf3` 可直接渲染。
+- Audiveris：官方 `Audiveris-5.11.0-macosx-arm64.dmg`（85 MB，AGPL-3.0）解包后放到
+  `tools/audiveris/`（`app/` + `runtime/Contents/Home/bin/java`，已被 `.gitignore` 忽略），
+  `find_audiveris_root()` 直接识别；`audiveris_version()` 返回 5.11.0。
+- Node：`brew install node@22` → 22.23.5 / npm 10.9.9；`npm ci` + `npm run build`
+  复现与提交一致的产物（`index-DoeC2huW.js` / `index-BhOlY0ox.css`）。
+
+### 跨平台测试修正
+
+- `backend/tests/test_audio.py`：FluidSynth 可执行文件断言原本硬编码
+  `fluidsynth.exe`，改为同时接受 `fluidsynth`（macOS/Linux）与 `fluidsynth.exe`。
+- `backend/tests/test_api_m5_recognition.py`：两个依赖 Audiveris 的 API 用例原先在缺少
+  引擎时直接失败，改为与 `test_omr.py` 一致的 `_require_audiveris()` → `pytest.skip`；
+  引擎存在时仍执行真实识别链路。
+
+### 实测基线
+
+- `python tools/check.py`：ruff=ok、compileall=ok、pytest=ok（228 passed，无 skip，
+  包括 6 个 Audiveris 真实识别用例）。
+- `python -m backend.cli.main --pattern arpeggio --json`：MIDI 1.3 KB、WAV 8.6 MB，
+  50.881 s / 44.1 kHz / 16-bit / 立体声，峰值 0.890、RMS 0.1520，与 Windows 基线一致。
+- `uvicorn backend.main:app --port 8000`：`/api/v1/health` 返回
+  `{"status":"ok","schema_version":1}`，`/app/` 与 `/docs` 均 200，静态资源 200。
+- Audiveris 单张识别：`c_major_basic-p1.png` → `.mxl`，exit 0，约 8.1 s。
+
+### 未验证
+
+- 浏览器真实播放与 OSMD 视觉结果仍需人工在桌面浏览器确认（本会话没有可交互音频环境）。
+- `docs/listening-checklist.md` 的专业试听未执行。

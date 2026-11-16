@@ -570,3 +570,46 @@ MusicXML 接口与页面 HTTP 200。视觉验收需在无沙箱的桌面环境�
 - 局限：沙箱内无法启动带音频的浏览器（Edge headless 也被进程沙箱 ACL 拦截），
   真实听感、自动播放策略与 OSMD 视觉结果需人工在浏览器确认；修正后的乐谱仍不在
   OSMD 中重绘，需要 SongScore→MusicXML 导出器。
+
+## 15. macOS 环境基线（2026-11-16）
+
+换机后的第一次完整验证，用于确认迁移包在新平台可复现阶段五状态。
+
+### 15.1 环境
+
+| 组件 | 版本 | 来源 |
+| --- | --- | --- |
+| macOS / 架构 | 26.5 / arm64 | 本机 |
+| conda | 26.9.4 | Miniforge `~/miniforge3` |
+| Python | 3.11.18 | `conda activate midi`（`environment.yml`） |
+| FluidSynth | 2.6.2 | Homebrew `/opt/homebrew/bin/fluidsynth` |
+| Audiveris | 5.11.0 macOS arm64 | 官方 dmg 解包到 `tools/audiveris/` |
+| Node / npm | 22.23.5 / 10.9.9 | Homebrew `node@22` |
+| SoundFont | FluidR3Mono_GM.sf3 | 随包 `assets/soundfonts/` |
+
+### 15.2 检查结果
+
+| 检查 | 命令 | 结果 |
+| --- | --- | --- |
+| 静态检查 | `python tools/check.py` | ruff=ok, compileall=ok |
+| 全量测试 | `python -m pytest -q` | 228 passed，0 failed，0 skipped |
+| POC 渲染 | `python -m backend.cli.main --pattern arpeggio --json` | MIDI 1.3 KB / WAV 8.6 MB |
+| WAV 数值 | `soundfile` 读取 | 50.881 s、44.1 kHz、PCM_16、2 声道、峰值 0.890、RMS 0.1520 |
+| 健康检查 | `curl /api/v1/health` | `{"status":"ok","schema_version":1}` |
+| 工作台 | `curl /app/`、`/docs` | 200 / 200，JS 与 CSS 均 200 |
+| Audiveris | `find_audiveris_root()` + `run_batch()` | 版本 5.11.0，`c_major_basic-p1.png` → `.mxl`，exit 0，8.1 s |
+
+OMR 相关用例在本机实际执行（不是 skip）：`test_omr.py` 5 例 +
+`test_api_m5_recognition.py` 中 2 例依赖引擎的用例。
+
+### 15.3 跨平台修正
+
+| 文件 | 修改 | 原因 |
+| --- | --- | --- |
+| `backend/tests/test_audio.py` | 可执行文件名接受 `fluidsynth` 与 `fluidsynth.exe` | 原断言只在 Windows 成立 |
+| `backend/tests/test_api_m5_recognition.py` | 引擎缺失时 `pytest.skip` | 与 `test_omr.py` 约定一致，避免无 Audiveris 的机器误报失败 |
+
+### 15.4 未验证项
+
+- 浏览器内的实际听感、Tone.js 自动播放策略与 OSMD 渲染效果仍需人工确认。
+- 修正后的乐谱仍显示原始 OMR MusicXML（等待 SongScore→MusicXML 导出器）。

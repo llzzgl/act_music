@@ -469,3 +469,29 @@ feat: add M5.5 browser playback with tempo, loop and export controls
 
 迁移到 macOS 后，请把本表更新为实际版本，并把验证结果写入
 `docs/development-log.md` 与 `docs/test-report.md`。
+
+---
+
+## 16. macOS 接续记录（2026-11-16 实测）
+
+迁移包已在本机成功跑通，后续会话可直接复用以下环境，不必重复安装：
+
+| 组件 | 实际位置 / 版本 |
+| --- | --- |
+| Python 环境 | `conda activate midi`（`~/miniforge3/envs/midi`，Python 3.11.18，由 `environment.yml` + `requirements-dev.txt` 创建） |
+| FluidSynth | `/opt/homebrew/bin/fluidsynth` 2.6.2（Homebrew） |
+| SoundFont | `assets/soundfonts/FluidR3Mono_GM.sf3`（随包） |
+| Audiveris | `tools/audiveris/`（官方 5.11.0 macOS arm64 dmg 解包，`app/` + `runtime/Contents/Home/bin/java`；已被 `.gitignore` 忽略） |
+| Node | `/opt/homebrew/opt/node@22/bin`（22.23.5 / npm 10.9.9，keg-only，需显式加入 PATH） |
+
+已验证：
+
+- `python tools/check.py` → ruff=ok、compileall=ok、pytest=ok，**228 passed**（OMR 用例真实执行，不 skip）。
+- `python -m backend.cli.main --pattern arpeggio --json` → WAV 50.881 s、44.1 kHz、峰值 0.890、RMS 0.1520。
+- `/api/v1/health` → `{"status":"ok","schema_version":1}`，`/app/` 与 `/docs` 均 200。
+- `npm ci && npm run build` → 与提交的 `dist/` 相同的产物哈希。
+
+跨平台修正（已提交）：`test_audio.py` 不再硬编码 `fluidsynth.exe`；
+`test_api_m5_recognition.py` 在缺少 Audiveris 时 skip。
+
+仍未由工程代理确认：浏览器内的真实播放听感与 OSMD 视觉结果。
