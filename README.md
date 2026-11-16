@@ -1,13 +1,17 @@
 # AI 智能钢琴伴奏系统（AI-Piano）
 
-第一阶段（Python 钢琴伴奏引擎 PoC）已完成：把「结构化音乐数据 → MIDI → FluidSynth 渲染 WAV」
-链路真实跑通，并用自动化测试固定行为。第二阶段已完成 MusicXML 解析与 `SongScore v2` 统一数据模型，
-现在可以把 MusicXML 解析成结构化乐谱，直接交给伴奏引擎生成 MIDI / WAV。
+从乐谱图片或 MusicXML 到结构化乐谱、和弦分析、钢琴伴奏 MIDI/WAV，再到浏览器工作台的完整链路。
 
-当前处于第三阶段准备期：依赖已分层并可复现（uv / conda / 离线 wheel 三条路径），MIDI 写入已
-脱离 pretty_midi 私有 Tempo API，Tie 边界、Top-K 和弦候选、人工校正与编排版本结构已就位。
+已完成：
 
-不包含 Web 前端、乐谱图片识别和大型音乐生成模型。
+- 阶段一：Python 钢琴伴奏引擎（三种伴奏型、前奏/尾奏、FluidSynth 渲染、自动化测试）。
+- 阶段二：MusicXML 解析与 `SongScore v2`（全局拍位、跨小节音符、Tie、声部/谱表、Tempo Map）。
+- 阶段三：大调/小调、转位、七和弦、sus/aug/借用和弦、转调检测、Top-K 候选与人工锁定。
+- 阶段四：Audiveris 五线谱图片识别、质量分级与识别修正判定、OMR 质量报告。
+- 阶段五：FastAPI + SQLite Web 工作台（上传 → 识别 → 对照 → 音符修正 → 和弦编辑 →
+  伴奏生成 → 浏览器播放/下载）。
+
+迁移到 macOS 的环境、打包内容与交接步骤见 **[HANDOVER.md](HANDOVER.md)**。
 
 ## 已实现能力
 
