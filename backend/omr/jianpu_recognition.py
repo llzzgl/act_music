@@ -320,8 +320,8 @@ class RapidOCRDigitReader:
         except ImportError as exc:  # pragma: no cover - environment dependent
             raise JianpuRecognitionError(
                 "RapidOCR is required for jianpu digit recognition. "
-                "Install the optional dependency with "
-                "`pip install -r backend/requirements-jianpu.txt`."
+                "Install it with `pip install rapidocr-onnxruntime onnxruntime` "
+                "(or `pip install -r backend/requirements.txt`)."
             ) from exc
         self._engine = RapidOCR()
         self._scale = scale

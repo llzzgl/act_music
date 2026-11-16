@@ -289,7 +289,9 @@ python -m backend.cli.main \
 ```
 
 `--base-octave` 表示首调 `1` 的八度（默认 3，即 `1=A3`）；图片头部有 `1=A`、`4/4`、
-`♩=80` 时自动采用，也可用 `--key` / `--tempo` 覆盖。识别详情、参考图实测与限制见
+`♩=80` 时自动采用，也可用 `--key` / `--tempo` 覆盖。本机若尚未把 RapidOCR 装进
+conda 环境（当前只解包在 `storage/worktmp/pylibs`），请在命令前加
+`PYTHONPATH=storage/worktmp/pylibs`；按 `backend/requirements.txt` 正常安装后不需要。识别详情、参考图实测与限制见
 [`docs/jianpu.md`](docs/jianpu.md)。当前只支持规范印刷版、单旋律、大调简谱；
 Web 工作台上传时选择“简谱（数字谱图片）”，识别后同样可校对音符、编辑和弦并生成伴奏。
 
