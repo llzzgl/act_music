@@ -5,9 +5,11 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from backend.api.app import create_app
+from backend.omr.audiveris_engine import AudiverisError, find_audiveris_root
 from backend.storage.db import Store, connect
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -18,6 +20,14 @@ def _client(work_dir: Path) -> tuple[TestClient, Store, Path]:
     db_path = work_dir / "app" / "midi.sqlite3"
     store = Store(connect(db_path))
     return TestClient(create_app(store=store, db_path=db_path)), store, db_path
+
+
+def _require_audiveris() -> None:
+    """Skip instead of failing when the optional OMR engine is not installed."""
+    try:
+        find_audiveris_root()
+    except AudiverisError as exc:
+        pytest.skip(str(exc))
 
 
 def _wait(client: TestClient, run_id: str, timeout: float = 240.0) -> dict:
@@ -31,6 +41,7 @@ def _wait(client: TestClient, run_id: str, timeout: float = 240.0) -> dict:
 
 
 def test_upload_then_recognition_needs_review(work_dir: Path) -> None:
+    _require_audiveris()
     client, _store, _db = _client(work_dir)
     with client:
         song = client.post("/api/v1/songs", json={"title": "OMR upload"}).json()
@@ -81,6 +92,7 @@ def test_upload_then_recognition_needs_review(work_dir: Path) -> None:
 
 
 def test_short_final_bar_is_repaired_before_arrangement(work_dir: Path) -> None:
+    _require_audiveris()
     client, _store, _db = _client(work_dir)
     with client:
         song = client.post("/api/v1/songs", json={"title": "short tail"}).json()

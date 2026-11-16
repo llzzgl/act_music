@@ -1,4 +1,4 @@
-﻿"""FluidSynth rendering and numeric WAV validation."""
+"""FluidSynth rendering and numeric WAV validation."""
 
 from __future__ import annotations
 
@@ -20,7 +20,8 @@ from backend.audio.audio_renderer import (
 def test_fluidsynth_binary_is_available() -> None:
     executable = find_fluidsynth()
     assert executable.is_file()
-    assert executable.name.lower() == "fluidsynth.exe"
+    # The CLI is ``fluidsynth.exe`` on Windows and ``fluidsynth`` elsewhere.
+    assert executable.name.lower() in {"fluidsynth", "fluidsynth.exe"}
 
 
 def test_soundfont_is_available() -> None:
