@@ -5,6 +5,13 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
+# The archive ships Git history but not the Windows-specific index; rebuild it
+# once so `git status` is clean and future commits work normally.
+if [ -d .git ] && [ ! -f .git/index ] && command -v git >/dev/null 2>&1; then
+  echo "==> 重建 Git 索引"
+  git reset --quiet
+fi
+
 PYTHON_BIN="${PYTHON:-python3.11}"
 
 if ! command -v "$PYTHON_BIN" >/dev/null 2>&1; then

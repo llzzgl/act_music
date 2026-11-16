@@ -56,6 +56,9 @@ cd ai-piano
 bash scripts/setup-macos.sh       # 建 .venv、装 Python 依赖、npm ci + 前端构建
 ```
 
+脚本会先执行一次 `git reset`：压缩包保留完整 Git 历史，但不包含 Windows 专用的
+`.git/index`，重建后 `git status` 才是干净的。
+
 ### 2.3 验证
 
 ```bash

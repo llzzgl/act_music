@@ -63,8 +63,13 @@ def _iter_git_dir() -> list[tuple[str, bytes, int]]:
         if path.is_dir() or path.is_symlink():
             continue
         relative = path.relative_to(git_dir).as_posix()
+        if relative == "index" or relative.startswith("index.lock"):
+            continue
         mode = 0o755 if relative.startswith("hooks/") and relative.endswith(".sample") else 0o644
-        entries.append((f".git/{relative}", path.read_bytes(), mode))
+        data = path.read_bytes()
+        if relative == "config":
+            data = data.replace(b"autocrlf = true", b"autocrlf = false")
+        entries.append((f".git/{relative}", data, mode))
     return entries
 
 
