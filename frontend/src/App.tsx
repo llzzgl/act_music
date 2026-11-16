@@ -54,6 +54,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [kind, setKind] = useState<"staff" | "jianpu">("staff");
+  const isJianpu = run?.engine === "rule_based_jianpu";
   const scoreRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -111,10 +112,12 @@ export default function App() {
       if (detail.current_revision) {
         const doc = await api.getScoreDoc(created.id);
         setRevision(doc.revision);
+        const needsRenderedScore =
+          doc.revision.source === "manual" || current.engine === "rule_based_jianpu";
         setXml(
           await api.getMusicXml(
             created.id,
-            doc.revision.source === "manual" ? "revision" : "recognition",
+            needsRenderedScore ? "revision" : "recognition",
           ),
         );
         setScoreDoc(doc.score);
@@ -450,7 +453,9 @@ export default function App() {
               <h2>
                 {revision?.source === "manual"
                   ? `修正后的乐谱（v${revision.revision_no}）`
-                  : "识别后的乐谱"}
+                  : isJianpu
+                    ? "简谱识别结果（五线谱预览）"
+                    : "识别后的乐谱"}
               </h2>
               <span className="muted">只读预览（OSMD）</span>
               {song && revision && (
@@ -459,6 +464,11 @@ export default function App() {
                 </a>
               )}
             </div>
+            {isJianpu && (
+              <p className="hint">
+                简谱没有原始 MusicXML；此处由识别结果重新排版为五线谱预览，音高与时值以“音符校对”表为准。
+              </p>
+            )}
             {busy && !xml && <div className="placeholder">正在识别，请稍候…</div>}
             {!busy && !xml && status !== "queued" && status !== "processing" && (
               <div className="placeholder">还没有可显示的乐谱</div>

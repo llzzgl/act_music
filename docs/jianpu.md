@@ -92,6 +92,8 @@ Content-Type: application/json
 - `engine = "rule_based_jianpu"`；
 - 不产生 `.mxl` 资产（`mxl_asset_id = null`），因为简谱直接构造 `SongScore`；
 - 结构化乐谱仍写入 revision（`source="omr"`），可在工作台校对、编辑和弦、生成伴奏；
+- 工作台不请求 `source=recognition` 的 MusicXML（简谱没有 `.mxl`），而是用
+  `source=revision` 把 `SongScore` 重排成五线谱预览；下载与编辑后刷新也走 revision；
 - `warnings` 包含缺调号/拍号、末小节补齐、时值裁剪等提示。
 
 工作台上传区提供“五线谱 / 简谱（数字谱图片）”选择。

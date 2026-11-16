@@ -637,3 +637,12 @@ P0/P1 的和弦模型只处理“单一调性 + 调内和弦”。真实乐谱�
   onnxruntime 1.32.0。
 - 限制：仅印刷版、单旋律、大调；拍号缺失默认 4/4；`base_octave` 需按音域调整；
   3/4/6 等易混字符仍可能错，必须在工作台人工校对。
+
+### 修复：简谱识别后工作台 MusicXML 404
+
+- 现象：简谱识别完成（`mxl_asset_id=null`）后，工作台仍按五线谱路径请求
+  `GET /score/musicxml?source=recognition`，返回 404，页面显示“无法读取乐谱 MusicXML (404)”。
+- 修复：前端对 `engine="rule_based_jianpu"` 改用 `source=revision`，由现有
+  SongScore → MusicXML 导出器生成只读五线谱预览；标题标注“简谱识别结果（五线谱预览）”。
+- 验证：上述接口返回 200、39,646 字节 MusicXML，music21 可解析出 1 个 part / 162 个音符；
+  `npm run build` 通过，产物包含“五线谱预览”文案。

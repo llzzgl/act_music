@@ -117,7 +117,10 @@ POST /api/v1/songs/{song_id}/recognitions
 
 返回的 run：`engine="rule_based_jianpu"`、`engine_version="0.1.0"`、`mxl_asset_id=null`；
 识别结果仍写入 revision（`source="omr"`），后续音符校对、和弦编辑、伴奏生成与五线谱一致。
-简谱识别只接受图片（不支持 PDF），只支持规范印刷版、单旋律、大调。限制见 `docs/jianpu.md`。
+简谱没有 `mxl_asset_id`，客户端预览/下载应使用
+`/songs/{id}/score/musicxml?source=revision`（从 `SongScore` 重排），不要请求
+`source=recognition`。简谱识别只接受图片（不支持 PDF），只支持规范印刷版、单旋律、大调。
+限制见 `docs/jianpu.md`。
 
 ### 识别状态机
 
