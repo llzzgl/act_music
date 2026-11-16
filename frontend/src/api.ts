@@ -122,12 +122,21 @@ export async function patchScore(
   );
 }
 
-export async function getMusicXml(songId: string): Promise<string> {
-  const response = await fetch(`/api/v1/songs/${songId}/score/musicxml`);
+export type MusicXmlSource = "recognition" | "revision";
+
+export async function getMusicXml(
+  songId: string,
+  source: MusicXmlSource = "recognition",
+): Promise<string> {
+  const response = await fetch(`/api/v1/songs/${songId}/score/musicxml?source=${source}`);
   if (!response.ok) {
-    throw new Error(`无法读取识别后的 MusicXML (${response.status})`);
+    throw new Error(`无法读取乐谱 MusicXML (${response.status})`);
   }
   return response.text();
+}
+
+export function musicXmlDownloadUrl(songId: string): string {
+  return `/api/v1/songs/${songId}/score/musicxml?source=revision&download=true`;
 }
 
 export function assetFileUrl(assetId: string): string {

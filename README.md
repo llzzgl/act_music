@@ -10,6 +10,7 @@
 - 阶段四：Audiveris 五线谱图片识别、质量分级与识别修正判定、OMR 质量报告。
 - 阶段五：FastAPI + SQLite Web 工作台（上传 → 识别 → 对照 → 音符修正 → 和弦编辑 →
   伴奏生成 → 浏览器播放/下载）。
+- M6.1：`SongScore → MusicXML` 导出器，修正后的乐谱在 OSMD 中重绘并可下载 `.musicxml`。
 
 迁移到 macOS 的环境、打包内容与交接步骤见 **[HANDOVER.md](HANDOVER.md)**。
 
@@ -52,7 +53,10 @@
   按拍位拆分和弦窗口，选择伴奏型 / 速度 / 前奏 / 尾奏后重新生成 MIDI + WAV。
   M5.5 增加浏览器播放条：Tone.js 合成音色预览、变速不变调、按小节循环、
   跳转与段落按钮、MIDI / WAV 下载；暂停/停止/跳转都会释放全部发声。
-- 228 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
+- M6.1 SongScore→MusicXML 导出器（`backend/music/musicxml_export.py`）：12 份样本
+  往返验证音高/拍位/时值/谱表/Tie/调号/拍号/速度一致，跨小节音符自动拆 Tie，
+  导出 `source=revision` 接口与 `.musicxml` 下载；见 `docs/musicxml-export.md`。
+- 259 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
 
 ## 目录结构
 
@@ -80,6 +84,7 @@ MIDI/
 │   │   ├── chord_editing.py     # 人工改和弦、锁定、恢复自动、版本过期
 │   │   ├── chord_evaluation.py  # 标注集评测与指标
 │   │   ├── musicxml_parser.py   # MusicXML → SongScore
+│   │   ├── musicxml_export.py   # SongScore → MusicXML（修正后重绘/下载）
 │   │   ├── tempo_map.py         # 拍位 ↔ 秒 ↔ tick
 │   │   ├── midi_timeline.py     # mido 写入（conductor + 声部轨道）
 │   │   ├── midi_generator.py    # MIDI 写出与检查
@@ -280,9 +285,8 @@ OSMD 乐谱、逐小节问题与 A/B/C/D 分级。识别不到可信结果时显
 
 M5.3 在页面底部提供音符修正表：音高（MIDI）、开始拍、时值、声部、谱表可改，可增删
 音符并填写修订说明；保存调用 `PATCH /api/v1/songs/{id}/score`，生成新的 `manual`
-修订，旧和弦分析与伴奏被标记为 stale。当前 OSMD 仍渲染识别得到的原始 MusicXML，
-修正结果以表格和修订数据为准；修正后的乐谱重新渲染需要后续的 SongScore→MusicXML
-导出器（见“已知限制”）。
+修订，旧和弦分析与伴奏被标记为 stale。保存后工作台用导出器把新修订重新渲染到
+OSMD，并提供“下载 MusicXML”；识别原稿仍可通过 `?source=recognition` 取得。
 
 - 数据库与上传文件：`storage/app/midi.sqlite3`、`storage/app/assets/`（均不提交）。
 - 前端开发模式：`cd frontend; npm run dev`（Vite 代理 `/api` 到 8000 端口，页面在 `/app/`）。
@@ -290,7 +294,7 @@ M5.3 在页面底部提供音符修正表：音高（MIDI）、开始拍、时�
 - 接口、版本链与状态机见 [`docs/phase5-data-model.md`](docs/phase5-data-model.md)，
   页面与校正范围见 [`docs/web-workbench-architecture.md`](docs/web-workbench-architecture.md)。
 
-统一检查（ruff + compileall + pytest，共 220 个测试）：
+统一检查（ruff + compileall + pytest，共 259 个测试）：
 
 ```powershell
 python tools\check.py
@@ -385,8 +389,8 @@ MIDI 为 48.0 秒（16 小节 × 4 拍 @ 80 BPM）；WAV 比 MIDI 长约 2.9 秒
   `No system found`；大谱表可能漏低音声部。10 张图片中 6 张有 MusicXML、
   5 张能形成可用 SongScore。简谱识别目前只有设计文档，没有实现。
 - 工作台已支持“上传 → 识别 → 对照查看 → 音符修正 → 和弦编辑 → 生成伴奏 →
-  浏览器播放 / 下载”的完整闭环；修正后的乐谱暂不在 OSMD 中重绘（需要
-  SongScore→MusicXML 导出器），浏览器播放使用 Tone.js 合成音色，最终音色以
+  浏览器播放 / 下载”的完整闭环；修正后的乐谱由 SongScore→MusicXML 导出器
+  在 OSMD 中重绘并可下载，浏览器播放使用 Tone.js 合成音色，最终音色以
   后端 FluidSynth + SoundFont 导出的 WAV 为准。
 - FluidSynth 渲染使用单 SoundFont 的 program 0；换音色需要另配 SoundFont。
 - WAV 尾部混响约 2–3 秒未裁剪，属于刻意保留的自然尾音。
@@ -399,6 +403,7 @@ MIDI 为 48.0 秒（16 小节 × 4 拍 @ 80 BPM）；WAV 比 MIDI 长约 2.9 秒
 - `docs/listening-checklist.md` — 三种伴奏的人工试听验收表
 - `docs/omr.md` — 五线谱图片识别（Audiveris）链路、数据集、质量分级与限制
 - `docs/chord-hard-dataset.md` — 独立和弦 Dev/Held-out 评测集与基线指标
+- `docs/musicxml-export.md` — SongScore→MusicXML 导出器、往返验证与限制
 - `docs/web-workbench-architecture.md` — 阶段五 Web 音乐工作台方案
 - `docs/phase5-data-model.md` — 阶段五数据库表、API、状态机与版本链
 - `docs/jianpu-recognition-design.md` — 简谱识别设计（未实现）

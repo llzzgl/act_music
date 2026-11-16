@@ -37,6 +37,7 @@ export default function App() {
   const [run, setRun] = useState<Recognition | null>(null);
   const [xml, setXml] = useState<string | null>(null);
   const [scoreDoc, setScoreDoc] = useState<ScoreDoc | null>(null);
+  const [revision, setRevision] = useState<api.Revision | null>(null);
   const [notes, setNotes] = useState<ScoreNote[]>([]);
   const [editMessage, setEditMessage] = useState("");
   const [saving, setSaving] = useState(false);
@@ -107,8 +108,14 @@ export default function App() {
       const detail = await api.getSong(created.id);
       setSong(detail);
       if (detail.current_revision) {
-        setXml(await api.getMusicXml(created.id));
         const doc = await api.getScoreDoc(created.id);
+        setRevision(doc.revision);
+        setXml(
+          await api.getMusicXml(
+            created.id,
+            doc.revision.source === "manual" ? "revision" : "recognition",
+          ),
+        );
         setScoreDoc(doc.score);
         setNotes(doc.score.notes.map((note) => ({ ...note })));
         setChords(await api.getChords(created.id));
@@ -133,6 +140,7 @@ export default function App() {
     setXml(null);
     setAssetId(null);
     setScoreDoc(null);
+    setRevision(null);
     setNotes([]);
     setSaveNote(null);
     setChords(null);
@@ -187,8 +195,14 @@ export default function App() {
     try {
       const result = await api.patchScore(song.id, { ...scoreDoc, notes }, editMessage);
       setSaveNote(`已保存为修订 v${result.revision.revision_no}（${result.revision.note_count} 个音符）`);
-      const [detail, doc] = await Promise.all([api.getSong(song.id), api.getScoreDoc(song.id)]);
+      const [detail, doc, exported] = await Promise.all([
+        api.getSong(song.id),
+        api.getScoreDoc(song.id),
+        api.getMusicXml(song.id, "revision"),
+      ]);
       setSong(detail);
+      setRevision(doc.revision);
+      setXml(exported);
       setScoreDoc(doc.score);
       setNotes(doc.score.notes.map((note) => ({ ...note })));
       setChords(await api.getChords(song.id));
@@ -409,8 +423,17 @@ export default function App() {
 
           <section className="panel score-panel">
             <div className="panel-title">
-              <h2>识别后的乐谱</h2>
+              <h2>
+                {revision?.source === "manual"
+                  ? `修正后的乐谱（v${revision.revision_no}）`
+                  : "识别后的乐谱"}
+              </h2>
               <span className="muted">只读预览（OSMD）</span>
+              {song && revision && (
+                <a className="muted" href={api.musicXmlDownloadUrl(song.id)}>
+                  下载 MusicXML
+                </a>
+              )}
             </div>
             {busy && !xml && <div className="placeholder">正在识别，请稍候…</div>}
             {!busy && !xml && status !== "queued" && status !== "processing" && (

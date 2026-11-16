@@ -402,7 +402,8 @@ feat: add M5.5 browser playback with tempo, loop and export controls
 - **大谱表低音丢失**：Audiveris 对 `grand_staff` 只输出高音谱表；系统会给出
   `staff_expectation` 警告并要求人工检查，不会当作完整成功。
 - **简谱识别**：只有设计文档 `docs/jianpu-recognition-design.md`，未实现。
-- **乐谱回写**：音符修正后 OSMD 仍显示原始 OMR MusicXML；需要 SongScore→MusicXML 导出器。
+- ~~**乐谱回写**：音符修正后 OSMD 仍显示原始 OMR MusicXML。~~ 已由 M6.1
+  `backend/music/musicxml_export.py` + `?source=revision` 解决（见 `docs/musicxml-export.md`）。
 - **浏览器播放**：Tone.js 合成音色仅用于预览；正式音色以 FluidSynth 导出的 WAV 为准。
   真实听感尚未由工程代理确认，需要人工试听。
 - **专业听辨**：`docs/listening-checklist.md` 中的专业复核仍待人工完成。
@@ -415,7 +416,7 @@ feat: add M5.5 browser playback with tempo, loop and export controls
 ## 12. 下一步建议（阶段六候选）
 
 1. 播放器增强：真实钢琴采样（Tone.js Sampler）、导出时选择是否裁剪尾音、A/B 对比。
-2. SongScore→MusicXML 导出器，让修正后的乐谱在 OSMD 中重绘并可下载。
+2. ~~SongScore→MusicXML 导出器~~（M6.1 已完成，见 `docs/musicxml-export.md`）。
 3. 简谱识别 PoC（独立模块，不与五线谱 OMR 混用）。
 4. 真实乐谱抽检集，逐步替代合成和弦评测集。
 5. 若要商业化 / SaaS：先完成 Audiveris AGPL-3.0 合规评估。

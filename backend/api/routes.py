@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import zipfile
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse
@@ -29,6 +29,7 @@ from backend.api.schemas import (
     SongDetail,
     SongOut,
 )
+from backend.music.musicxml_export import MUSICXML_MEDIA_TYPE, export_musicxml
 from backend.services import chord_service
 from backend.services.assets import save_original
 from backend.services.recognition_service import start_recognition
@@ -251,13 +252,44 @@ def _mxl_to_xml(path: Path) -> str:
 
 
 @router.get("/songs/{song_id}/score/musicxml", response_class=PlainTextResponse)
-def get_score_musicxml(song_id: str, store: StoreDep) -> PlainTextResponse:
-    if store.get_song(song_id) is None:
+def get_score_musicxml(
+    song_id: str,
+    store: StoreDep,
+    source: Literal["recognition", "revision"] = "recognition",
+    download: bool = False,
+) -> PlainTextResponse:
+    """Return the recognized MusicXML or render the current revision as MusicXML.
+
+    ``source=recognition`` (default) returns the immutable OMR asset with its
+    original notation. ``source=revision`` re-renders the current ``SongScore``
+    so manual note corrections are what the score viewer shows.
+    """
+    song = store.get_song(song_id)
+    if song is None:
         raise HTTPException(status_code=404, detail=f"song not found: {song_id}")
     current = store.current_score(song_id)
     if current is None:
         raise HTTPException(status_code=404, detail="song has no confirmed score revision")
-    revision = current[0]
+    revision, score = current
+    headers = {
+        "X-Score-Revision": str(revision["revision_no"]),
+        "X-Score-Source": str(revision["source"]),
+    }
+    if download:
+        headers["Content-Disposition"] = (
+            f'attachment; filename="{song_id}-r{revision["revision_no"]}.musicxml"'
+        )
+
+    if source == "revision":
+        try:
+            exported = export_musicxml(score, title=song["title"] or score.title)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        headers["X-Export-Warnings"] = str(len(exported.warnings))
+        return PlainTextResponse(
+            exported.xml, media_type=MUSICXML_MEDIA_TYPE, headers=headers
+        )
+
     run_id = revision.get("recognition_run_id")
     if not run_id:
         raise HTTPException(status_code=404, detail="current revision has no recognition run")
@@ -271,7 +303,7 @@ def get_score_musicxml(song_id: str, store: StoreDep) -> PlainTextResponse:
         xml = _mxl_to_xml(Path(asset["path"]))
     except (OSError, ValueError, zipfile.BadZipFile) as exc:
         raise HTTPException(status_code=422, detail=f"cannot read MusicXML: {exc}") from exc
-    return PlainTextResponse(xml, media_type="application/vnd.recordare.musicxml+xml")
+    return PlainTextResponse(xml, media_type=MUSICXML_MEDIA_TYPE, headers=headers)
 
 
 def _chord_out(row: dict[str, Any], analysis: Any) -> ChordAnalysisOut:

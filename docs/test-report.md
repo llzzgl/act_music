@@ -613,3 +613,54 @@ OMR 相关用例在本机实际执行（不是 skip）：`test_omr.py` 5 例 +
 
 - 浏览器内的实际听感、Tone.js 自动播放策略与 OSMD 渲染效果仍需人工确认。
 - 修正后的乐谱仍显示原始 OMR MusicXML（等待 SongScore→MusicXML 导出器）。
+
+## 16. M6.1：SongScore → MusicXML 导出（2026-11-16）
+
+### 16.1 自动化
+
+| 检查 | 命令 | 结果 |
+| --- | --- | --- |
+| 全量测试 | `python tools/check.py` | ruff=ok, compileall=ok, **259 passed** |
+| 新增导出测试 | `python -m pytest backend/tests/test_musicxml_export.py -q` | 31 passed |
+| 前端类型/构建 | `npm run build` | `tsc --noEmit` 通过；`index-BXBNaxZ7.js` 1,742.13 kB、`index-BhOlY0ox.css` 6.76 kB |
+
+12 份人工校验样本的往返结果（导出 → 重新解析）：
+
+| 样本 | 音符/Tie | 小节 | part/staff | 调号/拍号/Tempo |
+| --- | --- | --- | --- | --- |
+| c_major_basic / a_minor | 一致 | 一致 | 一致 | 一致 |
+| grand_staff | 一致 | 一致 | 1 part / 2 staff | 一致 |
+| pickup | 一致 | 1 拍弱起保持 1 拍 | 一致 | 一致 |
+| tie_across_bar | 一致 | 一致 | 一致 | 一致 |
+| triplets / time_3_4 / time_6_8 | 一致 | 一致 | 一致 | 一致 |
+| tempo_changes（拍 4 变 60） | 一致 | 一致 | 一致 | 一致 |
+| accidentals（G 大调） | 一致 | 一致 | 一致 | 一致 |
+| rests_dotted / c_over_e | 一致 | 一致 | 一致 | 一致 |
+
+### 16.2 边界行为
+
+| 场景 | 实际结果 |
+| --- | --- |
+| 音符跨小节（2.0 拍起，时值 6） | 拆成 START + STOP，重新解析后时值仍为 6 |
+| 同谱表两个声部 | 重新解析 voice_id 仍为 1 / 2 |
+| 同声部音符重叠 | 第二个音写入额外声部，导出 warnings 记录 |
+| 小节内调号变更（拍 2） | 前移到下一小节线（拍 4），warning 计数 1 |
+| 缺失 Part 记录 | 派生出 P1/Piano 并 warning |
+| 无小节乐谱 | `ValueError` |
+| 复杂时值（0.75 / 1.25 / 1.5 / 2.5 / 3.25） | 拆成带 Tie 的简单时值，重新解析后总时值不变 |
+| 重复导出 | XML 字节一致 |
+
+### 16.3 真实服务端到端
+
+| 步骤 | 结果 |
+| --- | --- |
+| 上传 `c_major_basic-p1.png` 并识别 | `needs_review` / grade B |
+| `source=revision`（修订 1，omr） | 200，4,457 字节，`X-Score-Revision: 1` |
+| 修改首音 60 → 62 并保存 | 修订 2，`source=manual` |
+| 再次 `source=revision` | `X-Score-Revision: 2`；重新解析音高 62；两小节 4/4 不变 |
+| `/app/` 与新 JS/CSS | 200 / 200 / 200 |
+
+### 16.4 未覆盖
+
+- OSMD 在浏览器中的实际视觉结果仍需人工确认（本会话无交互式浏览器）。
+- 力度、发音法、踏板、歌词、排版不进入导出；以 MIDI/WAV 与原始 OMR MusicXML 为准。

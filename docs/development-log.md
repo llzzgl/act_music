@@ -566,3 +566,52 @@ P0/P1 的和弦模型只处理“单一调性 + 调内和弦”。真实乐谱�
 
 - 浏览器真实播放与 OSMD 视觉结果仍需人工在桌面浏览器确认（本会话没有可交互音频环境）。
 - `docs/listening-checklist.md` 的专业试听未执行。
+
+## 2026-11-16 M6.1：SongScore → MusicXML 导出器
+
+### 背景
+
+阶段五遗留：音符修正后 OSMD 仍渲染识别原稿，修正结果只存在于表格与 revision 数据。
+`SongScore` 可以完整描述时间轴，但缺少反向导出；用户也无法下载修正后的谱面。
+
+### 代码
+
+- 新增 `backend/music/musicxml_export.py`：`export_musicxml(score)` /
+  `write_musicxml(score, path)`，返回 `MusicXMLExportResult`（xml、warnings、
+  part/measure/note 计数）。
+  - 跨小节音符按小节拆成 Tie 链；已有 Tie 保留首/末语义。
+  - 每个 `Part` 按 `staff_ids` 生成 `PartStaff`，`StaffGroup(symbol="brace")` 合并
+    大谱表；同谱表多声部生成 `Voice`，同声部重叠自动拆到额外声部并给 warning。
+  - 同拍位同时值音符合并为和弦；空隙与空小节用休止符补齐，小节长度严格取
+    `measure.duration`，因此弱起小节不会被补成整小节。
+  - 调号按 fifths 拼写、拍号与速度写入小节；按调内音阶做等音拼写
+    （E♭ 大调写 E♭/B♭，调外音保持升号）。
+  - 使用 `GeneralObjectExporter(makeNotation=False)` 输出 MusicXML 4.0，避免
+    music21 自动把弱起小节补满；part id 改写为 `SongScore` 的 id，导出确定性。
+- `backend/api/routes.py`：`GET /songs/{id}/score/musicxml` 增加
+  `source=recognition|revision`（默认 recognition，保持旧行为）与 `download=true`；
+  响应头 `X-Score-Revision` / `X-Score-Source` / `X-Export-Warnings`。
+- 前端 `api.ts` 增加 `getMusicXml(songId, source)` 与 `musicXmlDownloadUrl`；
+  `App.tsx` 在加载与保存后按修订来源选择接口，手工修订后用导出结果重绘 OSMD，
+  并在乐谱面板提供“下载 MusicXML”。
+- 新增 `docs/musicxml-export.md`，更新 `docs/api.md`、`README.md`。
+
+### 测试
+
+- 新增 `backend/tests/test_musicxml_export.py`（31 例）：
+  12 份 MusicXML 样本往返（音符/拍位/时值/谱表/Tie/小节/事件/part 结构）、
+  跨小节拆 Tie、同谱表双声部、重叠声部降级、小节内调号前移、
+  缺失 Part 推导、空乐谱、确定性、UTF-8、复杂时值拆分、HTTP 导出/人工修订/下载/404。
+- 全量：`python tools/check.py` → ruff=ok、compileall=ok、**259 passed**。
+- 前端：`tsc --noEmit && vite build` 通过，产物 `index-BXBNaxZ7.js`（1,742.13 kB）。
+- 真实服务端到端：上传 `c_major_basic-p1.png` → 识别 B → 修订 1 `omr` 导出
+  4,457 字节 → 把首音 60 改成 62 → 修订 2 `manual` → 导出报 `X-Score-Revision: 2`，
+  重新解析后音高为 62，4/4 两小节结构不变；`/app/` 引用新构建产物且均 200。
+- `tools/smoke_m54.py`（和弦编辑、拆分、伴奏生成、stale）仍通过。
+
+### 限制
+
+- 不导出力度、发音法、踏板、歌词与排版；以 MIDI/WAV 为准。
+- 小节内调号/拍号变更会前移到下一小节线并计入导出 warning。
+- 单谱表 part id 经 music21 重新读入后可能变为 `<part-name>`；不影响音符与时间轴。
+- 调外音统一升号拼写，不还原原始等音写法。

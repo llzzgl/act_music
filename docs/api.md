@@ -122,7 +122,7 @@
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/assets/{asset_id}/file` | 返回上传的原图/PDF（`FileResponse`） |
-| GET | `/songs/{song_id}/score/musicxml` | 解压最新 `.mxl` 并返回 MusicXML 文本，供 OSMD 渲染 |
+| GET | `/songs/{song_id}/score/musicxml` | 返回 MusicXML 文本：默认 `source=recognition`（解压 OMR `.mxl`），`source=revision` 从当前 `SongScore` 重新导出；`download=true` 加附件头 |
 | GET | `/app/` | 构建后的 React 工作台（`frontend/dist` 静态挂载） |
 
 `GET /songs/{song_id}` 的 `SongDetail` 新增 `latest_recognition`（与 `/recognitions/{run_id}`
@@ -203,3 +203,26 @@ PATCH /api/v1/songs/{song_id}/score
 识别阶段如果 Audiveris 输出的最后一个小节没有写满，服务端会按拍号补齐并在
 `issues` 里记录 `final_bar_repaired`，同时保留原始的 `measure_duration` 提示，
 避免“补齐后看起来完全正常”。
+
+### M6.1 MusicXML 导出（修正后乐谱重绘）
+
+```
+GET /api/v1/songs/{song_id}/score/musicxml?source=revision[&download=true]
+```
+
+- `source=recognition`（默认）：返回 Audiveris 产生的原始 `.mxl`，保留连音线、歌词、
+  排版等 `SongScore` 不建模的信息；当前修订没有识别资产时 404。
+- `source=revision`：把当前修订的 `SongScore` 重新渲染为 MusicXML 4.0（partwise），
+  用于在 OSMD 中显示人工修正后的乐谱，或直接下载 `.musicxml`。
+- 响应头：`X-Score-Revision`（修订号）、`X-Score-Source`（`omr|manual`）；
+  导出时另有 `X-Export-Warnings`（风险提示条数）。`download=true` 时附带
+  `Content-Disposition: attachment; filename="<song_id>-r<修订号>.musicxml"`。
+- 媒体类型：`application/vnd.recordare.musicxml+xml`。
+- 错误：歌曲不存在 404；没有修订 404；`source=recognition` 且没有识别资产 404；
+  当前乐谱无法导出（例如没有任何小节）422。
+
+导出器保证：小节窗口、拍位、时值、声部/谱表、调号/拍号/速度事件、已有 Tie 均与
+`SongScore` 一致；跨小节音符会被拆成带延音线的链。以下信息不写入 MusicXML：
+力度、发音法、乐谱排版（应使用 MIDI/WAV 渲染结果）。小节内的调号/拍号变更会被
+移动到下一条小节线并在 `X-Export-Warnings` 计数中提示；单谱表声部的 `part_id` 在
+music21 重新读入时可能被规范化为 `<part-name>`。
