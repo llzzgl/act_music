@@ -16,6 +16,7 @@ import pytest
 from pydantic import ValidationError
 
 from backend.api.schemas import RecognitionStartRequest
+from backend.models.song_score import MusicNote
 from backend.music.theory import parse_key_name
 from backend.omr.jianpu_recognition import (
     JianpuLayout,
@@ -26,6 +27,7 @@ from backend.omr.jianpu_recognition import (
     _duration,
     _fix_chord_key,
     _Glyph,
+    _merge_tied_notes,
     _midi_for,
     _normalize_chord_text,
     _parse_header_text,
@@ -61,6 +63,20 @@ def _layout(digits: list[_Glyph], barlines: list[_Glyph]) -> JianpuLayout:
         width=500,
     )
     return JianpuLayout(image=np.zeros((200, 500, 3), dtype=np.uint8), systems=[system])
+
+
+def test_merge_tied_notes_joins_whole_bar_repeats() -> None:
+    notes = (
+        MusicNote(pitch=69, start_beat=0.0, duration=4.0),
+        MusicNote(pitch=69, start_beat=4.0, duration=3.0),
+        MusicNote(pitch=64, start_beat=7.0, duration=1.0),
+        MusicNote(pitch=69, start_beat=8.0, duration=1.0),
+        MusicNote(pitch=69, start_beat=9.0, duration=1.0),
+    )
+    merged, joined = _merge_tied_notes(notes, bar_beats=4.0)
+    assert joined == 1
+    assert [note.start_beat for note in merged] == [0.0, 7.0, 8.0, 9.0]
+    assert merged[0].duration == 7.0
 
 
 def test_duration_rules() -> None:
@@ -191,7 +207,7 @@ def test_reference_image_end_to_end() -> None:
     score = result.song_score
     assert score.key == "A major"
     assert len(score.measures) == 42
-    assert len(score.notes) == 162
+    assert len(score.notes) == 159
     assert score.notes[0].pitch == 64  # 5 in A major, base octave 3
     assert score.notes[1].pitch == 69  # i (high 1)
     # The 4/6 hole-count correction fixes the last note of line 4 m3 (6, not 4).
@@ -200,6 +216,7 @@ def test_reference_image_end_to_end() -> None:
     assert len(score.chords) == 43
     assert score.chords[0].symbol == "A"
     assert score.metadata["chord_grid"][0]["source"] == "printed"
+    assert score.metadata["tied_notes"] == 3
     assert [c.symbol for c in score.chords[13:17]] == ["C#m", "F#m", "Bm", "E"]
 
     # Phase A planning is analysis-only and must work on the recognised score.

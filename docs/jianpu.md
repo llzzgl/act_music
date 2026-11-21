@@ -131,7 +131,7 @@ PYTHONPATH=storage/worktmp/pylibs python -m backend.cli.main \
 | 指标 | 结果 |
 | --- | --- |
 | 识别小节 | 42 |
-| 识别音符 | 162（与人工逐音核对的数量一致） |
+| 识别音符 | 159（3 个跨小节连音合并，原 162） |
 | 调性 / 拍号 / 速度 | A major / 4/4 / 80 BPM |
 | 谱面和弦 | 43 个窗口（第 14 小节 `C#m`/`F#m` 各 2 拍）；`source="printed"` |
 | 伴奏（默认） | 4 小节前奏 + 42×2 小节主体 + 4 小节尾奏，共 92 小节 / 276 s |
@@ -198,7 +198,7 @@ JIANPU_REFERENCE_IMAGE=storage/worktmp/jianpu/ref.jpg \
   python -m pytest backend/tests/test_jianpu.py -q
 ```
 
-参考图测试断言 42 小节、162 音符、43 个和弦窗口、首音 `E4`（64）与高八度 `1=A4`（69）。
+参考图测试断言 42 小节、159 音符（3 个跨小节连音合并）、43 个和弦窗口、首音 `E4`（64）与高八度 `1=A4`（69）。
 
 ## 8. 后续工作
 

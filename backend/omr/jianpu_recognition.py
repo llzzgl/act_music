@@ -684,6 +684,41 @@ def _midi_for(label: str, octave: int, tonic_pc: int, base_octave: int) -> int:
     )
 
 
+def _merge_tied_notes(
+    notes: Sequence[MusicNote], *, bar_beats: float
+) -> tuple[tuple[MusicNote, ...], int]:
+    """Join whole-bar notes that are tied to the same pitch in the next bar.
+
+    Jianpu prints a tie across a bar line as a slur.  The layout parser works
+    one bar at a time and therefore cannot see that slur.  A note that fills a
+    whole bar and is followed at the next bar line by the same pitch is the
+    common case in this repertoire; joining it removes the extra attack while
+    leaving repeated short notes (and long-to-short repeats inside a bar)
+    untouched.
+    """
+    ordered = sorted(notes, key=lambda note: (note.start_beat, note.pitch))
+    merged: list[MusicNote] = []
+    joined = 0
+    epsilon = 1e-6
+    for note in ordered:
+        if merged:
+            previous = merged[-1]
+            if (
+                previous.pitch == note.pitch
+                and abs(previous.end_beat - note.start_beat) < epsilon
+                and previous.duration >= bar_beats - epsilon
+                and abs(previous.start_beat % bar_beats) < epsilon
+                and abs(note.start_beat % bar_beats) < epsilon
+            ):
+                merged[-1] = replace(
+                    previous, duration=note.end_beat - previous.start_beat
+                )
+                joined += 1
+                continue
+        merged.append(note)
+    return tuple(merged), joined
+
+
 # ---------------------------------------------------------------------------
 # Printed chord symbols above the notation
 
@@ -1255,6 +1290,12 @@ class JianpuParser:
         if not measures:
             raise JianpuRecognitionError("no bars could be parsed from the image")
 
+        all_notes, tied_notes = _merge_tied_notes(all_notes, bar_beats=bar_beats)
+        if tied_notes:
+            warnings.append(
+                f"merged {tied_notes} tied note(s) across barlines"
+            )
+
         score = SongScore(
             song_id=_song_id(layout.image, title=self.title),
             title=self.title or "Jianpu transcription",
@@ -1274,6 +1315,7 @@ class JianpuParser:
                 "engine": JIANPU_ENGINE,
                 "base_octave": self.base_octave,
                 "systems": len(layout.systems),
+                "tied_notes": tied_notes,
             },
             notes=tuple(all_notes),
             rests=tuple(rests),
@@ -1298,6 +1340,7 @@ class JianpuParser:
             "systems": len(layout.systems),
             "measures": len(measures),
             "notes": len(all_notes),
+            "tied_notes": tied_notes,
             "rests": len(rests),
             "base_octave": self.base_octave,
             "digits": sum(len(system.digits) for system in layout.systems),
