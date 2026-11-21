@@ -706,3 +706,42 @@ M6.2 的伴奏和声来自单旋律推断，与参考曲谱面上方的印刷和
   不能当作已确认的最终和声。
 - 2 遍主体来自参考录音的结构估计，不是通用曲式识别；其他歌曲需按实际录音调整。
 - 评估报告仍提示 `E/A` 非和弦低音（谱面如此记写）与 2 个小节分解和弦音符数偏多。
+
+
+## 2026-11-21 — M6.4 编排分析计划（Phase A）
+
+### 背景
+
+参考曲已经能按谱面和弦和 2 遍主体生成 92 小节伴奏，但织体仍是固定 8 分音符分解，
+旋律不参与输出，力度/音区/密度几乎不变。用户提出把“织体密度、乐理分析、情感填充”
+纳入编排；先做分析层，避免直接改渲染导致不可解释。
+
+### 实现
+
+- `backend/models/arrangement_plan.py`：`AnalyzedChord`、`PhrasePlan`、
+  `ArrangementPlan`，均带基础校验与 `as_dict()`。
+- `backend/music/phrase_analysis.py`：`build_arrangement_plan` 以固定
+  `phrase_bars` 切句；和弦优先取人工分析、`SongScore.chords`、最后才推断。
+  罗马数字含转位与非和弦斜线低音；终止式分 PAC/IAC/plagal/HC/deceptive/tonic/none；
+  张力由和弦品质、调外根音、转位、低音、时值、旋律非和弦音和音区合成；
+  密度用拱形 + 张力给出 HD/VD，并映射到 `hymn`/`ballad_arpeggio`/`pop_wide`/
+  `outro_sustain`。
+- `backend/music/pipeline.py`：新增 `plan_from_jianpu`、`plan_from_musicxml`，
+  复用识别/解析与和弦来源，不写 MIDI/WAV。
+- `backend/cli/main.py`：新增 `--plan`、`--phrase-bars`；人类可读表格与 JSON 两种输出。
+
+### 参考曲
+
+42 小节、43 个谱面和弦窗口、11 个 4 小节乐句；开头 `I → V/A → IV64 → iv64`，
+最后 `V → I` 判 `PAC`；建议 HD 1.0–2.0、VD 2–3、尾句 `outro_sustain`。
+
+### 测试
+
+`backend/tests/test_arrangement_plan.py` 8 个用例 + `test_cli.py` 的 `--plan`
+用例；参考简谱测试增加 42 小节/11 乐句/PAC 断言。默认全套 282 passed + 1 skipped，
+设置 `JIANPU_REFERENCE_IMAGE` 后简谱真实图用例通过。
+
+### 限制
+
+固定小节乐句、启发式终止式/张力；尚未把计划用于实际织体渲染，也未实现
+`ExpressionPlan`/情感曲线、旋律引导轨、踏板和力度人性化。

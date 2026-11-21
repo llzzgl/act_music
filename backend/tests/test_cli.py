@@ -93,3 +93,23 @@ def test_invalid_chord_fails_with_a_clear_error(work_dir: Path) -> None:
     assert proc.returncode == 1
     assert "error:" in proc.stderr
     assert "H" in proc.stderr
+
+
+def test_plan_report_for_musicxml() -> None:
+    proc = run_cli(
+        "--musicxml",
+        str(PROJECT_ROOT / "backend" / "tests" / "fixtures" / "musicxml" / "c_major_basic.musicxml"),
+        "--plan",
+        "--phrase-bars",
+        "2",
+        "--json",
+    )
+    assert proc.returncode == 0, proc.stderr
+
+    report = json.loads(proc.stdout)
+    assert report["generator"] == "arrangement-plan"
+    assert report["phrase_bars"] == 2
+    plan = report["plan"]
+    assert plan["total_bars"] == 2
+    assert plan["phrases"][0]["cadence"] == "HC"
+    assert [chord["roman"] for chord in plan["phrases"][0]["chords"]] == ["I", "V"]

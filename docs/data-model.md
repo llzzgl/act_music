@@ -341,3 +341,16 @@ RecognitionAssessment(
   任一 FAIL → C（无乐谱为 D），任一 WARN → B，全部通过 → A。
 - 识别结果不改变 `SongScore` 的既有约定：仍然使用绝对拍位、MIDI 音高、
   `part_id` / `staff_id` / `voice_id` / `tie`。
+
+
+## 编排分析计划（M6.4）
+
+`backend/models/arrangement_plan.py` 定义只读的分析层：
+
+- `AnalyzedChord`：显示符号、罗马数字、功能（T/S/D/?）、根音/低音、转位、级数、拍位、张力。
+- `PhrasePlan`：乐句范围、段落、和弦窗口、终止式、张力、旋律峰值/末音/密度、
+  建议 HD/VD 与织体标签。
+- `ArrangementPlan`：全曲元数据、乐句元组与警告；`as_dict()` 可直接 JSON 序列化。
+
+它不进入 `SongScore` 的权威字段，也**不**改变 `SongScore.notes`、`chords` 或
+`arrangement`；Phase B 才把计划翻译成实际音符。

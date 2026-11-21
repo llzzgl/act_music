@@ -19,6 +19,7 @@ from backend.audio.audio_renderer import (
     render_midi_to_wav,
     verify_expected_duration,
 )
+from backend.models.arrangement_plan import ArrangementPlan
 from backend.models.chord_event import ChordAnalysis, ChordEvent, ChordSource
 from backend.models.song_score import (
     EPS,
@@ -42,6 +43,7 @@ from backend.music.chord_analysis import (
     analyze_chords,
 )
 from backend.music.midi_generator import write_midi
+from backend.music.phrase_analysis import build_arrangement_plan
 from backend.music.piano_arranger import arrange_progression, split_by_hand
 from backend.music.section_generator import build_intro, build_outro
 from backend.music.theory import (
@@ -598,6 +600,76 @@ def build_score_from_analysis(
     )
     score.validate()
     return score
+
+
+def plan_from_musicxml(
+    path: str | Path,
+    *,
+    phrase_bars: int = 4,
+) -> ArrangementPlan:
+    """Parse a MusicXML score and return an analysis-only arrangement plan.
+
+    No MIDI or WAV is written.  Chords annotated in the MusicXML are kept;
+    otherwise :func:`analyze_chords` supplies the harmony.
+    """
+    from backend.music.musicxml_parser import parse_musicxml
+
+    parsed = parse_musicxml(path)
+    if parsed.errors or parsed.song_score is None:
+        details = "; ".join(parsed.errors) or "no score was produced"
+        raise ValueError(f"MusicXML parse failed: {details}")
+
+    plan = build_arrangement_plan(parsed.song_score, phrase_bars=phrase_bars)
+    warnings = tuple(
+        dict.fromkeys(
+            [
+                *plan.warnings,
+                *(f"source: {warning}" for warning in parsed.warnings),
+            ]
+        )
+    )
+    return replace(plan, warnings=warnings)
+
+
+def plan_from_jianpu(
+    image: str | Path,
+    *,
+    base_octave: int = 3,
+    key: str | None = None,
+    tempo: float | None = None,
+    phrase_bars: int = 4,
+) -> ArrangementPlan:
+    """Recognise a jianpu image and return an analysis-only plan.
+
+    The recogniser's printed-chord grid (or inferred chords) is used as the
+    harmony source.  No MIDI or WAV is written.
+    """
+    from backend.omr.jianpu_recognition import JianpuRecognitionError, recognize_jianpu
+
+    try:
+        recognition = recognize_jianpu(
+            image,
+            base_octave=base_octave,
+            key=key,
+            tempo=tempo,
+        )
+    except JianpuRecognitionError as exc:
+        raise ValueError(f"jianpu recognition failed: {exc}") from exc
+    if recognition.song_score is None:
+        details = "; ".join(recognition.errors) or "no score was produced"
+        raise ValueError(f"jianpu recognition failed: {details}")
+
+    recognized, _ = _extend_incomplete_final_bar(recognition.song_score)
+    plan = build_arrangement_plan(recognized, phrase_bars=phrase_bars)
+    warnings = tuple(
+        dict.fromkeys(
+            [
+                *plan.warnings,
+                *(f"recognition: {warning}" for warning in recognition.warnings),
+            ]
+        )
+    )
+    return replace(plan, warnings=warnings)
 
 
 def generate_from_musicxml(

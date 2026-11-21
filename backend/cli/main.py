@@ -32,6 +32,8 @@ from backend.music.pipeline import (
     generate_from_image,
     generate_from_jianpu,
     generate_from_musicxml,
+    plan_from_jianpu,
+    plan_from_musicxml,
     summarize,
 )
 
@@ -81,6 +83,17 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=3,
         help="octave of jianpu degree 1 without dots (default: 3, so 1=A3)",
+    )
+    parser.add_argument(
+        "--plan",
+        action="store_true",
+        help="analyse only: print an arrangement plan (no MIDI/WAV)",
+    )
+    parser.add_argument(
+        "--phrase-bars",
+        type=int,
+        default=4,
+        help="phrase length in bars for --plan (default: 4)",
     )
     parser.add_argument(
         "--body-repeats",
@@ -305,6 +318,50 @@ def main(argv: Sequence[str] | None = None) -> int:
         sources = [name for name in ("musicxml", "image", "jianpu") if getattr(args, name)]
         if len(sources) > 1:
             raise ValueError("use only one of --musicxml, --image or --jianpu")
+        if args.plan:
+            if args.musicxml:
+                plan = plan_from_musicxml(
+                    args.musicxml,
+                    phrase_bars=args.phrase_bars,
+                )
+            elif args.jianpu:
+                plan = plan_from_jianpu(
+                    args.jianpu,
+                    base_octave=args.base_octave,
+                    key=args.key,
+                    tempo=args.tempo,
+                    phrase_bars=args.phrase_bars,
+                )
+            else:
+                raise ValueError("--plan requires --jianpu or --musicxml")
+            report = {
+                "generator": "arrangement-plan",
+                "phrase_bars": args.phrase_bars,
+                "plan": plan.as_dict(),
+            }
+            if args.as_json:
+                print(json.dumps(report, ensure_ascii=False, indent=2))
+            else:
+                mode = plan.mode.replace("natural_", "")
+                mode_label = "" if mode in plan.key.lower() else f" {mode}"
+                print(
+                    f"Arrangement plan - {plan.title}\n"
+                    f"  {plan.key}{mode_label}, {plan.time_signature}, "
+                    f"{plan.tempo:g} BPM, {plan.total_bars} bars, "
+                    f"{plan.phrase_bars}-bar phrases"
+                )
+                print("   #  bars    section  cadence   tension  hd/vd  texture")
+                for phrase in plan.phrases:
+                    print(
+                        f"  {phrase.index:2d}  {phrase.start_bar:2d}-{phrase.end_bar:<3d} "
+                        f"{phrase.section:<8.8s} {phrase.cadence:<9.9s} "
+                        f"{phrase.tension:5.2f}    "
+                        f"{phrase.suggested_hd:.1f}/{phrase.suggested_vd}  "
+                        f"{phrase.suggested_texture}"
+                    )
+                for warning in plan.warnings:
+                    print(f"  warning: {warning}")
+            return 0
         if args.jianpu:
             results = _jianpu_results(args, patterns)
             header = f"Jianpu recognition - {Path(args.jianpu).name} - {len(results)} pattern(s)"

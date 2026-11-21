@@ -773,3 +773,42 @@ python -m backend.cli.main --jianpu storage/worktmp/jianpu/ref.jpg \
 
 P0/P1 全链路已跑通：谱面和弦可预填、可人工修正，伴奏长度/曲式接近原唱，而不是
 42 小节单遍。谱面和弦 OCR 仍是实验能力，必须在工作台确认漏检/低置信度项。
+
+
+## M6.4 编排分析计划（Phase A）
+
+### 自动化
+
+```bash
+python -m pytest backend/tests
+# 282 passed, 1 skipped
+
+JIANPU_REFERENCE_IMAGE=storage/worktmp/jianpu/ref.jpg \
+  python -m pytest backend/tests/test_jianpu.py
+# 12 passed
+```
+
+新增 `backend/tests/test_arrangement_plan.py`（8 个）：罗马数字/功能、`V/A` 斜线低音、
+PAC/IAC/HC、密度拱形/JSON、MusicXML 推断和弦、空谱拒绝；`test_cli.py` 增加
+`--plan` JSON 用例；参考简谱测试增加 42 小节/11 乐句/PAC 断言。
+
+### 参考曲计划
+
+```bash
+python -m backend.cli.main --jianpu storage/worktmp/jianpu/ref.jpg --plan --json \
+  > storage/worktmp/arrangement_plan.json
+```
+
+| 项目 | 结果 |
+| --- | --- |
+| 全曲 | 42 小节，A major，4/4，80 BPM |
+| 乐句 | 11 个 4 小节乐句（最后一组 2 小节） |
+| 和弦 | 43 个谱面窗口；开头 `I → V/A → IV64 → iv64` |
+| 终止 | 最后两小节 `V → I` 判 `PAC`；第 13–16、21–24 小节判 `HC` |
+| 密度 | HD 1.0–2.0，VD 2–3，尾句 `outro_sustain` |
+| 警告 | 6 个乐句未检测到终止式；识别警告保留在计划中 |
+
+### 结论
+
+Phase A 只做分析，MIDI/WAV 与 M6.3 一致（未重新渲染）。乐句边界目前固定，
+终止式/张力是启发式；这些结果用于复核“应该怎样编”，还不是最终织体。

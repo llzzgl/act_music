@@ -202,6 +202,15 @@ def test_reference_image_end_to_end() -> None:
     assert score.metadata["chord_grid"][0]["source"] == "printed"
     assert [c.symbol for c in score.chords[13:17]] == ["C#m", "F#m", "Bm", "E"]
 
+    # Phase A planning is analysis-only and must work on the recognised score.
+    from backend.music.phrase_analysis import build_arrangement_plan
+
+    plan = build_arrangement_plan(score)
+    assert plan.total_bars == 42
+    assert len(plan.phrases) == 11
+    assert plan.phrases[0].chords[1].roman == "V/A"
+    assert plan.phrases[-1].cadence == "PAC"
+
 
 def test_chord_text_normalization_and_tokens() -> None:
     key_pcs = {9, 11, 1, 2, 4, 6, 8}  # A major

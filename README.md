@@ -61,7 +61,9 @@
 - M6.1 SongScore→MusicXML 导出器（`backend/music/musicxml_export.py`）：12 份样本
   往返验证音高/拍位/时值/谱表/Tie/调号/拍号/速度一致，跨小节音符自动拆 Tie，
   导出 `source=revision` 接口与 `.musicxml` 下载；见 `docs/musicxml-export.md`。
-- 274 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
+- M6.4（分析层）：`--plan` 把简谱/MusicXML 展开为乐句、级数/功能、终止式、张力、
+  旋律统计和建议织体密度，不改变 MIDI/WAV；见 `docs/arrangement-planning.md`。
+- 283 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
 
 ## 目录结构
 
@@ -299,6 +301,16 @@ python -m backend.cli.main \
 [`docs/jianpu.md`](docs/jianpu.md)。当前只支持规范印刷版、单旋律、大调简谱；
 Web 工作台上传时选择“简谱（数字谱图片）”，识别后同样可校对音符、编辑和弦并生成伴奏。
 
+### 只看编排分析（M6.4）
+
+```bash
+python -m backend.cli.main --jianpu storage/worktmp/jianpu/ref.jpg --plan
+python -m backend.cli.main --jianpu storage/worktmp/jianpu/ref.jpg --plan --json
+```
+
+输出乐句、罗马数字/功能、终止式、张力、旋律统计和建议的横向/纵向织体密度；
+只分析，不写 MIDI/WAV。规则与限制见 [`docs/arrangement-planning.md`](docs/arrangement-planning.md)。
+
 ## 阶段五 Web 乐谱工作台（M5.3）
 
 ```powershell
@@ -321,7 +333,7 @@ OSMD，并提供“下载 MusicXML”；识别原稿仍可通过 `?source=recogn
 - 接口、版本链与状态机见 [`docs/phase5-data-model.md`](docs/phase5-data-model.md)，
   页面与校正范围见 [`docs/web-workbench-architecture.md`](docs/web-workbench-architecture.md)。
 
-统一检查（ruff + compileall + pytest，共 274 个测试）：
+统一检查（ruff + compileall + pytest，共 283 个测试）：
 
 ```powershell
 python tools\check.py
