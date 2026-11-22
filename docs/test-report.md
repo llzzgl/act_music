@@ -681,7 +681,7 @@ python tools/check.py
 
 `backend/tests/test_jianpu.py` 覆盖：时值（四分/附点/八分/十六分/延音）、A 大调
 音高映射（base 3）、延音线与末小节补齐、八度点（±2）、休止、超拍裁剪、头部解析、
-缺失开头小节线；`JIANPU_REFERENCE_IMAGE=...` 时额外验证 42 小节/159 音符/首音 64,69。
+缺失开头小节线；`JIANPU_REFERENCE_IMAGE=...` 时额外验证 42 小节/154 音符/首音 64,69。
 
 ### 参考图端到端
 
@@ -692,7 +692,7 @@ PYTHONPATH=storage/worktmp/pylibs python -m backend.cli.main \
 
 | 项目 | 实际结果 |
 | --- | --- |
-| 识别状态 | ok，engine=rule_based_jianpu，42 小节，159 音符 |
+| 识别状态 | ok，engine=rule_based_jianpu，42 小节，154 音符 |
 | 调性/拍号/速度 | A major / 4/4 / 80 BPM |
 | 伴奏 | 50 小节（4+42+4），446 MIDI 音符 |
 | MIDI | storage/midi/jianpu-980c1b9e2b-arpeggio.mid |
@@ -704,7 +704,7 @@ PYTHONPATH=storage/worktmp/pylibs python -m backend.cli.main \
 
 `POST /api/v1/songs/{id}/recognitions` 携带 `{"kind":"jianpu"}` 时：
 - `engine=rule_based_jianpu`，`mxl_asset_id=null`；
-- 生成 revision（`source="omr"`，159 音符），grade A，状态 completed；
+- 生成 revision（`source="omr"`，154 音符），grade A，状态 completed；
 - 工作台可选择“简谱（数字谱图片）”，后续校对/和弦/伴奏流程与五线谱一致。
 
 ### 结论
@@ -727,7 +727,7 @@ python tools/check.py
 
 JIANPU_REFERENCE_IMAGE=storage/worktmp/jianpu/ref.jpg \
   python -m pytest backend/tests/test_jianpu.py -q
-# 13 passed
+# 14 passed
 ```
 
 新增/扩展覆盖：
@@ -744,7 +744,7 @@ JIANPU_REFERENCE_IMAGE=storage/worktmp/jianpu/ref.jpg \
 
 | 步骤 | 实际结果 |
 | --- | --- |
-| 创建歌曲 + 上传参考图 + `kind=jianpu` | run completed，42 小节 / 159 音符 |
+| 创建歌曲 + 上传参考图 + `kind=jianpu` | run completed，42 小节 / 154 音符 |
 | `GET /songs/{id}/chords` | `source="printed"`，43 窗口，首窗口 `A` @ beat 0 |
 | `PATCH /chords/26 {"symbol":"E/G#"}` | 200，root 4 / bass 8 / inversion 1 / manual |
 | `POST /arrangements`（2 遍主体 + 歌曲曲式） | 92 小节 / 842 音符 / 276 s；sections 1–4 / 5–46 / 47–88 / 89–92 |
@@ -758,7 +758,7 @@ python -m backend.cli.main --jianpu storage/worktmp/jianpu/ref.jpg \
 
 | 项目 | 实际结果 |
 | --- | --- |
-| 识别 | 42 小节，159 音符，A major / 4/4 / 80 BPM，43 和弦窗口 |
+| 识别 | 42 小节，154 音符，A major / 4/4 / 80 BPM，43 和弦窗口 |
 | 伴奏 | 92 小节（4 + 42×2 + 4），842 MIDI 音符 |
 | MIDI | `storage/midi/jianpu-980c1b9e2b-arpeggio.mid` |
 | WAV | 278.841 s，44.1 kHz 立体声，峰值 0.890，RMS 0.1507，削波 0 |
@@ -781,11 +781,11 @@ P0/P1 全链路已跑通：谱面和弦可预填、可人工修正，伴奏长�
 
 ```bash
 python -m pytest backend/tests
-# 283 passed, 1 skipped
+# 284 passed, 1 skipped
 
 JIANPU_REFERENCE_IMAGE=storage/worktmp/jianpu/ref.jpg \
   python -m pytest backend/tests/test_jianpu.py
-# 13 passed
+# 14 passed
 ```
 
 新增 `backend/tests/test_arrangement_plan.py`（8 个）：罗马数字/功能、`V/A` 斜线低音、
@@ -812,3 +812,31 @@ python -m backend.cli.main --jianpu storage/worktmp/jianpu/ref.jpg --plan --json
 
 Phase A 只做分析，MIDI/WAV 与 M6.3 一致（未重新渲染）。乐句边界目前固定，
 终止式/张力是启发式；这些结果用于复核“应该怎样编”，还不是最终织体。
+
+## M6.5 跨小节延音弧修正
+
+### 自动化
+
+```bash
+python -m pytest backend/tests
+# 284 passed, 1 skipped（285 collected）
+
+JIANPU_REFERENCE_IMAGE=storage/worktmp/jianpu/ref.jpg \
+  python -m pytest backend/tests/test_jianpu.py
+# 14 passed
+```
+
+新增 `_has_tie_arc`（小节线附近细长弧线检测）与
+`test_merge_tied_notes_uses_detected_arc_for_partial_bar`；参考图断言更新为
+42 小节 / 154 音符 / 8 处跨小节延音。
+
+### 试听
+
+| 项目 | 结果 |
+| --- | --- |
+| 文件 | `storage/audio/jianpu-980c1b9e2b-texture-preview-v3.wav` / `.mid` |
+| 结构 | 50 小节，509 音符（154 旋律 + 355 伴奏），99 处不同音高 legato |
+| WAV | 152.712 s，44.1 kHz 立体声，峰值 0.890，RMS 0.0970，削波 0 |
+| 45 秒处 | 跨小节长音从 44.625 s 持续到 47.25 s，不再在 45.0 s 重新起音 |
+
+结论：同音高延音弧按一个音处理；不同音高弧线仍是两个音，但做 legato 连接。

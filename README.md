@@ -63,7 +63,7 @@
   导出 `source=revision` 接口与 `.musicxml` 下载；见 `docs/musicxml-export.md`。
 - M6.4（分析层）：`--plan` 把简谱/MusicXML 展开为乐句、级数/功能、终止式、张力、
   旋律统计和建议织体密度，不改变 MIDI/WAV；见 `docs/arrangement-planning.md`。
-- 284 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
+- 285 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
 
 ## 目录结构
 
@@ -333,7 +333,7 @@ OSMD，并提供“下载 MusicXML”；识别原稿仍可通过 `?source=recogn
 - 接口、版本链与状态机见 [`docs/phase5-data-model.md`](docs/phase5-data-model.md)，
   页面与校正范围见 [`docs/web-workbench-architecture.md`](docs/web-workbench-architecture.md)。
 
-统一检查（ruff + compileall + pytest，共 284 个测试）：
+统一检查（ruff + compileall + pytest，共 285 个测试）：
 
 ```powershell
 python tools\check.py
@@ -428,7 +428,7 @@ MIDI 为 48.0 秒（16 小节 × 4 拍 @ 80 BPM）；WAV 比 MIDI 长约 2.9 秒
 - 五线谱图片识别已接入 Audiveris，但短小稀疏谱例（2–5 个音）会返回
   `No system found`；大谱表可能漏低音声部。10 张图片中 6 张有 MusicXML、
   5 张能形成可用 SongScore。
-- 简谱识别是实验功能：只支持规范印刷版、单旋律、大调；参考图 42 小节/159 音符（3 个跨小节连音已合并）已逐行
+- 简谱识别是实验功能：只支持规范印刷版、单旋律、大调；参考图 42 小节/154 音符（8 个跨小节连音已合并）已逐行
   核对音级，其中 `6` 被 OCR 读成 `4` 的案例已用“闭孔数量”特征修正。时值、八度基准和
   其他字体仍可能出错，不能把自动识别当作无需校对。
 - 工作台已支持“上传 → 识别 → 对照查看 → 音符修正 → 和弦编辑 → 生成伴奏 →

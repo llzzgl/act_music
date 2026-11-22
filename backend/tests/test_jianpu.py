@@ -79,6 +79,24 @@ def test_merge_tied_notes_joins_whole_bar_repeats() -> None:
     assert merged[0].duration == 7.0
 
 
+def test_merge_tied_notes_uses_detected_arc_for_partial_bar() -> None:
+    notes = (
+        MusicNote(pitch=64, start_beat=3.5, duration=0.5),
+        MusicNote(pitch=64, start_beat=4.0, duration=3.0),
+        MusicNote(pitch=64, start_beat=7.0, duration=0.5),
+    )
+    without_arc, joined = _merge_tied_notes(notes, bar_beats=4.0)
+    assert joined == 0
+    assert len(without_arc) == 3
+
+    with_arc, joined = _merge_tied_notes(
+        notes, bar_beats=4.0, arc_tie_starts=(3.5,)
+    )
+    assert joined == 1
+    assert [note.start_beat for note in with_arc] == [3.5, 7.0]
+    assert with_arc[0].duration == 3.5
+
+
 def test_duration_rules() -> None:
     plain = _digit(0, "5")
     dotted = _digit(0, "5", dotted=True)
@@ -207,7 +225,7 @@ def test_reference_image_end_to_end() -> None:
     score = result.song_score
     assert score.key == "A major"
     assert len(score.measures) == 42
-    assert len(score.notes) == 159
+    assert len(score.notes) == 154
     assert score.notes[0].pitch == 64  # 5 in A major, base octave 3
     assert score.notes[1].pitch == 69  # i (high 1)
     # The 4/6 hole-count correction fixes the last note of line 4 m3 (6, not 4).
@@ -216,7 +234,7 @@ def test_reference_image_end_to_end() -> None:
     assert len(score.chords) == 43
     assert score.chords[0].symbol == "A"
     assert score.metadata["chord_grid"][0]["source"] == "printed"
-    assert score.metadata["tied_notes"] == 3
+    assert score.metadata["tied_notes"] == 8
     assert [c.symbol for c in score.chords[13:17]] == ["C#m", "F#m", "Bm", "E"]
 
     # Phase A planning is analysis-only and must work on the recognised score.

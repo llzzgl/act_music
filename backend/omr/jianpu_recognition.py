@@ -684,30 +684,92 @@ def _midi_for(label: str, octave: int, tonic_pc: int, base_octave: int) -> int:
     )
 
 
+def _has_tie_arc(
+    image: np.ndarray,
+    *,
+    barline_x: float,
+    digit_top: float,
+    bar_height: float,
+) -> bool:
+    """Return True when a thin slur arc crosses *barline_x* above the digits.
+
+    A jianpu tie is printed as a small arc over the two notes, not as a
+    separate glyph.  Restrict the search to the narrow band immediately above
+    the digits so chord symbols and lyric text do not interfere.
+    """
+    import cv2
+
+    if image.ndim == 3:
+        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    else:
+        gray = image
+    height, width = gray.shape[:2]
+    half_width = max(10, round(bar_height * 0.9))
+    x0 = max(0, round(barline_x) - half_width)
+    x1 = min(width, round(barline_x) + half_width)
+    y0 = max(0, round(digit_top - bar_height * 0.55))
+    y1 = min(height, round(digit_top - bar_height * 0.05))
+    if x1 - x0 < 8 or y1 - y0 < 3:
+        return False
+
+    crop = gray[y0:y1, x0:x1]
+    _threshold, mask = cv2.threshold(
+        crop, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU
+    )
+    count, _labels, stats, _centroids = cv2.connectedComponentsWithStats(
+        mask, 8
+    )
+    min_width = max(10, round(bar_height * 0.3))
+    max_height = max(8, round(bar_height * 0.35))
+    for index in range(1, count):
+        x, _y, component_width, component_height, area = stats[index]
+        if component_width < min_width or not 2 <= component_height <= max_height:
+            continue
+        if area < 12 or area / float(component_width * component_height) > 0.55:
+            continue
+        left = x0 + x
+        right = left + component_width
+        if left < barline_x < right:
+            return True
+    return False
+
+
 def _merge_tied_notes(
-    notes: Sequence[MusicNote], *, bar_beats: float
+    notes: Sequence[MusicNote],
+    *,
+    bar_beats: float,
+    arc_tie_starts: Sequence[float] = (),
 ) -> tuple[tuple[MusicNote, ...], int]:
-    """Join whole-bar notes that are tied to the same pitch in the next bar.
+    """Join same-pitch notes that are tied across a bar line.
 
     Jianpu prints a tie across a bar line as a slur.  The layout parser works
-    one bar at a time and therefore cannot see that slur.  A note that fills a
-    whole bar and is followed at the next bar line by the same pitch is the
-    common case in this repertoire; joining it removes the extra attack while
-    leaving repeated short notes (and long-to-short repeats inside a bar)
+    one bar at a time and therefore cannot see that slur.  Two cases are
+    handled:
+
+    * a note that fills a whole bar and is followed by the same pitch at the
+      next bar line (the common case in this repertoire);
+    * any shorter note whose tie arc was detected in the source image
+      (``arc_tie_starts`` holds the start beats of those notes).
+
+    Repeated short notes and long-to-short repeats inside a bar stay
     untouched.
     """
     ordered = sorted(notes, key=lambda note: (note.start_beat, note.pitch))
     merged: list[MusicNote] = []
     joined = 0
     epsilon = 1e-6
+    arc_starts = set(arc_tie_starts)
     for note in ordered:
         if merged:
             previous = merged[-1]
+            tied = (
+                previous.duration >= bar_beats - epsilon
+                or previous.start_beat in arc_starts
+            )
             if (
-                previous.pitch == note.pitch
+                tied
+                and previous.pitch == note.pitch
                 and abs(previous.end_beat - note.start_beat) < epsilon
-                and previous.duration >= bar_beats - epsilon
-                and abs(previous.start_beat % bar_beats) < epsilon
                 and abs(note.start_beat % bar_beats) < epsilon
             ):
                 merged[-1] = replace(
@@ -1146,6 +1208,11 @@ class JianpuParser:
         rests: list[Rest] = []
         bar_number = 0
         start_beat = 0.0
+        arc_tie_starts: list[float] = []
+        previous_last: MusicNote | None = None
+        previous_barline_x: float | None = None
+        previous_digit_top: float | None = None
+        previous_bar_height: float | None = None
 
         for system in layout.systems:
             _assign_dashes(system)
@@ -1181,6 +1248,10 @@ class JianpuParser:
                             duration=bar_beats,
                         )
                     )
+                    previous_last = None
+                    previous_barline_x = None
+                    previous_digit_top = None
+                    previous_bar_height = None
                     start_beat += bar_beats
                     continue
 
@@ -1216,6 +1287,10 @@ class JianpuParser:
                             duration=bar_beats,
                         )
                     )
+                    previous_last = None
+                    previous_barline_x = None
+                    previous_digit_top = None
+                    previous_bar_height = None
                     start_beat += bar_beats
                     continue
 
@@ -1285,12 +1360,42 @@ class JianpuParser:
                 measures.append(measure)
                 all_notes.extend(note_events)
                 rests.extend(rest_events)
+                if (
+                    previous_last is not None
+                    and note_events
+                    and previous_barline_x is not None
+                    and previous_digit_top is not None
+                    and previous_bar_height is not None
+                    and note_events[0].pitch == previous_last.pitch
+                    and abs(previous_last.end_beat - note_events[0].start_beat) < 1e-6
+                    and abs(note_events[0].start_beat - start_beat) < 1e-6
+                    and abs(previous_last.end_beat % bar_beats) < 1e-6
+                    and _has_tie_arc(
+                        layout.image,
+                        barline_x=previous_barline_x,
+                        digit_top=previous_digit_top,
+                        bar_height=previous_bar_height,
+                    )
+                ):
+                    arc_tie_starts.append(previous_last.start_beat)
+                if note_events:
+                    previous_last = note_events[-1]
+                    previous_barline_x = span.x1
+                    previous_digit_top = min(digit.y for digit in digits)
+                    previous_bar_height = system.bar_height
+                else:
+                    previous_last = None
+                    previous_barline_x = None
+                    previous_digit_top = None
+                    previous_bar_height = None
                 start_beat += bar_beats
 
         if not measures:
             raise JianpuRecognitionError("no bars could be parsed from the image")
 
-        all_notes, tied_notes = _merge_tied_notes(all_notes, bar_beats=bar_beats)
+        all_notes, tied_notes = _merge_tied_notes(
+            all_notes, bar_beats=bar_beats, arc_tie_starts=arc_tie_starts
+        )
         if tied_notes:
             warnings.append(
                 f"merged {tied_notes} tied note(s) across barlines"
