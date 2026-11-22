@@ -25,12 +25,14 @@ from backend.api.schemas import (
     ScorePatch,
     ScorePatchResponse,
     ScoreResponse,
+    SegmentsOut,
+    SegmentsRequest,
     SongCreate,
     SongDetail,
     SongOut,
 )
 from backend.music.musicxml_export import MUSICXML_MEDIA_TYPE, export_musicxml
-from backend.services import chord_service
+from backend.services import chord_service, segment_service
 from backend.services.assets import save_original
 from backend.services.recognition_service import start_recognition
 from backend.services.score_edit import ScoreEditError, apply_score_edit
@@ -112,6 +114,40 @@ def get_score(song_id: str, store: StoreDep) -> ScoreResponse:
         song_id=song_id,
         revision=_revision_summary(revision),
         score=score_to_dict(score),
+    )
+
+
+@router.get("/songs/{song_id}/segments", response_model=SegmentsOut)
+def get_segments(song_id: str, store: StoreDep) -> SegmentsOut:
+    try:
+        revision, _score, segments = segment_service.load_segments(store, song_id)
+    except segment_service.SegmentError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return SegmentsOut(
+        song_id=song_id,
+        revision=_revision_summary(revision),
+        segments=segments,
+    )
+
+
+@router.put("/songs/{song_id}/segments", response_model=SegmentsOut)
+def put_segments(
+    song_id: str,
+    body: SegmentsRequest,
+    store: StoreDep,
+) -> SegmentsOut:
+    try:
+        revision, _score, segments = segment_service.replace_segments(
+            store,
+            song_id,
+            [item.model_dump() for item in body.segments],
+        )
+    except segment_service.SegmentError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return SegmentsOut(
+        song_id=song_id,
+        revision=_revision_summary(revision),
+        segments=segments,
     )
 
 
@@ -423,6 +459,8 @@ def create_arrangement(
             outro_bars=payload.outro_bars,
             body_repeats=payload.body_repeats,
             song_sections=payload.song_sections,
+            expression=payload.expression,
+            melody_mode=payload.melody_mode,
             render_audio=payload.render_audio,
         )
     except (chord_service.ChordEditError, ValueError) as exc:

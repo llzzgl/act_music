@@ -108,6 +108,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="jianpu: use generic intro/outro instead of the song's own bars",
     )
     parser.add_argument(
+        "--no-expression",
+        action="store_true",
+        help="disable phrase dynamics, cadence fills and sustain pedal",
+    )
+    parser.add_argument(
+        "--melody-mode",
+        choices=("throughout", "guide"),
+        default="throughout",
+        help="texture: keep the melody throughout or use it as a guide",
+    )
+    parser.add_argument(
         "--reference",
         default=None,
         help="hand-checked MusicXML reference used to score image recognition",
@@ -222,6 +233,8 @@ def _musicxml_results(
             wav_dir=args.wav_dir,
             soundfont=args.soundfont,
             normalize=not args.no_normalize,
+            expression=not args.no_expression,
+            melody_mode=args.melody_mode,
         )
         payload = _result_payload(pattern, build.score, build.midi_path, build.wav_path)
         payload["source_warnings"] = list(build.score.metadata.get("source_warnings", []))
@@ -250,6 +263,8 @@ def _image_results(
             soundfont=args.soundfont,
             normalize=not args.no_normalize,
             reference=args.reference,
+            expression=not args.no_expression,
+            melody_mode=args.melody_mode,
         )
         payload = _result_payload(pattern, build.score, build.midi_path, build.wav_path)
         payload["recognition"] = build.score.metadata.get("recognition")
@@ -291,6 +306,8 @@ def _jianpu_results(
             tempo=args.tempo,
             body_repeats=args.body_repeats,
             song_sections=not args.no_song_sections,
+            expression=not args.no_expression,
+            melody_mode=args.melody_mode,
         )
         payload = _result_payload(pattern, build.score, build.midi_path, build.wav_path)
         payload["recognition"] = build.score.metadata.get("recognition")

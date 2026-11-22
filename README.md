@@ -64,9 +64,12 @@
   导出 `source=revision` 接口与 `.musicxml` 下载；见 `docs/musicxml-export.md`。
 - M6.6（织体层）：`--pattern texture` 保留旋律，按 `ArrangementPlan` 的乐句密度/张力
   切换左手织体，并把旋律放在右手 guide line；详见 `docs/texture-arrangement.md`。
+- M6.7（表情与演奏段落）：`--pattern texture` 增加乐句级力度、CC64 踏板、终止加花；
+  `--melody-mode guide` 只在乐句/段落起点与终止处插入旋律，其余右手改织体；
+  工作台可标注带弱起和 0–2 小节过渡的演奏段落；详见 `docs/phase-c-expression.md`。
 - M6.4（分析层）：`--plan` 把简谱/MusicXML 展开为乐句、级数/功能、终止式、张力、
   旋律统计和建议织体密度，不改变 MIDI/WAV；见 `docs/arrangement-planning.md`。
-- 288 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
+- 294 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
 
 ## 目录结构
 
@@ -300,6 +303,16 @@ python -m backend.cli.main \
 python -m backend.cli.main \
   --jianpu storage/worktmp/jianpu/ref.jpg \
   --pattern texture --base-octave 3 --json
+
+# Phase C：只在乐句/段落起点引导旋律，带力度/踏板/加花
+python -m backend.cli.main \
+  --jianpu storage/worktmp/jianpu/ref.jpg \
+  --pattern texture --melody-mode guide --base-octave 3 --json
+
+# 关闭表情层
+python -m backend.cli.main \
+  --jianpu storage/worktmp/jianpu/ref.jpg \
+  --pattern texture --no-expression --base-octave 3 --json
 ```
 
 默认使用谱面上方的和弦符号（OCR 预填，漏识别处推断补齐）、2 遍主体和歌曲自身
@@ -342,7 +355,7 @@ OSMD，并提供“下载 MusicXML”；识别原稿仍可通过 `?source=recogn
 - 接口、版本链与状态机见 [`docs/phase5-data-model.md`](docs/phase5-data-model.md)，
   页面与校正范围见 [`docs/web-workbench-architecture.md`](docs/web-workbench-architecture.md)。
 
-统一检查（ruff + compileall + pytest，共 288 个测试）：
+统一检查（ruff + compileall + pytest，共 294 个测试）：
 
 ```powershell
 python tools\check.py

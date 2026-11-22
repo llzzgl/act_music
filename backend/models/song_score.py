@@ -349,6 +349,26 @@ class TimeSignatureEvent:
 
 
 @dataclass(frozen=True)
+class ControlChange:
+    """A MIDI controller event on a track (currently sustain pedal, CC64)."""
+
+    beat: float
+    controller: int
+    value: int
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "beat", float(self.beat))
+        object.__setattr__(self, "controller", int(self.controller))
+        object.__setattr__(self, "value", int(self.value))
+        if self.beat < -EPS:
+            raise ValueError(f"control change beat must be >= 0, got {self.beat}")
+        if not 0 <= self.controller <= 127:
+            raise ValueError(f"controller must be 0..127, got {self.controller}")
+        if not 0 <= self.value <= 127:
+            raise ValueError(f"controller value must be 0..127, got {self.value}")
+
+
+@dataclass(frozen=True)
 class Track:
     """One MIDI track / voice (right hand or left hand for this PoC)."""
 
@@ -357,6 +377,7 @@ class Track:
     program: int
     hand: Hand
     notes: tuple[MusicNote, ...] = ()
+    control_changes: tuple[ControlChange, ...] = ()
 
     def __post_init__(self) -> None:
         if self.index < 0:
@@ -384,6 +405,8 @@ class ArrangementConfig:
     final_bass_octave: int = 2
     velocity: int = 80
     program: int = 0  # General MIDI acoustic grand piano
+    expression: bool = True
+    melody_mode: str = "throughout"  # "throughout" or "guide" (texture only)
 
     def __post_init__(self) -> None:
         # "none" marks a parsed source score that has not been arranged yet.
@@ -391,6 +414,10 @@ class ArrangementConfig:
             raise ValueError(
                 f"unsupported pattern {self.pattern!r}; "
                 "expected block, arpeggio, bass_chord, texture or none"
+            )
+        if self.melody_mode not in ("throughout", "guide"):
+            raise ValueError(
+                f"melody_mode must be 'throughout' or 'guide', got {self.melody_mode!r}"
             )
         for name in ("intro_bars", "body_bars", "outro_bars"):
             value = getattr(self, name)
@@ -635,6 +662,13 @@ class SongScore:
             if len({track.hand.voice for track in self.tracks}) != len(self.tracks):
                 raise ValueError("tracks must use distinct voices")
             for track in self.tracks:
+                for event in track.control_changes:
+                    if event.beat > self.total_beats + EPS:
+                        raise ValueError(
+                            f"track {track.name!r}: controller {event.controller} "
+                            f"event at beat {event.beat} lies past the song end "
+                            f"({self.total_beats})"
+                        )
                 ordered = sorted(track.notes, key=lambda n: (n.start_beat, n.pitch))
                 by_pitch: dict[int, list[MusicNote]] = {}
                 for note in ordered:

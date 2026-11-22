@@ -57,6 +57,35 @@ class ScorePatchResponse(BaseModel):
     validation: dict[str, Any]
 
 
+class PlaybackSegmentIn(BaseModel):
+    name: str = Field(default="", max_length=40)
+    start_bar: int = Field(ge=1)
+    end_bar: int = Field(ge=1)
+    start_offset_beats: float = Field(default=0.0, ge=0)
+    transition_bars: int = Field(default=1, ge=0, le=2)
+
+
+class SegmentsRequest(BaseModel):
+    segments: list[PlaybackSegmentIn] = Field(default_factory=list)
+
+
+class PlaybackSegmentOut(BaseModel):
+    name: str
+    start_bar: int
+    end_bar: int
+    start_offset_beats: float
+    transition_bars: int
+    start_beat: float
+    end_beat: float
+    play_from_beat: float
+
+
+class SegmentsOut(BaseModel):
+    song_id: str
+    revision: RevisionSummary
+    segments: list[PlaybackSegmentOut] = Field(default_factory=list)
+
+
 class HealthResponse(BaseModel):
     status: str
     schema_version: int
@@ -153,6 +182,8 @@ class ArrangeRequest(BaseModel):
     outro_bars: int = Field(default=4, ge=0, le=16)
     body_repeats: int = Field(default=1, ge=1, le=8)
     song_sections: bool = False
+    expression: bool = True
+    melody_mode: Literal["throughout", "guide"] = "throughout"
     render_audio: bool = True
 
 

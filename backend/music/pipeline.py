@@ -267,9 +267,22 @@ def build_score(config: PocConfig) -> SongScore:
     return score
 
 
-def _track(index: int, hand: Hand, program: int, notes: list[MusicNote]) -> Track:
+def _track(
+    index: int,
+    hand: Hand,
+    program: int,
+    notes: list[MusicNote],
+    control_changes: tuple = (),
+) -> Track:
     ordered = tuple(sorted(notes, key=lambda note: (note.start_beat, note.pitch)))
-    return Track(index=index, name=f"{hand.value}_hand", program=program, hand=hand, notes=ordered)
+    return Track(
+        index=index,
+        name=f"{hand.value}_hand",
+        program=program,
+        hand=hand,
+        notes=ordered,
+        control_changes=control_changes,
+    )
 
 
 def generate(
@@ -308,6 +321,10 @@ def build_score_from_musicxml(
     intro_bars: int = 4,
     outro_bars: int = 4,
     analysis: ChordAnalysis | None = None,
+    body_repeats: int = 1,
+    song_sections: bool = False,
+    expression: bool = True,
+    melody_mode: str = "throughout",
 ) -> SongScore:
     """Turn a parsed MusicXML score into a performable accompaniment.
 
@@ -325,6 +342,10 @@ def build_score_from_musicxml(
         pattern=pattern,
         intro_bars=intro_bars,
         outro_bars=outro_bars,
+        body_repeats=body_repeats,
+        song_sections=song_sections,
+        expression=expression,
+        melody_mode=melody_mode,
     )
 
 
@@ -416,8 +437,14 @@ def build_score_from_analysis(
     tempo: float | None = None,
     body_repeats: int = 1,
     song_sections: bool = False,
+    expression: bool = True,
+    melody_mode: str = "throughout",
 ) -> SongScore:
     """Arrange an explicit chord analysis (automatic or manually corrected).
+
+    ``expression`` applies phrase dynamics, cadence fills and sustain-pedal CC64
+    to the texture pattern.  ``melody_mode="guide"`` keeps the right-hand melody
+    only at phrase/cadence entries and fills the other bars with chord texture.
 
     Windows may be shorter or longer than a measure (M5.4 split-window editing),
     as long as they start at beat 0 and cover the parsed score without gaps.
@@ -430,6 +457,8 @@ def build_score_from_analysis(
         raise ValueError("intro/outro bar counts must be >= 0")
     if body_repeats < 1:
         raise ValueError("body_repeats must be >= 1")
+    if melody_mode not in ("throughout", "guide"):
+        raise ValueError("melody_mode must be 'throughout' or 'guide'")
     if tempo is not None and tempo <= 0:
         raise ValueError("tempo must be > 0")
     if analysis.events and abs(analysis.events[0].start_beat) > EPS:
@@ -504,6 +533,8 @@ def build_score_from_analysis(
         intro_bars=intro_bars,
         body_bars=body_bars * body_repeats,
         outro_bars=outro_bars,
+        expression=expression,
+        melody_mode=melody_mode,
     )
     texture = None
     if pattern == TEXTURE_PATTERN:
@@ -516,6 +547,9 @@ def build_score_from_analysis(
             outro_bars=outro_bars,
             body_repeats=body_repeats,
             bar_beats=bar_beats,
+            expression=expression,
+            melody_mode=melody_mode,
+            segments=tuple(parsed.metadata.get("segments", ())),
         )
         notes = list(texture.notes)
     else:
@@ -549,7 +583,13 @@ def build_score_from_analysis(
     by_hand = split_by_hand(notes)
     tracks = (
         _track(0, Hand.RIGHT, arrangement.program, by_hand[Hand.RIGHT]),
-        _track(1, Hand.LEFT, arrangement.program, by_hand[Hand.LEFT]),
+        _track(
+            1,
+            Hand.LEFT,
+            arrangement.program,
+            by_hand[Hand.LEFT],
+            texture.pedal_events if texture is not None else (),
+        ),
     )
 
     sections: list[Section] = []
@@ -620,13 +660,38 @@ def build_score_from_analysis(
             "bar_beats": bar_beats,
             "analysis_mode": mode,
             "chord_digest": analysis.digest,
+            "segments": list(parsed.metadata.get("segments", ())),
+            "expression": expression,
+            "melody_mode": melody_mode,
             **(
                 {
                     "texture": {
                         "melody_notes": len(texture.melody),
                         "accompaniment_notes": len(texture.accompaniment),
+                        "right_hand_comp_notes": len(texture.right_hand_comp),
                         "legato_notes": texture.legato_notes,
                         "phrases": len(texture.plan.phrases),
+                        "melody_mode": texture.melody_mode,
+                        "guide_bars": list(texture.guide_bars),
+                        "fills": sum(
+                            1 for item in (texture.expression.phrases if texture.expression else ())
+                            if item.fill != "none"
+                        ),
+                        "pedal_events": len(texture.pedal_events),
+                        "expression": (
+                            [
+                                {
+                                    "phrase": item.phrase_index,
+                                    "dynamic": item.dynamic,
+                                    "articulation": item.articulation,
+                                    "pedal": item.pedal,
+                                    "fill": item.fill,
+                                }
+                                for item in texture.expression.phrases
+                            ]
+                            if texture.expression
+                            else []
+                        ),
                     }
                 }
                 if texture is not None
@@ -715,6 +780,10 @@ def generate_from_musicxml(
     intro_bars: int = 4,
     outro_bars: int = 4,
     analysis: ChordAnalysis | None = None,
+    body_repeats: int = 1,
+    song_sections: bool = False,
+    expression: bool = True,
+    melody_mode: str = "throughout",
     render: bool = True,
     midi_dir: str | Path = DEFAULT_MIDI_DIR,
     wav_dir: str | Path = DEFAULT_AUDIO_DIR,
@@ -741,6 +810,10 @@ def generate_from_musicxml(
         intro_bars=intro_bars,
         outro_bars=outro_bars,
         analysis=analysis,
+        body_repeats=body_repeats,
+        song_sections=song_sections,
+        expression=expression,
+        melody_mode=melody_mode,
     )
     score.metadata["source_warnings"] = list(parsed.warnings)
     score.metadata["source_statistics"] = {
@@ -781,6 +854,10 @@ def generate_from_image(
     pattern: str = "arpeggio",
     intro_bars: int = 4,
     outro_bars: int = 4,
+    body_repeats: int = 1,
+    song_sections: bool = False,
+    expression: bool = True,
+    melody_mode: str = "throughout",
     render: bool = True,
     midi_dir: str | Path = DEFAULT_MIDI_DIR,
     wav_dir: str | Path = DEFAULT_AUDIO_DIR,
@@ -806,6 +883,10 @@ def generate_from_image(
         pattern=pattern,
         intro_bars=intro_bars,
         outro_bars=outro_bars,
+        body_repeats=body_repeats,
+        song_sections=song_sections,
+        expression=expression,
+        melody_mode=melody_mode,
     )
     quality_payload: dict[str, object] | None = None
     if reference is not None:
@@ -876,6 +957,8 @@ def generate_from_jianpu(
     tempo: float | None = None,
     body_repeats: int = 2,
     song_sections: bool = True,
+    expression: bool = True,
+    melody_mode: str = "throughout",
 ) -> ScoreBuildResult:
     """Jianpu image -> SongScore -> accompaniment -> MIDI (-> WAV)."""
     from backend.omr.jianpu_recognition import JianpuRecognitionError, recognize_jianpu
@@ -947,6 +1030,8 @@ def generate_from_jianpu(
         outro_bars=outro_bars,
         body_repeats=body_repeats,
         song_sections=song_sections,
+        expression=expression,
+        melody_mode=melody_mode,
     )
     score.metadata["final_bar_repaired"] = repaired
     score.metadata["source_image"] = str(recognition.source_path)

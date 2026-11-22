@@ -34,7 +34,8 @@ _TICK_PRIORITY = {
     "track_name": 3,
     "program_change": 4,
     "note_off": 5,
-    "note_on": 6,
+    "control_change": 6,
+    "note_on": 7,
 }
 
 _SHARP_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
@@ -112,6 +113,18 @@ def _note_track(score: SongScore, track: Track, channel: int, ppq: int) -> MidiT
             ),
         ),
     ]
+    for event in track.control_changes:
+        events.append(
+            (
+                beat_to_tick(event.beat, ppq),
+                Message(
+                    "control_change",
+                    channel=channel,
+                    control=int(event.controller),
+                    value=int(event.value),
+                ),
+            )
+        )
     for note in track.notes:
         start = beat_to_tick(note.start_beat, ppq)
         end = max(beat_to_tick(note.end_beat, ppq), start + 1)

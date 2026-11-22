@@ -20,8 +20,15 @@ from backend.models.song_score import (
     VOICE_LEFT,
     VOICE_RIGHT,
     Chord,
+    ControlChange,
     MusicNote,
     SongScore,
+)
+from backend.music.expression import (
+    ExpressionPlan,
+    PhraseExpression,
+    build_expression_plan,
+    dynamic_velocity,
 )
 from backend.music.phrase_analysis import build_arrangement_plan
 from backend.music.theory import CHORD_INTERVALS, midi_pitch
@@ -45,6 +52,11 @@ class TextureArrangement:
     accompaniment: tuple[MusicNote, ...]
     plan: ArrangementPlan
     legato_notes: int
+    right_hand_comp: tuple[MusicNote, ...] = ()
+    expression: ExpressionPlan | None = None
+    pedal_events: tuple[ControlChange, ...] = ()
+    melody_mode: str = "throughout"
+    guide_bars: tuple[int, ...] = ()
 
 
 def _clamp(value: float, low: float, high: float) -> int:
@@ -126,17 +138,19 @@ def _body_velocity(
     *,
     bar_beats: float,
     note_index: int,
+    dynamic: float = 0.55,
 ) -> int:
     if style.startswith("intro"):
-        base = 40.0
+        base = 39.0
     elif style == "outro_sustain":
-        base = 43.0
+        base = 42.0
     else:
-        base = 48.0 + 10.0 * min(1.0, hd / 2.5) + 5.0 * tension
+        base = 45.0 + 10.0 * min(1.0, hd / 2.5) + 5.0 * tension
+    base *= 0.82 + 0.3 * max(0.0, min(1.0, dynamic))
     phase = start_beat % bar_beats
     accent = 5 if abs(phase) < 0.1 else 2 if abs(phase - bar_beats / 2) < 0.1 else -3
     human = (note_index * 7) % 5 - 2
-    return _clamp(base + accent + human, 38, 68)
+    return _clamp(base + accent + human, 34, 76)
 
 
 def _add_accompaniment(
@@ -150,6 +164,7 @@ def _add_accompaniment(
     note_index: int,
     bar_beats: float,
     total_end_beat: float,
+    dynamic: float = 0.55,
 ) -> None:
     start = chord.start_beat
     duration = chord.duration
@@ -162,6 +177,7 @@ def _add_accompaniment(
         start,
         bar_beats=bar_beats,
         note_index=note_index,
+        dynamic=dynamic,
     )
 
     # A single held bass note anchors every chord segment.  Ending just before
@@ -239,32 +255,72 @@ def _add_accompaniment(
         )
 
 
+def _guide_bars(
+    plan: ArrangementPlan,
+    *,
+    body_bars: int,
+    segments: Sequence[dict[str, object]],
+) -> tuple[int, ...]:
+    """Bars where the melody should enter in guide mode.
+
+    The melody appears at every phrase opening and at cadence bars, plus the
+    first bar of a user-annotated segment.  This keeps a clear guide without
+    playing the whole tune in the right hand.
+    """
+    bars: set[int] = set()
+    for phrase in plan.phrases:
+        bars.add(max(1, min(body_bars, phrase.start_bar)))
+        if phrase.cadence != "none":
+            bars.add(max(1, min(body_bars, phrase.end_bar)))
+    for segment in segments:
+        try:
+            start_bar = int(segment.get("start_bar", 0))  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            continue
+        if start_bar > 0:
+            bars.add(max(1, min(body_bars, start_bar)))
+            if start_bar + 1 <= body_bars:
+                bars.add(start_bar + 1)
+    return tuple(sorted(bars))
+
+
 def _melody_notes(
     parsed: SongScore,
     plan: ArrangementPlan,
+    expression: ExpressionPlan | None,
     *,
     body_start_beat: float,
     body_bars: int,
     body_repeats: int,
     bar_beats: float,
+    melody_mode: str,
+    guide_bars: Sequence[int],
 ) -> tuple[list[MusicNote], int]:
     melody: list[MusicNote] = []
     legato_notes = 0
+    selected_bars = set(guide_bars)
     for repeat_index in range(body_repeats):
         offset = body_start_beat + repeat_index * body_bars * bar_beats
         block: list[MusicNote] = []
         for index, note in enumerate(parsed.notes):
             body_bar = int(note.start_beat // bar_beats) + 1
             body_bar = max(1, min(body_bars, body_bar))
-            phrase = _phrase_for_bar(plan, body_bar)
+            if melody_mode == "guide" and body_bar not in selected_bars:
+                continue
+            phrase_expression = expression.at_beat(note.start_beat) if expression else None
+            dynamic = phrase_expression.dynamic if phrase_expression else 0.62
             phase = note.start_beat % bar_beats
             accent = 4 if abs(phase) < 0.1 else 1 if abs(phase - bar_beats / 2) < 0.1 else 0
-            velocity = 91 + 7 * phrase.tension + accent + ((index % 4) - 1)
+            velocity = dynamic_velocity(94.0, dynamic, accent=accent + ((index % 4) - 1))
+            duration = note.duration
+            if phrase_expression and phrase_expression.articulation == "staccato":
+                duration = max(0.12, duration * 0.72)
             block.append(
                 replace(
                     note,
                     start_beat=offset + note.start_beat,
-                    velocity=_clamp(velocity, 84, 106),
+                    duration=duration,
+                    velocity=_clamp(velocity, 80, 112),
                     voice=VOICE_RIGHT,
                     voice_id=1,
                 )
@@ -273,6 +329,131 @@ def _melody_notes(
         legato_notes += connected
         melody.extend(block)
     return melody, legato_notes
+
+
+def _right_tones(chord: Chord) -> list[int]:
+    tones: list[int] = []
+    for interval in CHORD_INTERVALS[chord.quality]:
+        pitch = midi_pitch((chord.root_pc + interval) % 12, 4)
+        while pitch > 84:
+            pitch -= 12
+        while pitch < 60:
+            pitch += 12
+        if pitch not in tones:
+            tones.append(pitch)
+    return sorted(tones)
+
+
+def _add_right_comp(
+    notes: list[MusicNote],
+    chord: Chord,
+    *,
+    style: str,
+    hd: float,
+    tension: float,
+    phrase_index: int,
+    bar_start: float,
+    bar_end: float,
+    bar_beats: float,
+    note_index: int,
+) -> None:
+    """Right-hand chord/arpeggio texture for bars without a melody note."""
+    start = max(chord.start_beat, bar_start)
+    end = min(chord.end_beat, bar_end)
+    duration = end - start
+    if duration <= 0.12:
+        return
+    tones = _right_tones(chord)
+    if not tones:
+        return
+    base = 55.0 + 10.0 * min(1.0, hd / 2.5) + 5.0 * tension
+    if style == "outro_sustain":
+        for tone in tones:
+            _add(notes, tone, start, duration - 0.05, _clamp(base - 2, 48, 76), voice=VOICE_RIGHT)
+        return
+    if style == "pop_wide" or style == "hymn" or style.startswith("intro"):
+        offsets = (0.0, bar_beats / 2.0) if duration >= bar_beats - 0.1 else (0.0,)
+        for offset in offsets:
+            if offset >= duration - 0.1:
+                continue
+            for tone in tones:
+                _add(
+                    notes,
+                    tone,
+                    start + offset,
+                    min(1.5, duration - offset - 0.05),
+                    _clamp(base - (0 if offset == 0 else 2), 48, 76),
+                    voice=VOICE_RIGHT,
+                )
+        return
+
+    count = 8 if hd >= 1.5 and duration >= bar_beats - 0.1 else 4 if duration >= bar_beats - 0.1 else 2
+    slot = duration / count
+    patterns = ((0, 1, 2, 1, 0, 2, 1, 2), (0, 2, 1, 2, 0, 1, 2, 1))
+    pattern = patterns[phrase_index % 2]
+    for step in range(count):
+        tone = tones[pattern[step % len(pattern)] % len(tones)]
+        accent = 3 if step in (0, count // 2) else -2
+        _add(
+            notes,
+            tone,
+            start + step * slot,
+            slot * 0.72,
+            _clamp(base + accent, 48, 76),
+            voice=VOICE_RIGHT,
+        )
+
+
+def _add_fill(
+    notes: list[MusicNote],
+    existing: Sequence[MusicNote],
+    chord: Chord,
+    expression: PhraseExpression,
+    *,
+    fill_start: float,
+    fill_end: float,
+    note_index: int,
+) -> None:
+    """Add a short cadence pickup only when the right hand is free."""
+    if expression.fill == "none" or expression.fill_beats <= 0:
+        return
+    if fill_end - fill_start < 0.4:
+        return
+    if any(
+        note.voice == VOICE_RIGHT
+        and note.start_beat < fill_end - 1e-6
+        and note.end_beat > fill_start + 1e-6
+        for note in existing
+    ):
+        return
+    tones = _right_tones(chord)
+    if not tones:
+        return
+    if expression.fill == "scale":
+        pitches = [tones[0], tones[1] if len(tones) > 1 else tones[0], tones[-1]]
+    else:
+        pitches = [tones[0], tones[-1], tones[-2] if len(tones) > 1 else tones[0]]
+    step = (fill_end - fill_start) / max(1, len(pitches))
+    for index, pitch in enumerate(pitches):
+        _add(
+            notes,
+            pitch,
+            fill_start + index * step,
+            step * 0.8,
+            _clamp(58 + 3 * (index + 1) + (note_index % 3), 56, 74),
+            voice=VOICE_RIGHT,
+        )
+
+
+def _pedal_events(chords: Sequence[Chord], total_end: float) -> tuple[ControlChange, ...]:
+    events: list[ControlChange] = []
+    for chord in chords:
+        if chord.duration <= 0.2:
+            continue
+        events.append(ControlChange(beat=chord.start_beat, controller=64, value=0))
+        events.append(ControlChange(beat=chord.start_beat, controller=64, value=127))
+    events.append(ControlChange(beat=max(0.0, total_end - 0.02), controller=64, value=0))
+    return tuple(events)
 
 
 def arrange_texture(
@@ -285,16 +466,24 @@ def arrange_texture(
     outro_bars: int,
     body_repeats: int,
     bar_beats: float,
+    expression: bool = True,
+    melody_mode: str = "throughout",
+    segments: Sequence[dict[str, object]] = (),
 ) -> TextureArrangement:
-    """Keep the melody and add phrase-aware left-hand accompaniment.
+    """Keep or guide the melody and add phrase-aware expression and accompaniment.
 
     ``chords`` must already describe the complete intro/body/outro timeline;
-    the body is repeated ``body_repeats`` times.  The returned notes use only
-    the two performance voices, so ``SongScore`` can build its two tracks.
+    the body is repeated ``body_repeats`` times.  In ``guide`` mode the right
+    hand plays chord/arpeggio texture in bars without a melody entry, so the
+    melody becomes a deliberate guide instead of a continuous part.
     """
     if body_repeats < 1:
         raise ValueError("body_repeats must be >= 1")
+    if melody_mode not in ("throughout", "guide"):
+        raise ValueError("melody_mode must be 'throughout' or 'guide'")
     plan = build_arrangement_plan(parsed, analysis=analysis)
+    expression_plan = build_expression_plan(plan, bar_beats=bar_beats) if expression else None
+    guide_bars = _guide_bars(plan, body_bars=body_bars, segments=segments) if melody_mode == "guide" else ()
     body_start = intro_bars * bar_beats
     repeated_body_bars = body_bars * body_repeats
     body_end = body_start + repeated_body_bars * bar_beats
@@ -303,11 +492,84 @@ def arrange_texture(
     melody, legato_notes = _melody_notes(
         parsed,
         plan,
+        expression_plan,
         body_start_beat=body_start,
         body_bars=body_bars,
         body_repeats=body_repeats,
         bar_beats=bar_beats,
+        melody_mode=melody_mode,
+        guide_bars=guide_bars,
     )
+
+    # Which (repeat, body bar) pairs already have a melody note.
+    played: set[tuple[int, int]] = set()
+    for note in melody:
+        relative = note.start_beat - body_start
+        repeat = int(relative // (body_bars * bar_beats))
+        first = int((relative % (body_bars * bar_beats)) // bar_beats) + 1
+        last = int(
+            ((relative % (body_bars * bar_beats)) + max(note.duration, 0.01) - 1e-9)
+            // bar_beats
+        ) + 1
+        for bar in range(first, last + 1):
+            played.add((repeat, max(1, min(body_bars, bar))))
+
+    right_comp: list[MusicNote] = []
+    if melody_mode == "guide":
+        for repeat in range(body_repeats):
+            for body_bar in range(1, body_bars + 1):
+                if (repeat, body_bar) in played:
+                    continue
+                bar_start = body_start + repeat * body_bars * bar_beats + (body_bar - 1) * bar_beats
+                bar_end = bar_start + bar_beats
+                phrase = _phrase_for_bar(plan, body_bar)
+                for chord in chords:
+                    if chord.end_beat <= bar_start + EPS or chord.start_beat >= bar_end - EPS:
+                        continue
+                    _add_right_comp(
+                        right_comp,
+                        chord,
+                        style=phrase.suggested_texture,
+                        hd=phrase.suggested_hd,
+                        tension=phrase.tension,
+                        phrase_index=phrase.index,
+                        bar_start=bar_start,
+                        bar_end=bar_end,
+                        bar_beats=bar_beats,
+                        note_index=body_bar + repeat,
+                    )
+
+    fills = 0
+    if expression_plan is not None:
+        for repeat in range(body_repeats):
+            for phrase_expression in expression_plan.phrases:
+                if phrase_expression.fill == "none":
+                    continue
+                fill_end = body_start + repeat * body_bars * bar_beats + phrase_expression.end_beat
+                fill_start = fill_end - phrase_expression.fill_beats
+                chord = next(
+                    (
+                        candidate
+                        for candidate in chords
+                        if candidate.start_beat <= fill_start + EPS
+                        and candidate.end_beat > fill_start + EPS
+                    ),
+                    None,
+                )
+                if chord is None:
+                    continue
+                before = len(right_comp)
+                _add_fill(
+                    right_comp,
+                    (*melody, *right_comp),
+                    chord,
+                    phrase_expression,
+                    fill_start=max(0.0, fill_start),
+                    fill_end=min(total_end, fill_end),
+                    note_index=repeat * 10 + phrase_expression.phrase_index,
+                )
+                if len(right_comp) > before:
+                    fills += 1
 
     accompaniment: list[MusicNote] = []
     for index, chord in enumerate(chords):
@@ -325,6 +587,10 @@ def arrange_texture(
             hd = phrase.suggested_hd
             tension = phrase.tension
             phrase_index = phrase.index
+        expression_phrase = expression_plan.at_beat(
+            max(0.0, chord.start_beat - body_start) % (body_bars * bar_beats)
+        ) if expression_plan else None
+        dynamic = expression_phrase.dynamic if expression_phrase else 0.55
         _add_accompaniment(
             accompaniment,
             chord,
@@ -335,13 +601,22 @@ def arrange_texture(
             note_index=index,
             bar_beats=bar_beats,
             total_end_beat=total_end,
+            dynamic=dynamic,
         )
 
-    notes = tuple(sorted((*melody, *accompaniment), key=lambda n: (n.start_beat, n.pitch)))
+    notes = tuple(
+        sorted((*melody, *right_comp, *accompaniment), key=lambda n: (n.start_beat, n.pitch))
+    )
+    pedal_events = _pedal_events(chords, total_end) if expression_plan is not None else ()
     return TextureArrangement(
         notes=notes,
         melody=tuple(melody),
         accompaniment=tuple(accompaniment),
         plan=plan,
         legato_notes=legato_notes,
+        right_hand_comp=tuple(right_comp),
+        expression=expression_plan,
+        pedal_events=pedal_events,
+        melody_mode=melody_mode,
+        guide_bars=guide_bars,
     )

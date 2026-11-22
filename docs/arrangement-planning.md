@@ -8,7 +8,8 @@ Phase A 已实现，属于“只分析、不改变音频”的一层。它把已
 
 Phase B 的首个产品化实现是 `--pattern texture`：它读取这份计划，保留旋律并
 按乐句切换左手织体；默认的 `block`/`arpeggio`/`bass_chord` 仍不读取计划。
-详见 [`docs/texture-arrangement.md`](texture-arrangement.md)。
+详见 [`docs/texture-arrangement.md`](texture-arrangement.md)；Phase C 的表情与段落见
+[`docs/phase-c-expression.md`](phase-c-expression.md)。
 
 ## 命令
 

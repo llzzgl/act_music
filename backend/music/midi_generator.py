@@ -36,12 +36,22 @@ def inspect_midi(path: str | Path) -> dict[str, Any]:
     """Read a MIDI file back and summarize it for tests and CLI reports."""
     midi = pretty_midi.PrettyMIDI(str(path))
     instruments = []
+    control_changes: list[dict[str, Any]] = []
     min_pitch: int | None = None
     max_pitch: int | None = None
     note_count = 0
     for instrument in midi.instruments:
         pitches = [note.pitch for note in instrument.notes]
         note_count += len(pitches)
+        for control in instrument.control_changes:
+            control_changes.append(
+                {
+                    "track": instrument.name,
+                    "controller": int(control.number),
+                    "value": int(control.value),
+                    "time": round(float(control.time), 4),
+                }
+            )
         if pitches:
             min_pitch = min(pitches) if min_pitch is None else min(min_pitch, min(pitches))
             max_pitch = max(pitches) if max_pitch is None else max(max_pitch, max(pitches))
@@ -53,6 +63,7 @@ def inspect_midi(path: str | Path) -> dict[str, Any]:
                 "note_count": len(pitches),
                 "min_pitch": int(min(pitches)) if pitches else None,
                 "max_pitch": int(max(pitches)) if pitches else None,
+                "control_change_count": len(instrument.control_changes),
             }
         )
 
@@ -70,6 +81,7 @@ def inspect_midi(path: str | Path) -> dict[str, Any]:
         "duration_seconds": round(float(midi.get_end_time()), 3),
         "track_count": len(midi.instruments),
         "note_count": int(note_count),
+        "control_changes": control_changes,
         "min_pitch": int(min_pitch) if min_pitch is not None else None,
         "max_pitch": int(max_pitch) if max_pitch is not None else None,
         "instruments": instruments,

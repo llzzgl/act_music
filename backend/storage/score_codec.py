@@ -12,6 +12,7 @@ from typing import Any
 from backend.models.song_score import (
     ArrangementConfig,
     Chord,
+    ControlChange,
     Hand,
     KeySignatureEvent,
     Measure,
@@ -236,6 +237,14 @@ def _track_to_dict(track: Track) -> dict[str, Any]:
         "program": track.program,
         "hand": track.hand.value,
         "notes": [_note_to_dict(note) for note in track.notes],
+        "control_changes": [
+            {
+                "beat": event.beat,
+                "controller": event.controller,
+                "value": event.value,
+            }
+            for event in track.control_changes
+        ],
     }
 
 
@@ -246,6 +255,14 @@ def _track_from_dict(data: dict[str, Any]) -> Track:
         program=int(data.get("program", 0)),
         hand=Hand(str(data.get("hand", "right"))),
         notes=tuple(_note_from_dict(item) for item in data.get("notes", ())),
+        control_changes=tuple(
+            ControlChange(
+                beat=float(item["beat"]),
+                controller=int(item["controller"]),
+                value=int(item["value"]),
+            )
+            for item in data.get("control_changes", ())
+        ),
     )
 
 
@@ -260,6 +277,8 @@ def _arrangement_to_dict(config: ArrangementConfig) -> dict[str, Any]:
         "final_bass_octave": config.final_bass_octave,
         "velocity": config.velocity,
         "program": config.program,
+        "expression": config.expression,
+        "melody_mode": config.melody_mode,
     }
 
 
@@ -274,6 +293,8 @@ def _arrangement_from_dict(data: dict[str, Any]) -> ArrangementConfig:
         final_bass_octave=int(data.get("final_bass_octave", 2)),
         velocity=int(data.get("velocity", 80)),
         program=int(data.get("program", 0)),
+        expression=bool(data.get("expression", True)),
+        melody_mode=str(data.get("melody_mode", "throughout")),
     )
 
 

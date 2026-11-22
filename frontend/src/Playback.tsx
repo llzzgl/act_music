@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Midi } from "@tonejs/midi";
 import * as Tone from "tone";
-import type { Arrangement } from "./api";
+import type { Arrangement, PlaybackSegment } from "./api";
 
 type NoteEvent = {
   midi: number;
@@ -15,6 +15,7 @@ type Props = {
   barBeats: number;
   totalBars: number;
   sections: { name: string; start_bar: number; end_bar: number }[];
+  segments?: PlaybackSegment[];
 };
 
 const SECTION_TEXT: Record<string, string> = {
@@ -24,7 +25,7 @@ const SECTION_TEXT: Record<string, string> = {
   song: "整首",
 };
 
-export default function Playback({ arrangement, barBeats, totalBars, sections }: Props) {
+export default function Playback({ arrangement, barBeats, totalBars, sections, segments = [] }: Props) {
   const [bpm, setBpm] = useState(arrangement.tempo || 100);
   const [playing, setPlaying] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -212,6 +213,18 @@ export default function Playback({ arrangement, barBeats, totalBars, sections }:
     }
   };
 
+  const playSegment = (segment: PlaybackSegment) => {
+    const leadInBar = Math.max(1, segment.start_bar - segment.transition_bars);
+    setLoopStartBar(leadInBar);
+    setLoopEndBar(segment.end_bar);
+    loopRef.current = { enabled: loopEnabled, startBar: leadInBar, endBar: segment.end_bar };
+    if (playing) {
+      scheduleFrom(segment.play_from_beat);
+    } else {
+      setPositionBeat(segment.play_from_beat);
+    }
+  };
+
   const changeTempo = (value: number) => {
     const next = Math.min(220, Math.max(30, Math.round(value)));
     const beat = currentBeat();
@@ -297,6 +310,20 @@ export default function Playback({ arrangement, barBeats, totalBars, sections }:
           </button>
         </label>
       </div>
+      {segments.length > 0 && (
+        <div className="playback-segments">
+          {segments.map((segment, index) => (
+            <button
+              key={`${segment.name}-${segment.start_bar}-${index}`}
+              onClick={() => playSegment(segment)}
+              title={`从第 ${segment.start_bar} 小节${segment.start_offset_beats ? `第 ${segment.start_offset_beats} 拍` : ""}开始，提前 ${segment.transition_bars} 小节进入`}
+            >
+              {segment.name}（{segment.start_bar}
+              {segment.start_offset_beats ? `+${segment.start_offset_beats}` : ""}–{segment.end_bar}）
+            </button>
+          ))}
+        </div>
+      )}
       {sections.length > 0 && (
         <div className="playback-sections">
           {sections.map((section) => (

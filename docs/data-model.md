@@ -138,23 +138,43 @@ TimeSignatureEvent(beat: float, time_signature: TimeSignature)
 
 ```python
 Track(index: int, name: str, program: int, hand: Hand,
-      notes: tuple[MusicNote, ...])
+      notes: tuple[MusicNote, ...],
+      control_changes: tuple[ControlChange, ...] = ())
 ```
 
 `notes` 中每个音符的 `voice` 必须等于 `hand.voice`；`program` 为 General MIDI 音色
-（0 = Acoustic Grand Piano）。
+（0 = Acoustic Grand Piano）。`control_changes` 记录 MIDI CC 事件，Phase C 用
+`controller=64` 表示延音踏板。
 
 ### ArrangementConfig
 
 ```python
 ArrangementConfig(pattern: str, intro_bars=4, body_bars=8, outro_bars=4,
                   right_hand_octave=4, left_hand_octave=3,
-                  final_bass_octave=2, velocity=80, program=0)
+                  final_bass_octave=2, velocity=80, program=0,
+                  expression: bool = True,
+                  melody_mode: str = "throughout")
 ```
 
 - 伴奏型 `pattern ∈ {"block", "arpeggio", "bass_chord", "texture"}`；解析器输出的未编曲乐谱使用
   `"none"`，编曲函数会拒绝它。
 - 三个段落小节数可以有一个为 0，但不能全为 0。
+- `expression` 控制力度/踏板/终止加花；`melody_mode` 为 `throughout` 或 `guide`。
+
+### ControlChange
+
+```python
+ControlChange(beat: float, controller: int, value: int)
+```
+
+`beat` 是绝对拍位，`controller`/`value` 为 0–127；当前用于 CC64 延音踏板。
+
+### 用户演奏段落
+
+用户段落存放在 `SongScore.metadata["segments"]`，不占用连续的 `sections`。
+每项包含 `name`、`start_bar`、`start_offset_beats`、`end_bar`、`transition_bars`
+以及服务端计算的 `start_beat` / `end_beat` / `play_from_beat`。详见
+[`docs/phase-c-expression.md`](phase-c-expression.md)。
 
 ### SongScore
 

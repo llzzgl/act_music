@@ -871,3 +871,38 @@ JIANPU_REFERENCE_IMAGE=storage/worktmp/jianpu/ref.jpg \
 
 结论：`texture` 已把“旋律引导 + 乐句织体”接入产品链路；听感仍需人工确认，
 尤其左手密度、旋律与伴奏平衡、前奏/尾奏衔接。
+
+## M6.7 表情层、旋律引导与演奏段落
+
+### 自动化测试
+
+```bash
+python -m pytest backend/tests -o addopts='' -q
+# 293 passed, 1 skipped（294 collected）
+python tools/check.py --render
+# ruff=ok, compileall=ok, pytest=ok, render=ok
+```
+
+新增 `backend/tests/test_phase_c.py`：
+
+- 表情计划确定性、力度范围、`at_beat`；
+- texture 表情生成 CC64，并写入/回读 MIDI；
+- 关闭表情后无 CC；
+- `_guide_bars` 包含乐句头/终止/段落头；
+- 段落 PUT/GET 的弱起、过渡、lead-in 计算和非法拍位 400；
+- 伴奏返回 `expression`/`melody_mode`/`segments`。
+
+### 参考曲渲染（texture + guide）
+
+| 项目 | 结果 |
+| --- | --- |
+| 结构 | 92 小节（4 前奏 + 42×2 主体 + 4 尾奏） |
+| 音符 | 943（右手 434 = 118 旋律 + 316 织体；左手 509） |
+| 踏板 | 189 个 CC64 |
+| MIDI | `storage/midi/jianpu-980c1b9e2b-texture.mid`，275.984 s |
+| WAV | `storage/audio/jianpu-980c1b9e2b-texture.wav`，278.763 s |
+| 音频 | 44.1 kHz 立体声、峰值 0.890、RMS 0.0881、削波 0 |
+
+结论：Phase C 已把乐句表情、引导旋律和用户段落接入产品链路；`throughout` 仍是
+默认旋律模式，`block`/`arpeggio`/`bass_chord` 默认行为未变。听感、踏板密度和
+段落跳转仍需人工试听确认。

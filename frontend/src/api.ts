@@ -202,6 +202,18 @@ export type Arrangement = {
     note_count: number;
     bar_beats?: number;
     sections?: { name: string; start_bar: number; end_bar: number }[];
+    segments?: {
+      name: string;
+      start_bar: number;
+      end_bar: number;
+      start_offset_beats: number;
+      transition_bars: number;
+      start_beat: number;
+      end_beat: number;
+      play_from_beat: number;
+    }[];
+    expression?: boolean;
+    melody_mode?: string;
   };
 };
 
@@ -233,6 +245,40 @@ export async function restoreChords(songId: string): Promise<ChordDoc> {
   return request<ChordDoc>(`/songs/${songId}/chords/restore-all`, { method: "POST" });
 }
 
+export type PlaybackSegment = {
+  name: string;
+  start_bar: number;
+  end_bar: number;
+  start_offset_beats: number;
+  transition_bars: number;
+  start_beat: number;
+  end_beat: number;
+  play_from_beat: number;
+};
+
+export async function getSegments(songId: string): Promise<PlaybackSegment[]> {
+  const payload = await request<{ segments: PlaybackSegment[] }>(`/songs/${songId}/segments`);
+  return payload.segments;
+}
+
+export async function putSegments(
+  songId: string,
+  segments: {
+    name: string;
+    start_bar: number;
+    end_bar: number;
+    start_offset_beats: number;
+    transition_bars: number;
+  }[],
+): Promise<PlaybackSegment[]> {
+  const payload = await request<{ segments: PlaybackSegment[] }>(`/songs/${songId}/segments`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ segments }),
+  });
+  return payload.segments;
+}
+
 export async function createArrangement(
   songId: string,
   body: {
@@ -242,6 +288,8 @@ export async function createArrangement(
     outro_bars: number;
     body_repeats: number;
     song_sections: boolean;
+    expression?: boolean;
+    melody_mode?: string;
     render_audio: boolean;
   },
 ): Promise<Arrangement> {

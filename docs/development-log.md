@@ -792,3 +792,19 @@ RMS 0.0970；45 秒处的前一音从 44.625 s 持续到 47.25 s，不再在 45.
   288 collected / 287 passed + 1 skipped，参考简谱 14 passed。
 - 文档 `docs/texture-arrangement.md`；限制：模板化左手、无踏板/渐强/rubato、
   乐句固定 4 小节。
+
+## 2026-11-23 — M6.7 表情层、旋律引导与演奏段落
+
+- 新增 `backend/music/expression.py`：从 `ArrangementPlan` 生成乐句级力度、发音法、
+  CC64 踏板和终止加花；`Track.control_changes` 与 MIDI 写入/回读同步扩展。
+- `texture` 新增 `expression` 与 `melody_mode`；`guide` 只在乐句开头/终止/段落头
+  放旋律，其余右手改为和弦/琶音，避免从头到尾都由旋律占满右手。
+- 新增用户段落 `metadata["segments"]` 与 `GET/PUT /songs/{id}/segments`；每段支持
+  小节内弱起、0–2 小节过渡，播放器从过渡小节开始调度。
+- 工作台增加旋律模式、表情开关、段落标注面板和段落跳转按钮；CLI 增加
+  `--no-expression`、`--melody-mode`。
+- 参考曲 guide 版：92 小节、943 音符（118 旋律 + 316 右手织体 + 509 左手），
+  189 CC64；MIDI 275.984 s，WAV 278.763 s、RMS 0.0881、削波 0。
+- 测试新增 `test_phase_c.py` 6 例；全量 294 collected / 293 passed + 1 skipped，
+  `tools/check.py --render` 通过。
+- 文档 `docs/phase-c-expression.md`；API、数据模型、README、HANDOVER、测试报告同步。

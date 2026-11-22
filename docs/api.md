@@ -34,6 +34,8 @@
 | --- | --- | --- |
 | `--musicxml PATH` | 无 | 解析该 MusicXML 并把推断结果交给伴奏引擎；省略时使用 `--progression` |
 | `--pattern {all,block,arpeggio,bass_chord,texture}` | `all` | 伴奏型；`texture` 需要 `--jianpu`/`--musicxml`/`--image` |
+| `--melody-mode {throughout,guide}` | `throughout` | `texture` 的旋律引导方式；`guide` 只在乐句/段落起点与终止处放旋律 |
+| `--no-expression` | 关闭 | 关闭乐句力度、CC64 踏板和终止加花 |
 | `--intro-bars N` / `--outro-bars N` | 4 / 4 | MusicXML 路径下加在解析结果前后的前奏/尾奏小节数 |
 | `--no-render` | 关闭 | 只写 MIDI |
 | `--report-dir DIR` | `storage/reports` | 自动质量评价报告的目录 |
@@ -220,16 +222,20 @@ PATCH /api/v1/songs/{song_id}/score
   "outro_bars": 4,
   "body_repeats": 2,
   "song_sections": true,
+  "expression": true,
+  "melody_mode": "throughout",
   "render_audio": true
 }
 ```
 
-`body_repeats` 缺省 1，重复主体和弦/音符；`song_sections` 缺省 false，为 true 时前奏取
+`expression` 缺省 true，控制力度/踏板/终止加花；`melody_mode` 为
+`throughout`（全程旋律）或 `guide`（只在乐句/段落起点与终止处放旋律，其余右手
+用和弦/琶音织体）。`body_repeats` 缺省 1，重复主体和弦/音符；`song_sections` 缺省 false，为 true 时前奏取
 歌曲开头和弦、尾奏取结尾和弦并把最后一小节强制回主和弦。简谱 CLI 默认开启 2 遍主体
 与歌曲自身前奏/尾奏；MusicXML 路径保持旧默认。
 
-返回 `ArrangementOut`：`status`（`ready|stale|failed`）、`config`（回显 `body_repeats`/`song_sections`）、`midi_asset_id`、
-`wav_asset_id`、`score{total_bars,total_beats,duration_seconds,note_count,bar_beats,sections}`（`sections` 供前端段落跳转，空段落会被过滤）。
+返回 `ArrangementOut`：`status`（`ready|stale|failed`）、`config`（回显 `body_repeats`/`song_sections`/`expression`/`melody_mode`）、`midi_asset_id`、
+`wav_asset_id`、`score{total_bars,total_beats,duration_seconds,note_count,bar_beats,sections,segments,expression,melody_mode}`（`sections` 是分析段落，`segments` 是用户标注的跳转入口）。
 生成使用当前修订和当前和弦分析；任何音符或和弦修改都会把旧伴奏标记为 `stale`，
 需要重新生成，不会把过期音频当成最新结果。
 
@@ -259,6 +265,37 @@ GET /api/v1/songs/{song_id}/score/musicxml?source=revision[&download=true]
 力度、发音法、乐谱排版（应使用 MIDI/WAV 渲染结果）。小节内的调号/拍号变更会被
 移动到下一条小节线并在 `X-Export-Warnings` 计数中提示；单谱表声部的 `part_id` 在
 music21 重新读入时可能被规范化为 `<part-name>`。
+
+### M6.7 演奏段落（segments）
+
+```
+GET /api/v1/songs/{song_id}/segments
+PUT /api/v1/songs/{song_id}/segments
+```
+
+`PUT` 请求体：
+
+```json
+{
+  "segments": [
+    {
+      "name": "副歌",
+      "start_bar": 17,
+      "start_offset_beats": 2,
+      "end_bar": 24,
+      "transition_bars": 1
+    }
+  ]
+}
+```
+
+- `start_offset_beats` 是段落在起始小节内的弱起拍位，必须 `0 <= offset < bar_beats`。
+- `transition_bars` 为 0–2；播放时提前该数量的小节进入。
+- 响应 `{"segments": [...], "revision": {...}}`，每个段落额外带计算出的
+  `start_beat` / `end_beat` / `play_from_beat`。
+- 写入会新增 `manual` 修订，并把旧和弦分析/伴奏标记为 stale。
+- 错误：小节超出范围、`start_bar > end_bar`、弱起拍位超出小节、过渡不在 0–2，
+  均返回 400。
 
 ## M6.6 `texture` 伴奏型
 

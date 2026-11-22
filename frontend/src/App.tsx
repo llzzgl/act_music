@@ -51,6 +51,17 @@ export default function App() {
   const [outroBars, setOutroBars] = useState(4);
   const [bodyRepeats, setBodyRepeats] = useState(1);
   const [songSections, setSongSections] = useState(false);
+  const [expressionOn, setExpressionOn] = useState(true);
+  const [melodyMode, setMelodyMode] = useState<"throughout" | "guide">("throughout");
+  const [segments, setSegments] = useState<api.PlaybackSegment[]>([]);
+  const [segmentDraft, setSegmentDraft] = useState({
+    name: "",
+    start_bar: "1",
+    end_bar: "1",
+    start_offset_beats: "0",
+    transition_bars: "1",
+  });
+  const [segmentsBusy, setSegmentsBusy] = useState(false);
   const [symbolDrafts, setSymbolDrafts] = useState<Record<number, string>>({});
   const [arrangement, setArrangement] = useState<api.Arrangement | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -131,6 +142,7 @@ export default function App() {
         setScoreDoc(doc.score);
         setNotes(doc.score.notes.map((note) => ({ ...note })));
         setChords(await api.getChords(created.id));
+        setSegments(await api.getSegments(created.id));
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -156,6 +168,7 @@ export default function App() {
     setNotes([]);
     setSaveNote(null);
     setChords(null);
+    setSegments([]);
     setArrangement(null);
     setSplitBeats({});
     setError(null);
@@ -218,6 +231,7 @@ export default function App() {
       setScoreDoc(doc.score);
       setNotes(doc.score.notes.map((note) => ({ ...note })));
       setChords(await api.getChords(song.id));
+      setSegments(await api.getSegments(song.id));
       setArrangement(null);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -310,13 +324,82 @@ export default function App() {
         outro_bars: outroBars,
         body_repeats: bodyRepeats,
         song_sections: songSections,
+        expression: expressionOn,
+        melody_mode: melodyMode,
         render_audio: true,
       });
       setArrangement(created);
+      if (created.score.segments) setSegments(created.score.segments);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setChordBusy(false);
+    }
+  };
+
+  const segmentPayload = (items: api.PlaybackSegment[]) =>
+    items.map((item) => ({
+      name: item.name,
+      start_bar: item.start_bar,
+      end_bar: item.end_bar,
+      start_offset_beats: item.start_offset_beats,
+      transition_bars: item.transition_bars,
+    }));
+
+  const addSegment = async () => {
+    if (!song) return;
+    const startBar = Number(segmentDraft.start_bar);
+    const endBar = Number(segmentDraft.end_bar);
+    const offset = Number(segmentDraft.start_offset_beats);
+    const transition = Number(segmentDraft.transition_bars);
+    if (![startBar, endBar, offset, transition].every(Number.isFinite)) {
+      setError("段落的小节和拍位必须是数字");
+      return;
+    }
+    setSegmentsBusy(true);
+    setError(null);
+    try {
+      const saved = await api.putSegments(song.id, [
+        ...segmentPayload(segments),
+        {
+          name: segmentDraft.name.trim() || `段落 ${segments.length + 1}`,
+          start_bar: startBar,
+          end_bar: endBar,
+          start_offset_beats: offset,
+          transition_bars: transition,
+        },
+      ]);
+      setSegments(saved);
+      setSegmentDraft({
+        name: "",
+        start_bar: String(startBar),
+        end_bar: String(Math.min(endBar + 4, scoreDoc?.measures.length ?? endBar + 4)),
+        start_offset_beats: "0",
+        transition_bars: String(transition),
+      });
+      setArrangement(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setSegmentsBusy(false);
+    }
+  };
+
+  const removeSegment = async (index: number) => {
+    if (!song) return;
+    setSegmentsBusy(true);
+    setError(null);
+    try {
+      const saved = await api.putSegments(
+        song.id,
+        segmentPayload(segments.filter((_, position) => position !== index)),
+      );
+      setSegments(saved);
+      setArrangement(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setSegmentsBusy(false);
     }
   };
 
@@ -737,6 +820,24 @@ export default function App() {
                   </select>
                 </label>
                 <label>
+                  旋律
+                  <select
+                    value={melodyMode}
+                    onChange={(event) => setMelodyMode(event.target.value as "throughout" | "guide")}
+                  >
+                    <option value="throughout">全程主旋律</option>
+                    <option value="guide">只在乐句/段落起点引导</option>
+                  </select>
+                </label>
+                <label className="checkbox">
+                  <input
+                    type="checkbox"
+                    checked={expressionOn}
+                    onChange={(event) => setExpressionOn(event.target.checked)}
+                  />
+                  力度/踏板/加花
+                </label>
+                <label>
                   速度
                   <input
                     type="number"
@@ -816,6 +917,95 @@ export default function App() {
           )}
         </section>
 
+        {song && scoreDoc && (
+          <section className="panel segment-panel">
+            <div className="panel-title">
+              <h2>演奏段落标注</h2>
+              <span className="muted">选择段落即可从小节或弱起拍开始，并保留 0–2 小节过渡</span>
+            </div>
+            <div className="editor-toolbar">
+              <label>
+                名称
+                <input
+                  value={segmentDraft.name}
+                  placeholder="如 副歌"
+                  onChange={(event) => setSegmentDraft({ ...segmentDraft, name: event.target.value })}
+                />
+              </label>
+              <label>
+                开始小节
+                <input
+                  type="number"
+                  min={1}
+                  max={scoreDoc.measures.length}
+                  value={segmentDraft.start_bar}
+                  onChange={(event) => setSegmentDraft({ ...segmentDraft, start_bar: event.target.value })}
+                />
+              </label>
+              <label>
+                弱起拍位
+                <input
+                  type="number"
+                  min={0}
+                  step="0.5"
+                  value={segmentDraft.start_offset_beats}
+                  onChange={(event) =>
+                    setSegmentDraft({ ...segmentDraft, start_offset_beats: event.target.value })
+                  }
+                />
+              </label>
+              <label>
+                结束小节
+                <input
+                  type="number"
+                  min={1}
+                  max={scoreDoc.measures.length}
+                  value={segmentDraft.end_bar}
+                  onChange={(event) => setSegmentDraft({ ...segmentDraft, end_bar: event.target.value })}
+                />
+              </label>
+              <label>
+                过渡
+                <input
+                  type="number"
+                  min={0}
+                  max={2}
+                  value={segmentDraft.transition_bars}
+                  onChange={(event) =>
+                    setSegmentDraft({ ...segmentDraft, transition_bars: event.target.value })
+                  }
+                />
+                小节
+              </label>
+              <button className="primary" onClick={() => void addSegment()} disabled={segmentsBusy}>
+                {segmentsBusy ? "保存中…" : "添加段落"}
+              </button>
+            </div>
+            {segments.length > 0 ? (
+              <div className="segment-list">
+                {segments.map((segment, index) => (
+                  <div className="segment-row" key={`${segment.name}-${index}`}>
+                    <b>{segment.name}</b>
+                    <span>
+                      第 {segment.start_bar} 小节
+                      {segment.start_offset_beats > 0 ? ` + ${segment.start_offset_beats} 拍` : ""}
+                      {" – "}第 {segment.end_bar} 小节
+                    </span>
+                    <span className="muted">
+                      过渡 {segment.transition_bars} 小节 · 实际从第 {segment.play_from_beat.toFixed(1)} 拍开始
+                    </span>
+                    <button className="link" onClick={() => void removeSegment(index)} disabled={segmentsBusy}>
+                      删除
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="hint">还没有段落。添加后可在播放器中一键跳转，并从段落前的过渡小节开始。</p>
+            )}
+          </section>
+        )}
+
         {arrangement && arrangement.status === "ready" && (
           <Playback
             key={arrangement.id}
@@ -823,6 +1013,7 @@ export default function App() {
             barBeats={arrangement.score.bar_beats ?? 4}
             totalBars={arrangement.score.total_bars}
             sections={arrangement.score.sections ?? []}
+            segments={segments}
           />
         )}
         </>

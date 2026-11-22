@@ -593,3 +593,46 @@ body {
   gap: 6px;
   cursor: pointer;
 }
+
+.segment-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.segment-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fbfcfd;
+  font-size: 13px;
+}
+
+.segment-row b {
+  min-width: 80px;
+}
+
+.playback-segments {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.playback-segments button {
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  background: #fff;
+  border-radius: 999px;
+  padding: 4px 12px;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.playback-segments button:hover {
+  background: #eef4ff;
+}

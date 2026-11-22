@@ -1,4 +1,4 @@
-# 乐句织体与旋律引导（M6.6）
+# 乐句织体与旋律引导（M6.6 / M6.7）
 
 ## 状态
 
@@ -6,7 +6,8 @@
 `build_score_from_analysis`、CLI、API 和工作台。它是 Phase B 的第一个产品化版本：
 把 M6.4 的 `ArrangementPlan` 真正用于生成音符，而不是只输出分析。
 
-默认的三种伴奏型保持原样；`texture` 需要显式选择。
+默认的三种伴奏型保持原样；`texture` 需要显式选择。M6.7 又加入表情、`guide`
+旋律模式和用户段落，详见 [`docs/phase-c-expression.md`](phase-c-expression.md)。
 
 ## 它解决什么
 
@@ -49,9 +50,14 @@ POST /api/v1/songs/{id}/arrangements
   "outro_bars": 4,
   "body_repeats": 2,
   "song_sections": true,
+  "expression": true,
+  "melody_mode": "guide",
   "render_audio": true
 }
 ```
+
+`melody_mode="throughout"` 保留全部旋律；`"guide"` 只在乐句头、终止和段落头
+放旋律，其余右手改为和弦/琶音。`expression` 控制力度、CC64 踏板和终止加花。
 
 工作台“伴奏型”下拉框中有“旋律引导 + 乐句织体”。
 
@@ -63,11 +69,12 @@ POST /api/v1/songs/{id}/arrangements
 | 项目 | 结果 |
 | --- | --- |
 | 结构 | 92 小节，276.0 秒 |
-| 音符 | 817（右手旋律 308 = 154 × 2；左手伴奏 509） |
+| 音符（guide） | 943（右手 434 = 118 旋律 + 316 引导织体；左手 509） |
+| 音符（throughout） | 817（右手 308 旋律；左手 509） |
 | 乐句 | 11 个四小节乐句，重复两遍 |
-| legato | 198 处不同音高相邻旋律 |
-| MIDI | 817 个音符，275.941 秒 |
-| WAV | 278.718 秒，44.1 kHz 立体声，峰值 0.890，RMS 0.0965，削波 0 |
+| 踏板 | 189 个 CC64 事件（guide 版） |
+| MIDI | 943 个音符，275.984 秒（guide 版） |
+| WAV | 278.763 秒，44.1 kHz 立体声，峰值 0.890，RMS 0.0881，削波 0 |
 
 输出：
 
@@ -77,8 +84,9 @@ POST /api/v1/songs/{id}/arrangements
 ## 限制
 
 - `texture` 是规则织体，不是生成模型；音型仍来自少量模板。
-- 左手只承担低音与中音区和弦，右手只放旋律；没有右手内声部或双手交替。
-- 还没有踏板、渐强/渐弱、rubato 和终止式前的填充音；这些属于 Phase C。
+- 左手只承担低音与中音区和弦；`guide` 模式右手在没有旋律时补和弦/琶音，
+  但仍没有双手交替或复杂内声部。
+- 已有乐句级力度、CC64 踏板和终止加花；还没有 rubato、渐快/渐慢或半踏板。
 - 乐句固定按 4 小节切分，缺少自动终止式/乐段检测；`ArrangementPlan` 的
   6 个“未检测到终止式”乐句会按默认 `ballad_arpeggio` 处理。
 - 旋律来自识别结果，识别错误会原样进入 guide line；正式使用前仍应检查音符表。

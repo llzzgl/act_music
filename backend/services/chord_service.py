@@ -34,6 +34,7 @@ from backend.music.chord_editing import manual_edit, manual_symbol, restore_auto
 from backend.music.midi_generator import write_midi
 from backend.music.pipeline import build_score_from_analysis
 from backend.music.theory import CHORD_INTERVALS
+from backend.services.segment_service import normalize_segments
 from backend.storage.db import Store
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -324,6 +325,8 @@ def render_arrangement(
     outro_bars: int = 4,
     body_repeats: int = 1,
     song_sections: bool = False,
+    expression: bool = True,
+    melody_mode: str = "throughout",
     render_audio: bool = True,
     soundfont: str | Path | None = None,
     sample_rate: int = DEFAULT_SAMPLE_RATE,
@@ -335,6 +338,8 @@ def render_arrangement(
         raise ChordEditError(f"unsupported accompaniment pattern {pattern!r}")
     if tempo is not None and tempo <= 0:
         raise ChordEditError("tempo must be > 0")
+    if melody_mode not in ("throughout", "guide"):
+        raise ChordEditError("melody_mode must be 'throughout' or 'guide'")
     revision, score = _current(store, song_id)
     row, analysis = load_analysis(store, song_id)
     arrangement_score = build_score_from_analysis(
@@ -346,6 +351,8 @@ def render_arrangement(
         body_repeats=body_repeats,
         song_sections=song_sections,
         tempo=tempo,
+        expression=expression,
+        melody_mode=melody_mode,
     )
     root = Path(asset_root) if asset_root else DEFAULT_ASSET_ROOT
     out_dir = root / song_id
@@ -359,6 +366,8 @@ def render_arrangement(
         "outro_bars": outro_bars,
         "body_repeats": body_repeats,
         "song_sections": song_sections,
+        "expression": expression,
+        "melody_mode": melody_mode,
         "soundfont": str(soundfont) if soundfont else None,
         "sample_rate": sample_rate,
         "gain": gain,
@@ -439,5 +448,10 @@ def render_arrangement(
             for section in arrangement_score.sections
             if section.end_bar >= section.start_bar
         ],
+        "segments": normalize_segments(
+            arrangement_score, arrangement_score.metadata.get("segments", [])
+        ),
+        "expression": bool(arrangement_score.metadata.get("expression", False)),
+        "melody_mode": arrangement_score.metadata.get("melody_mode", "throughout"),
     }
     return out
