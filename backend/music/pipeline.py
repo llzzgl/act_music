@@ -46,6 +46,7 @@ from backend.music.midi_generator import write_midi
 from backend.music.phrase_analysis import build_arrangement_plan
 from backend.music.piano_arranger import arrange_progression, split_by_hand
 from backend.music.section_generator import build_intro, build_outro
+from backend.music.texture_arranger import TEXTURE_PATTERN, arrange_texture
 from backend.music.theory import (
     chord_symbol,
     key_fifths,
@@ -94,6 +95,11 @@ class PocConfig:
             raise ValueError("the song must contain at least one bar")
         if self.body_bars > 0 and not self.progression:
             raise ValueError("a non-empty progression is required for the body")
+        if self.pattern == "texture":
+            raise ValueError(
+                "the texture pattern needs a source score; use --jianpu, "
+                "--musicxml or --image"
+            )
         # Validate the arrangement early so the CLI fails with a clear message.
         self.arrangement()
 
@@ -499,26 +505,44 @@ def build_score_from_analysis(
         body_bars=body_bars * body_repeats,
         outro_bars=outro_bars,
     )
-    notes: list[MusicNote] = []
-    if intro:
-        notes.extend(arrange_progression(intro, arrangement, velocity_scale=_INTRO_VELOCITY_SCALE))
-    notes.extend(
-        arrange_progression(
-            body,
-            arrangement,
-            velocity_scale=_BODY_VELOCITY_SCALE,
-            final_chord=outro_bars == 0,
+    texture = None
+    if pattern == TEXTURE_PATTERN:
+        texture = arrange_texture(
+            parsed,
+            analysis,
+            chords,
+            intro_bars=intro_bars,
+            body_bars=body_bars,
+            outro_bars=outro_bars,
+            body_repeats=body_repeats,
+            bar_beats=bar_beats,
         )
-    )
-    if outro:
+        notes = list(texture.notes)
+    else:
+        notes = []
+        if intro:
+            notes.extend(
+                arrange_progression(
+                    intro, arrangement, velocity_scale=_INTRO_VELOCITY_SCALE
+                )
+            )
         notes.extend(
             arrange_progression(
-                outro,
+                body,
                 arrangement,
-                velocity_scale=_OUTRO_VELOCITY_SCALE,
-                final_chord=True,
+                velocity_scale=_BODY_VELOCITY_SCALE,
+                final_chord=outro_bars == 0,
             )
         )
+        if outro:
+            notes.extend(
+                arrange_progression(
+                    outro,
+                    arrangement,
+                    velocity_scale=_OUTRO_VELOCITY_SCALE,
+                    final_chord=True,
+                )
+            )
 
     total_bars = intro_bars + body_bars * body_repeats + outro_bars
     measures = notes_by_measure(notes, bar_beats, total_bars)
@@ -596,6 +620,18 @@ def build_score_from_analysis(
             "bar_beats": bar_beats,
             "analysis_mode": mode,
             "chord_digest": analysis.digest,
+            **(
+                {
+                    "texture": {
+                        "melody_notes": len(texture.melody),
+                        "accompaniment_notes": len(texture.accompaniment),
+                        "legato_notes": texture.legato_notes,
+                        "phrases": len(texture.plan.phrases),
+                    }
+                }
+                if texture is not None
+                else {}
+            ),
         },
     )
     score.validate()

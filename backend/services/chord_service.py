@@ -331,7 +331,7 @@ def render_arrangement(
     normalize: bool = True,
     asset_root: str | Path | None = None,
 ) -> dict[str, Any]:
-    if pattern not in ("block", "arpeggio", "bass_chord"):
+    if pattern not in ("block", "arpeggio", "bass_chord", "texture"):
         raise ChordEditError(f"unsupported accompaniment pattern {pattern!r}")
     if tempo is not None and tempo <= 0:
         raise ChordEditError("tempo must be > 0")

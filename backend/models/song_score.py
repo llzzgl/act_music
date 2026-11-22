@@ -387,10 +387,10 @@ class ArrangementConfig:
 
     def __post_init__(self) -> None:
         # "none" marks a parsed source score that has not been arranged yet.
-        if self.pattern not in ("block", "arpeggio", "bass_chord", "none"):
+        if self.pattern not in ("block", "arpeggio", "bass_chord", "texture", "none"):
             raise ValueError(
                 f"unsupported pattern {self.pattern!r}; "
-                "expected block, arpeggio, bass_chord or none"
+                "expected block, arpeggio, bass_chord, texture or none"
             )
         for name in ("intro_bars", "body_bars", "outro_bars"):
             value = getattr(self, name)

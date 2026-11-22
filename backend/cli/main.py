@@ -36,6 +36,7 @@ from backend.music.pipeline import (
     plan_from_musicxml,
     summarize,
 )
+from backend.music.texture_arranger import TEXTURE_PATTERN
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_REPORT_DIR = PROJECT_ROOT / "storage" / "reports"
@@ -48,9 +49,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--pattern",
-        choices=("all", *PATTERNS),
+        choices=("all", *PATTERNS, TEXTURE_PATTERN),
         default="all",
-        help="accompaniment pattern (default: all three)",
+        help="accompaniment pattern (default: all three; texture is opt-in)",
     )
     parser.add_argument(
         "--tempo",

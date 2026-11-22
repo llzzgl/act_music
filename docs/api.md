@@ -33,7 +33,7 @@
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
 | `--musicxml PATH` | 无 | 解析该 MusicXML 并把推断结果交给伴奏引擎；省略时使用 `--progression` |
-| `--pattern {all,block,arpeggio,bass_chord}` | `all` | 伴奏型 |
+| `--pattern {all,block,arpeggio,bass_chord,texture}` | `all` | 伴奏型；`texture` 需要 `--jianpu`/`--musicxml`/`--image` |
 | `--intro-bars N` / `--outro-bars N` | 4 / 4 | MusicXML 路径下加在解析结果前后的前奏/尾奏小节数 |
 | `--no-render` | 关闭 | 只写 MIDI |
 | `--report-dir DIR` | `storage/reports` | 自动质量评价报告的目录 |
@@ -214,7 +214,7 @@ PATCH /api/v1/songs/{song_id}/score
 
 ```json
 {
-  "pattern": "arpeggio|block|bass_chord",
+  "pattern": "arpeggio|block|bass_chord|texture",
   "tempo": 100,
   "intro_bars": 4,
   "outro_bars": 4,
@@ -259,3 +259,10 @@ GET /api/v1/songs/{song_id}/score/musicxml?source=revision[&download=true]
 力度、发音法、乐谱排版（应使用 MIDI/WAV 渲染结果）。小节内的调号/拍号变更会被
 移动到下一条小节线并在 `X-Export-Warnings` 计数中提示；单谱表声部的 `part_id` 在
 music21 重新读入时可能被规范化为 `<part-name>`。
+
+## M6.6 `texture` 伴奏型
+
+`POST /songs/{id}/arrangements` 的 `pattern` 新增 `texture`。该模式保留识别出的
+旋律，并根据 `ArrangementPlan` 的乐句张力/密度建议切换左手织体；详见
+[`docs/texture-arrangement.md`](texture-arrangement.md)。默认的 `block` /
+`arpeggio` / `bass_chord` 行为不变。

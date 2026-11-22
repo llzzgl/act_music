@@ -85,7 +85,7 @@ python -m backend.cli.main --jianpu path/to/jianpu.jpg --body-repeats 1 --no-son
   简谱的八度基准本身有歧义，必须允许覆盖。
 - `--key` / `--tempo` / `--time-signature` 可覆盖图片头部识别结果；不传时优先使用
   图片中的 `1=X`、`♩=...`、`4/4`。
-- `--pattern` 支持 `block` / `arpeggio` / `bass_chord` / `all`。
+- `--pattern` 支持 `block` / `arpeggio` / `bass_chord` / `texture` / `all`；`texture` 保留旋律并按乐句切换织体。
 - `--body-repeats`：主体重复遍数，简谱默认 `2`（与参考录音约两遍主体一致），`1` 为单遍。
 - `--no-song-sections`：关闭“用歌曲自身开头/结尾和弦”的前奏/尾奏，回到通用模板；
   简谱默认开启，尾奏最后一小节强制回到主和弦。

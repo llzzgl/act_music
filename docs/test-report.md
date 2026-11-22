@@ -840,3 +840,34 @@ JIANPU_REFERENCE_IMAGE=storage/worktmp/jianpu/ref.jpg \
 | 45 秒处 | 跨小节长音从 44.625 s 持续到 47.25 s，不再在 45.0 s 重新起音 |
 
 结论：同音高延音弧按一个音处理；不同音高弧线仍是两个音，但做 legato 连接。
+
+
+## M6.6 texture 乐句织体
+
+### 自动化
+
+```bash
+python -m pytest
+# 287 passed, 1 skipped（288 collected）
+
+JIANPU_REFERENCE_IMAGE=storage/worktmp/jianpu/ref.jpg \
+  python -m pytest backend/tests/test_jianpu.py
+# 14 passed
+```
+
+新增 `test_texture_pattern_keeps_melody_and_phrase_plan`（MusicXML）、
+`test_texture_pattern_via_api`、`test_texture_pattern_for_musicxml`（CLI）。
+
+### 参考曲渲染
+
+| 项目 | 结果 |
+| --- | --- |
+| 结构 | 92 小节（4 前奏 + 42×2 主体 + 4 尾奏），276.0 秒 |
+| 音符 | 817（右手旋律 308；左手伴奏 509） |
+| legato | 198 处不同音高相邻旋律 |
+| 文件 | `storage/audio/jianpu-980c1b9e2b-texture.wav` / `.mid` |
+| MIDI | 275.941 秒，817 音符 |
+| WAV | 278.718 秒，44.1 kHz 立体声，峰值 0.890，RMS 0.0965，削波 0 |
+
+结论：`texture` 已把“旋律引导 + 乐句织体”接入产品链路；听感仍需人工确认，
+尤其左手密度、旋律与伴奏平衡、前奏/尾奏衔接。

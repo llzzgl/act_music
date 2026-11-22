@@ -108,6 +108,34 @@ def test_body_repeats_and_song_derived_sections() -> None:
     assert built.metadata["song_sections"] is True
 
 
+def test_texture_pattern_keeps_melody_and_phrase_plan() -> None:
+    source = parsed("c_major_basic.musicxml")
+    analysis = analyze_chords(source)
+
+    built = build_score_from_analysis(
+        source,
+        analysis,
+        pattern="texture",
+        intro_bars=4,
+        outro_bars=4,
+    )
+
+    assert built.arrangement.pattern == "texture"
+    assert built.total_bars == 10
+    assert [track.name for track in built.tracks] == ["right_hand", "left_hand"]
+    assert len(built.tracks[0].notes) == len(source.notes)
+    assert built.metadata["texture"]["melody_notes"] == len(source.notes)
+    assert built.metadata["texture"]["accompaniment_notes"] > 0
+    assert built.metadata["texture"]["legato_notes"] >= 0
+    # The guide melody starts at the first body bar after the intro.
+    assert any(
+        note.pitch == source.notes[0].pitch
+        and abs(note.start_beat - (4 * built.bar_beats)) < 1e-6
+        for note in built.tracks[0].notes
+    )
+    assert built.validate() is None
+
+
 def test_manually_edited_chords_drive_the_arrangement() -> None:
     chords_dir = Path(__file__).resolve().parent / "fixtures" / "chords" / "major"
     parsed_result = parse_musicxml(chords_dir / "c_major_progression.musicxml")

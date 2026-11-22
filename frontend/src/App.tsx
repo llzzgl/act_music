@@ -733,6 +733,7 @@ export default function App() {
                     <option value="arpeggio">分解和弦</option>
                     <option value="block">柱式和弦</option>
                     <option value="bass_chord">低音加和弦</option>
+                    <option value="texture">旋律引导 + 乐句织体</option>
                   </select>
                 </label>
                 <label>

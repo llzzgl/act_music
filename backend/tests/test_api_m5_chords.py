@@ -166,6 +166,24 @@ def test_render_arrangement_and_staleness(work_dir: Path) -> None:
     assert after["status"] == "stale"
 
 
+def test_texture_pattern_via_api(work_dir: Path) -> None:
+    client, _, song = _setup(work_dir)
+    response = client.post(
+        f"/api/v1/songs/{song['id']}/arrangements",
+        json={
+            "pattern": "texture",
+            "intro_bars": 0,
+            "outro_bars": 0,
+            "render_audio": False,
+        },
+    )
+    assert response.status_code == 200, response.text
+    arrangement = response.json()
+    assert arrangement["pattern"] == "texture"
+    assert arrangement["score"]["total_bars"] == 2
+    assert arrangement["midi_asset_id"]
+
+
 def test_render_audio(work_dir: Path) -> None:
     client, _, song = _setup(work_dir)
     response = client.post(

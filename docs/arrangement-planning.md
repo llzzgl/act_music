@@ -6,8 +6,9 @@ Phase A 已实现，属于“只分析、不改变音频”的一层。它把已
 （简谱或 MusicXML）展开成可检查的 `ArrangementPlan`：乐句、和弦级数/功能、终止式、
 张力、旋律统计，以及建议的横向/纵向织体密度。
 
-当前**不会**改变 `--pattern` 生成的 MIDI/WAV；它用于先确认“这首歌应该怎样编”，
-再进入 Phase B（织体渲染）和 Phase C（表情/情感填充）。
+Phase B 的首个产品化实现是 `--pattern texture`：它读取这份计划，保留旋律并
+按乐句切换左手织体；默认的 `block`/`arpeggio`/`bass_chord` 仍不读取计划。
+详见 [`docs/texture-arrangement.md`](texture-arrangement.md)。
 
 ## 命令
 

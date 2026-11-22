@@ -775,3 +775,20 @@ M6.2 的伴奏和声来自单旋律推断，与参考曲谱面上方的印刷和
 RMS 0.0970；45 秒处的前一音从 44.625 s 持续到 47.25 s，不再在 45.0 s
 重新起音。验证：默认全套 284 passed + 1 skipped（285 collected），
 设置 `JIANPU_REFERENCE_IMAGE` 后简谱用例 14 passed。
+
+
+## 2026-11-23 — M6.6 texture 编曲型（乐句织体 + 旋律引导）
+
+- 新增 `backend/music/texture_arranger.py`，把 M6.4 的 `ArrangementPlan` 用于实际
+  生成：右手保留识别旋律，左手按乐句 `suggested_texture`/HD/VD/张力在
+  `hymn`、`ballad_arpeggio`、`pop_wide`、`outro_sustain` 间切换。
+- `ArrangementConfig` 允许 `pattern="texture"`；`build_score_from_analysis` 分支
+  生成 texture 音符；CLI `--pattern texture`、API `pattern`、工作台下拉框同步。
+  默认三种伴奏型不变，`--pattern all` 仍只包含它们。
+- 参考曲 92 小节（4 前奏 + 42×2 主体 + 4 尾奏），817 音符（308 旋律 +
+  509 左手伴奏），198 处不同音高 legato；MIDI 275.941 s，WAV 278.718 s、
+  44.1 kHz 立体声、峰值 0.890、RMS 0.0965、削波 0。
+- 测试新增 MusicXML texture 集成、API texture、CLI texture 用例；全量
+  288 collected / 287 passed + 1 skipped，参考简谱 14 passed。
+- 文档 `docs/texture-arrangement.md`；限制：模板化左手、无踏板/渐强/rubato、
+  乐句固定 4 小节。

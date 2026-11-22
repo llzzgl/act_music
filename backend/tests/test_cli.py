@@ -113,3 +113,24 @@ def test_plan_report_for_musicxml() -> None:
     assert plan["total_bars"] == 2
     assert plan["phrases"][0]["cadence"] == "HC"
     assert [chord["roman"] for chord in plan["phrases"][0]["chords"]] == ["I", "V"]
+
+
+def test_texture_pattern_for_musicxml(work_dir: Path) -> None:
+    proc = run_cli(
+        "--musicxml",
+        str(PROJECT_ROOT / "backend" / "tests" / "fixtures" / "musicxml" / "c_major_basic.musicxml"),
+        "--pattern",
+        "texture",
+        "--no-render",
+        "--no-evaluate",
+        "--json",
+        "--midi-dir",
+        str(work_dir),
+    )
+    assert proc.returncode == 0, proc.stderr
+    report = json.loads(proc.stdout)
+    assert len(report["results"]) == 1
+    item = report["results"][0]
+    assert item["pattern"] == "texture"
+    assert item["score"]["total_bars"] == 10
+    assert item["midi"]["track_count"] == 2

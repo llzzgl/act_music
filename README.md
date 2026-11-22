@@ -22,7 +22,8 @@
 
 - 统一音乐数据模型 `SongScore`（全局音符时间轴 / 休止符 / 声部与谱表 / Tie / Tempo Map / 调号与拍号事件）。
 - C 大调音阶（C4–C5）与 C、F、G、Am 四个基础三和弦。
-- 三种伴奏型：柱式和弦 `block`、分解和弦 `arpeggio`、低音加和弦 `bass_chord`。
+- 四种伴奏型：柱式和弦 `block`、分解和弦 `arpeggio`、低音加和弦 `bass_chord`，
+  以及保留旋律、按乐句切换织体的 `texture`。
 - 规则生成的四小节前奏和四小节尾奏（按调性取和弦，不复制主歌进行）。
 - 测试和弦进行 `C → G → Am → F`，4/4 拍、80 BPM，共 16 小节。
 - 左右手分轨的 MIDI（两个乐器轨道，program 0 原声钢琴）。
@@ -61,9 +62,11 @@
 - M6.1 SongScore→MusicXML 导出器（`backend/music/musicxml_export.py`）：12 份样本
   往返验证音高/拍位/时值/谱表/Tie/调号/拍号/速度一致，跨小节音符自动拆 Tie，
   导出 `source=revision` 接口与 `.musicxml` 下载；见 `docs/musicxml-export.md`。
+- M6.6（织体层）：`--pattern texture` 保留旋律，按 `ArrangementPlan` 的乐句密度/张力
+  切换左手织体，并把旋律放在右手 guide line；详见 `docs/texture-arrangement.md`。
 - M6.4（分析层）：`--plan` 把简谱/MusicXML 展开为乐句、级数/功能、终止式、张力、
   旋律统计和建议织体密度，不改变 MIDI/WAV；见 `docs/arrangement-planning.md`。
-- 285 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
+- 288 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
 
 ## 目录结构
 
@@ -85,7 +88,8 @@ MIDI/
 │   │   └── chord_event.py       # ChordEvent / 候选 / 人工校正 / 编排版本
 │   ├── music/
 │   │   ├── theory.py            # 音高、音阶、和弦、调名
-│   │   ├── piano_arranger.py    # 三种伴奏型
+│   │   ├── piano_arranger.py    # 三种基础伴奏型
+│   │   ├── texture_arranger.py  # 旋律引导 + 乐句织体
 │   │   ├── section_generator.py # 前奏 / 尾奏和弦
 │   │   ├── chord_analysis.py    # 大小调 / 转位和弦推断与 Top-K 候选
 │   │   ├── chord_editing.py     # 人工改和弦、锁定、恢复自动、版本过期
@@ -291,6 +295,11 @@ conda activate midi
 python -m backend.cli.main \
   --jianpu storage/worktmp/jianpu/ref.jpg \
   --pattern arpeggio --base-octave 3 --json
+
+# 保留旋律 + 按乐句切换织体（M6.6）
+python -m backend.cli.main \
+  --jianpu storage/worktmp/jianpu/ref.jpg \
+  --pattern texture --base-octave 3 --json
 ```
 
 默认使用谱面上方的和弦符号（OCR 预填，漏识别处推断补齐）、2 遍主体和歌曲自身
@@ -333,7 +342,7 @@ OSMD，并提供“下载 MusicXML”；识别原稿仍可通过 `?source=recogn
 - 接口、版本链与状态机见 [`docs/phase5-data-model.md`](docs/phase5-data-model.md)，
   页面与校正范围见 [`docs/web-workbench-architecture.md`](docs/web-workbench-architecture.md)。
 
-统一检查（ruff + compileall + pytest，共 285 个测试）：
+统一检查（ruff + compileall + pytest，共 288 个测试）：
 
 ```powershell
 python tools\check.py

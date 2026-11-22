@@ -152,7 +152,7 @@ ArrangementConfig(pattern: str, intro_bars=4, body_bars=8, outro_bars=4,
                   final_bass_octave=2, velocity=80, program=0)
 ```
 
-- 伴奏型 `pattern ∈ {"block", "arpeggio", "bass_chord"}`；解析器输出的未编曲乐谱使用
+- 伴奏型 `pattern ∈ {"block", "arpeggio", "bass_chord", "texture"}`；解析器输出的未编曲乐谱使用
   `"none"`，编曲函数会拒绝它。
 - 三个段落小节数可以有一个为 0，但不能全为 0。
 
