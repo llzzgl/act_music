@@ -57,8 +57,9 @@
   M5.4 增加和弦与伴奏面板：Top-K 候选一键替换并锁定、恢复自动分析、
   按拍位拆分和弦窗口、直接输入和弦符号（含 `E/G#` 等斜线和弦），选择伴奏型 / 速度 /
   前奏 / 尾奏 / 主体重复后重新生成 MIDI + WAV。
-  M5.5 增加浏览器播放条：Tone.js 合成音色预览、变速不变调、按小节循环、
-  跳转与段落按钮、MIDI / WAV 下载；暂停/停止/跳转都会释放全部发声。
+  M5.5 增加浏览器播放条：默认播放导出的 FluidSynth WAV 原声，也可切换到
+  Tone.js MIDI 合成分支做变速不变调预听；支持按小节循环、跳转与段落按钮、
+  MIDI / WAV 下载；暂停/停止/跳转都会释放全部发声。
 - M6.1 SongScore→MusicXML 导出器（`backend/music/musicxml_export.py`）：12 份样本
   往返验证音高/拍位/时值/谱表/Tie/调号/拍号/速度一致，跨小节音符自动拆 Tie，
   导出 `source=revision` 接口与 `.musicxml` 下载；见 `docs/musicxml-export.md`。
@@ -75,6 +76,8 @@
 - M6.9（播放器验收）：伴奏历史列表与 A/B 切换试听；`--trim-tail` / `trim_tail`
   可把 FluidSynth 混响尾音裁到乐谱时长；上传默认“自动识别”，五线谱失败会回退简谱；
   guide 模式右手伴奏限制在旋律之下。详见 `docs/player-ab-tail.md`。
+- M6.10（试听源）：播放器默认播放导出的 FluidSynth WAV，音色与下载文件一致；
+  Tone.js 三角波合成保留为“MIDI 合成（可变速）”预听分支，不再作为默认试听。
 - 304 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
 
 ## 目录结构
@@ -462,8 +465,8 @@ MIDI 为 48.0 秒（16 小节 × 4 拍 @ 80 BPM）；WAV 比 MIDI 长约 2.9 秒
   其他字体仍可能出错，不能把自动识别当作无需校对。
 - 工作台已支持“上传 → 识别 → 对照查看 → 音符修正 → 和弦编辑 → 生成伴奏 →
   浏览器播放 / 下载”的完整闭环；修正后的乐谱由 SongScore→MusicXML 导出器
-  在 OSMD 中重绘并可下载，浏览器播放使用 Tone.js 合成音色，最终音色以
-  后端 FluidSynth + SoundFont 导出的 WAV 为准。
+  在 OSMD 中重绘并可下载；浏览器默认直接播放后端 FluidSynth + SoundFont 导出的
+  WAV，Tone.js 合成只作为可变速预听分支。
 - FluidSynth 渲染使用单 SoundFont 的 program 0；换音色需要另配 SoundFont。
 - WAV 尾部混响约 2–3 秒未裁剪，属于刻意保留的自然尾音。
 

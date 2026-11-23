@@ -29,6 +29,8 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
   const [bpm, setBpm] = useState(arrangement.tempo || 100);
   const [playing, setPlaying] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [audioReady, setAudioReady] = useState(false);
+  const [source, setSource] = useState<"wav" | "synth">(arrangement.wav_asset_id ? "wav" : "synth");
   const [loadError, setLoadError] = useState<string | null>(null);
   const [positionBeat, setPositionBeat] = useState(0);
   const [loopEnabled, setLoopEnabled] = useState(true);
@@ -38,6 +40,7 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
 
   const notesRef = useRef<NoteEvent[]>([]);
   const synthRef = useRef<Tone.PolySynth | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioStartRef = useRef(0);
   const baseBeatRef = useRef(0);
   const endBeatRef = useRef(0);
@@ -59,7 +62,14 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
     setLoopStartBar(1);
     setLoopEnabled(true);
     setPositionBeat(0);
-  }, [arrangement.id, arrangement.tempo, totalBars]);
+    setSource(arrangement.wav_asset_id ? "wav" : "synth");
+    setAudioReady(false);
+    const audio = audioRef.current;
+    if (audio) {
+      audio.pause();
+      audio.currentTime = 0;
+    }
+  }, [arrangement.id, arrangement.tempo, arrangement.wav_asset_id, totalBars]);
 
   useEffect(() => {
     let cancelled = false;
@@ -107,9 +117,13 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
 
   const currentBeat = useCallback(() => {
     if (!playing) return positionBeat;
+    if (source === "wav") {
+      const audio = audioRef.current;
+      return audio ? (audio.currentTime * bpmRef.current) / 60 : positionBeat;
+    }
     const seconds = Math.max(0, Tone.now() - audioStartRef.current);
     return baseBeatRef.current + seconds * (bpmRef.current / 60);
-  }, [playing, positionBeat]);
+  }, [playing, positionBeat, source]);
 
   const stopScheduler = useCallback(() => {
     if (frameRef.current !== null) {
@@ -124,13 +138,27 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
     }
   }, []);
 
+  const stopAudio = useCallback((reset = true) => {
+    const audio = audioRef.current;
+    if (audio) {
+      audio.pause();
+      if (reset) audio.currentTime = 0;
+    }
+    setPlaying(false);
+    if (reset) setPositionBeat(0);
+  }, []);
+
   const stop = useCallback(
     (reset = true) => {
+      if (source === "wav") {
+        stopAudio(reset);
+        return;
+      }
       stopScheduler();
       setPlaying(false);
       if (reset) setPositionBeat(0);
     },
-    [stopScheduler],
+    [source, stopAudio, stopScheduler],
   );
 
   const scheduleFrom = useCallback(
@@ -191,7 +219,26 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
     [barToBeat, barBeats, stopScheduler, totalBars],
   );
 
+  const seekAudio = (beat: number) => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audio.currentTime = Math.max(0, (beat * 60) / bpmRef.current);
+    setPositionBeat(Math.max(0, beat));
+  };
+
   const togglePlay = async () => {
+    if (source === "wav") {
+      const audio = audioRef.current;
+      if (!audio || !audioReady) return;
+      if (playing) {
+        audio.pause();
+        setPlaying(false);
+        return;
+      }
+      await audio.play();
+      setPlaying(true);
+      return;
+    }
     if (!loaded) return;
     if (playing) {
       const beat = currentBeat();
@@ -206,6 +253,10 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
 
   const seekToBar = (bar: number) => {
     const beat = barToBeat(Math.min(Math.max(bar, 1), totalBars));
+    if (source === "wav") {
+      seekAudio(beat);
+      return;
+    }
     if (playing) {
       scheduleFrom(beat);
     } else {
@@ -218,6 +269,10 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
     setLoopStartBar(leadInBar);
     setLoopEndBar(segment.end_bar);
     loopRef.current = { enabled: loopEnabled, startBar: leadInBar, endBar: segment.end_bar };
+    if (source === "wav") {
+      seekAudio(segment.play_from_beat);
+      return;
+    }
     if (playing) {
       scheduleFrom(segment.play_from_beat);
     } else {
@@ -226,6 +281,7 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
   };
 
   const changeTempo = (value: number) => {
+    if (source === "wav") return;
     const next = Math.min(220, Math.max(30, Math.round(value)));
     const beat = currentBeat();
     setBpm(next);
@@ -233,7 +289,49 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
     if (playing) scheduleFrom(beat);
   };
 
-  useEffect(() => () => stopScheduler(), [stopScheduler]);
+  const switchSource = (next: "wav" | "synth") => {
+    if (next === source) return;
+    stop();
+    setSource(next);
+  };
+
+  const handleAudioTime = () => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    const beat = (audio.currentTime * bpmRef.current) / 60;
+    setPositionBeat(beat);
+    const loop = loopRef.current;
+    if (loop.enabled) {
+      const startBeat = barToBeat(loop.startBar);
+      const endBeat = barToBeat(loop.endBar + 1);
+      if (beat >= endBeat - 1e-6) {
+        audio.currentTime = (startBeat * 60) / bpmRef.current;
+        setPositionBeat(startBeat);
+      }
+    }
+  };
+
+  const handleAudioEnded = () => {
+    const audio = audioRef.current;
+    const loop = loopRef.current;
+    if (!audio) return;
+    if (loop.enabled) {
+      audio.currentTime = (barToBeat(loop.startBar) * 60) / bpmRef.current;
+      void audio.play();
+      return;
+    }
+    setPlaying(false);
+    setPositionBeat(0);
+    audio.currentTime = 0;
+  };
+
+  useEffect(
+    () => () => {
+      stopScheduler();
+      audioRef.current?.pause();
+    },
+    [stopScheduler],
+  );
 
   const bar = useMemo(() => Math.floor(positionBeat / barBeats) + 1, [positionBeat, barBeats]);
   const beatInBar = ((positionBeat % barBeats) + 1).toFixed(1);
@@ -242,9 +340,39 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
     <section className="panel playback">
       <div className="panel-title">
         <h2>播放与导出</h2>
-        <span className="muted">Tone.js 预览（合成音色）；导出 WAV 使用 FluidSynth 音源</span>
+        <span className="muted">
+          {source === "wav" ? "FluidSynth 渲染音频，与导出 WAV 完全一致" : "Tone.js MIDI 合成，仅用于变速/段落预听"}
+        </span>
       </div>
-      {loadError && <div className="banner error">{loadError}</div>}
+      {arrangement.wav_asset_id && (
+        <audio
+          ref={audioRef}
+          src={`/api/v1/arrangements/${arrangement.id}/audio`}
+          preload="metadata"
+          onCanPlay={() => setAudioReady(true)}
+          onTimeUpdate={handleAudioTime}
+          onEnded={handleAudioEnded}
+          onError={() => setLoadError("WAV 试听加载失败")}
+        />
+      )}
+      {loadError && (source === "synth" || loadError.includes("WAV")) && (
+        <div className="banner error">{loadError}</div>
+      )}
+      <div className="preview-source">
+        <button
+          className={source === "wav" ? "active" : ""}
+          disabled={!arrangement.wav_asset_id}
+          onClick={() => switchSource("wav")}
+        >
+          WAV 原声（推荐）
+        </button>
+        <button
+          className={source === "synth" ? "active" : ""}
+          onClick={() => switchSource("synth")}
+        >
+          MIDI 合成（可变速）
+        </button>
+      </div>
       <div className="playback-bar">
         <button className="primary" onClick={() => void togglePlay()} disabled={!loaded}>
           {playing ? "暂停" : "播放"}
@@ -263,6 +391,7 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
             max={200}
             step={1}
             value={bpm}
+            disabled={source === "wav"}
             onChange={(event) => changeTempo(Number(event.target.value))}
           />
           <span className="bpm">{bpm} BPM</span>
@@ -347,8 +476,9 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
         </span>
       </div>
       <p className="hint">
-        变速通过重新调度音符实现，不使用 playbackRate，因此音高保持不变；暂停、停止、跳转和循环
-        边界都会释放全部发声，避免残留音符。
+        {source === "wav"
+          ? "当前播放导出的 FluidSynth WAV，音色与下载文件一致，但不能实时变速；需要变速或按拍循环时切到 MIDI 合成。"
+          : "MIDI 合成通过重新调度音符实现变速，不使用 playbackRate，因此音高保持不变；合成器不是钢琴采样，音色仅供节奏/音符预听。"}
       </p>
     </section>
   );

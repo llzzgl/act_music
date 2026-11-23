@@ -480,6 +480,32 @@ body {
   margin-top: 18px;
 }
 
+.preview-source {
+  display: flex;
+  gap: 6px;
+  margin: 4px 0 10px;
+}
+.preview-source button {
+  border: 1px solid var(--border);
+  background: #fff;
+  border-radius: 6px;
+  padding: 5px 12px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.preview-source button.active {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: #fff7f3;
+}
+.preview-source button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.playback > audio {
+  display: none;
+}
+
 .playback-bar {
   display: flex;
   align-items: center;
