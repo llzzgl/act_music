@@ -80,7 +80,7 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
-  const [kind, setKind] = useState<"staff" | "jianpu">("staff");
+  const [kind, setKind] = useState<"staff" | "jianpu" | "auto">("auto");
   const isJianpu = run?.engine === "rule_based_jianpu";
   const emotionProfile = EMOTIONS.find((item) => item.value === emotion) ?? EMOTIONS[0];
 
@@ -472,11 +472,20 @@ export default function App() {
         >
           <strong>{busy ? "正在上传并识别…" : "把乐谱图片拖到这里，或点击选择文件"}</strong>
           <span>支持 PNG / JPG / TIFF / BMP / WebP / PDF，最大 20 MB</span>
-          <span>清晰单行旋律效果最好；钢琴大谱表会检查低声部是否丢失</span>
+          <span>自动识别会先试五线谱，失败时回退到简谱；也可手动指定</span>
           <div
             className="kind-picker"
             onClick={(event) => event.stopPropagation()}
           >
+            <label>
+              <input
+                type="radio"
+                name="recognition-kind"
+                checked={kind === "auto"}
+                onChange={() => setKind("auto")}
+              />
+              自动识别（推荐）
+            </label>
             <label>
               <input
                 type="radio"

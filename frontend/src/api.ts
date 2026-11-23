@@ -61,7 +61,7 @@ export async function uploadAsset(songId: string, file: File): Promise<{ id: str
 export async function startRecognition(
   songId: string,
   assetId: string,
-  kind: "staff" | "jianpu" = "staff",
+  kind: "staff" | "jianpu" | "auto" = "auto",
 ): Promise<Recognition> {
   return request<Recognition>(`/songs/${songId}/recognitions`, {
     method: "POST",

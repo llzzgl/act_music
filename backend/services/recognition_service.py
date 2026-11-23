@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import traceback
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -53,11 +54,11 @@ def start_recognition(
         raise RecognitionStartError("no uploaded image/PDF is available for this song")
     if asset["song_id"] != song_id:
         raise RecognitionStartError("asset does not belong to this song")
-    if kind not in {"staff", "jianpu"}:
+    if kind not in {"staff", "jianpu", "auto"}:
         raise RecognitionStartError(f"unsupported recognition kind: {kind}")
 
-    engine = "rule_based_jianpu" if kind == "jianpu" else "audiveris"
-    version = "0.1.0" if kind == "jianpu" else _engine_version()
+    engine = "rule_based_jianpu" if kind == "jianpu" else "audiveris" if kind == "staff" else "auto"
+    version = "0.1.0" if kind == "jianpu" else _engine_version() if kind == "staff" else "auto"
     job = store.create_job(
         song_id, "recognize", {"asset_id": asset["id"], "kind": kind}
     )
@@ -110,11 +111,7 @@ def _run_recognition(
         store.update_recognition_run(run_id, status="processing", started_at=_now())
         store.set_song_status(song_id, "processing")
 
-        result = (
-            recognize_jianpu(image_path, work_dir=work_dir)
-            if kind == "jianpu"
-            else recognize_score(image_path, work_dir=work_dir)
-        )
+        result = _recognize(image_path, work_dir=work_dir, kind=kind)
         assessment = assess_recognition(result)
 
         mxl_asset_id = None
@@ -178,6 +175,8 @@ def _run_recognition(
         store.update_recognition_run(
             run_id,
             status=run_status,
+            engine=result.engine,
+            engine_version=result.engine_version,
             grade=assessment.grade,
             manual_review_required=assessment.manual_review_required,
             statistics_json=_dump(result.statistics),
@@ -200,6 +199,43 @@ def _run_recognition(
         traceback.print_exc()
     finally:
         store.close()
+
+
+def _recognize(image_path: str, *, work_dir: str, kind: str):
+    """Run the requested engine, with a jianpu fallback for auto mode."""
+    if kind == "jianpu":
+        return recognize_jianpu(image_path, work_dir=work_dir)
+    if kind == "staff":
+        result = recognize_score(image_path, work_dir=work_dir)
+        if result.song_score is None:
+            result = replace(
+                result,
+                errors=(
+                    *result.errors,
+                    "没有识别到五线谱；如果图片是简谱，请选择“简谱”或“自动识别”",
+                ),
+            )
+        return result
+
+    staff = recognize_score(image_path, work_dir=work_dir)
+    if staff.song_score is not None and staff.status is not RecognitionStatus.FAILED:
+        return staff
+    jianpu = recognize_jianpu(image_path, work_dir=work_dir)
+    if jianpu.song_score is None:
+        return replace(
+            staff,
+            errors=(
+                *staff.errors,
+                "五线谱与简谱识别都没有得到可用乐谱，请检查图片清晰度和版式",
+            ),
+        )
+    return replace(
+        jianpu,
+        warnings=(
+            "五线谱识别未得到谱表，已自动改用简谱识别；请核对音高和节奏",
+            *jianpu.warnings,
+        ),
+    )
 
 
 def _score_issues(score) -> list[dict]:

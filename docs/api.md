@@ -105,12 +105,12 @@
 | GET | `/songs/{song_id}/score` | 当前 `SongScore`（codec v2）；无 revision 时 404 |
 | GET | `/songs/{song_id}/revisions` | revision 历史 |
 | POST | `/songs/{song_id}/assets` | multipart `file` 上传图片/PDF；201 返回 asset；超过 20 MB 或类型不支持返回 400 |
-| POST | `/songs/{song_id}/recognitions` | 可选 `{"asset_id": "...", "kind": "staff"\|"jianpu"}`；202 返回 run（`status="queued"`） |
+| POST | `/songs/{song_id}/recognitions` | 可选 `{"asset_id": "...", "kind": "staff"\|"jianpu"\|"auto"}`；202 返回 run（`status="queued"`） |
 | GET | `/recognitions/{run_id}` | 轮询识别状态、grade、warnings、statistics、quality |
 
 ### M6.2 简谱识别与 M6.3 谱面和弦预填
 
-`kind` 缺省为 `staff`（Audiveris 五线谱）；`kind="jianpu"` 时使用规则简谱识别器：
+`kind` 缺省为 `staff`（Audiveris 五线谱）；`kind="jianpu"` 时使用规则简谱识别器；`kind="auto"` 先试五线谱，未得到谱表时自动回退到简谱并在 `warnings` 中说明。工作台默认使用 `auto`。
 
 ```
 POST /api/v1/songs/{song_id}/recognitions

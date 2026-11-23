@@ -104,7 +104,7 @@ class AssetOut(BaseModel):
 
 class RecognitionStartRequest(BaseModel):
     asset_id: str | None = None
-    kind: Literal["staff", "jianpu"] = "staff"
+    kind: Literal["staff", "jianpu", "auto"] = "staff"
 
 
 class RecognitionOut(BaseModel):

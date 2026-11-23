@@ -92,7 +92,7 @@ python -m backend.cli.main --jianpu path/to/jianpu.jpg --body-repeats 1 --no-son
 
 ## 4. Web API
 
-上传后启动识别时指定 `kind`：
+上传后启动识别时指定 `kind`（`auto` 会先试五线谱，失败时自动回退简谱）：
 
 ```http
 POST /api/v1/songs/{song_id}/recognitions
@@ -101,7 +101,7 @@ Content-Type: application/json
 {"asset_id": "...", "kind": "jianpu"}
 ```
 
-`kind` 缺省为 `staff`（Audiveris 五线谱）。简谱识别完成后：
+`kind` 缺省为 `staff`（Audiveris 五线谱）；API 也接受 `auto`。简谱识别完成后：
 - `engine = "rule_based_jianpu"`；
 - 不产生 `.mxl` 资产（`mxl_asset_id = null`），因为简谱直接构造 `SongScore`；
 - 结构化乐谱仍写入 revision（`source="omr"`），可在工作台校对、编辑和弦、生成伴奏；
@@ -113,7 +113,8 @@ Content-Type: application/json
   （如 `E/G#`、`D/A`），用于修正 OCR 错字，修改后 `source="manual"` 并锁定；
 - `POST /songs/{id}/arrangements` 支持 `body_repeats` 与 `song_sections`。
 
-工作台上传区提供“五线谱 / 简谱（数字谱图片）”选择；和弦表的和弦名可直接输入并回车
+工作台上传区默认“自动识别（推荐）”，也可手动选“五线谱 / 简谱（数字谱图片）”；
+和弦表的和弦名可直接输入并回车
 修正；简谱模式下额外显示“主体重复”和“用歌曲自身前奏/尾奏”。
 
 ## 5. 参考图实测（2026-11-17）

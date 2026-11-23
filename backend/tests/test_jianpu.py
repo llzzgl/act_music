@@ -264,6 +264,7 @@ def test_chord_text_normalization_and_tokens() -> None:
 def test_recognition_kind_contract() -> None:
     assert RecognitionStartRequest().kind == "staff"
     assert RecognitionStartRequest(kind="jianpu").kind == "jianpu"
+    assert RecognitionStartRequest(kind="auto").kind == "auto"
     with pytest.raises(ValidationError):
         RecognitionStartRequest(kind="omr")
 

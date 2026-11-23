@@ -73,8 +73,9 @@
 - M6.4（分析层）：`--plan` 把简谱/MusicXML 展开为乐句、级数/功能、终止式、张力、
   旋律统计和建议织体密度，不改变 MIDI/WAV；见 `docs/arrangement-planning.md`。
 - M6.9（播放器验收）：伴奏历史列表与 A/B 切换试听；`--trim-tail` / `trim_tail`
-  可把 FluidSynth 混响尾音裁到乐谱时长；详见 `docs/player-ab-tail.md`。
-- 302 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
+  可把 FluidSynth 混响尾音裁到乐谱时长；上传默认“自动识别”，五线谱失败会回退简谱；
+  guide 模式右手伴奏限制在旋律之下。详见 `docs/player-ab-tail.md`。
+- 304 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
 
 ## 目录结构
 
@@ -361,7 +362,7 @@ OSMD，并提供“下载 MusicXML”；识别原稿仍可通过 `?source=recogn
 - 接口、版本链与状态机见 [`docs/phase5-data-model.md`](docs/phase5-data-model.md)，
   页面与校正范围见 [`docs/web-workbench-architecture.md`](docs/web-workbench-architecture.md)。
 
-统一检查（ruff + compileall + pytest，共 302 个测试）：
+统一检查（ruff + compileall + pytest，共 304 个测试）：
 
 ```powershell
 python tools\check.py

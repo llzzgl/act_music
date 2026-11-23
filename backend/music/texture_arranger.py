@@ -384,13 +384,16 @@ def _add_right_comp(
     tones = _right_tones(chord)
     if not tones:
         return
-    base = 55.0 + 10.0 * min(1.0, hd / 2.5) + 5.0 * tension
+    # Keep the guide-line comp below the melody and in a warm mid register;
+    # this is background, not a second lead voice.
+    tones = sorted({tone - 12 if tone > 72 else tone for tone in tones})
+    base = 46.0 + 8.0 * min(1.0, hd / 2.5) + 4.0 * tension
     if style == "outro_sustain":
         for tone in tones:
-            _add(notes, tone, start, duration - 0.05, _clamp(base - 2, 48, 76), voice=VOICE_RIGHT)
+            _add(notes, tone, start, duration - 0.05, _clamp(base - 2, 44, 70), voice=VOICE_RIGHT)
         return
     if style == "pop_wide" or style == "hymn" or style.startswith("intro"):
-        offsets = (0.0, bar_beats / 2.0) if duration >= bar_beats - 0.1 else (0.0,)
+        offsets = (0.0,)
         for offset in offsets:
             if offset >= duration - 0.1:
                 continue
@@ -399,13 +402,13 @@ def _add_right_comp(
                     notes,
                     tone,
                     start + offset,
-                    min(1.5, duration - offset - 0.05),
-                    _clamp(base - (0 if offset == 0 else 2), 48, 76),
+                    min(2.2, duration - offset - 0.05),
+                    _clamp(base - (0 if offset == 0 else 2), 44, 70),
                     voice=VOICE_RIGHT,
                 )
         return
 
-    count = 8 if hd >= 1.5 and duration >= bar_beats - 0.1 else 4 if duration >= bar_beats - 0.1 else 2
+    count = 4 if duration >= bar_beats - 0.1 else 2
     slot = duration / count
     patterns = ((0, 1, 2, 1, 0, 2, 1, 2), (0, 2, 1, 2, 0, 1, 2, 1))
     pattern = patterns[phrase_index % 2]
@@ -417,7 +420,7 @@ def _add_right_comp(
             tone,
             start + step * slot,
             slot * 0.72,
-            _clamp(base + accent, 48, 76),
+            _clamp(base + accent, 44, 70),
             voice=VOICE_RIGHT,
         )
 
@@ -458,7 +461,7 @@ def _add_fill(
             pitch,
             fill_start + index * step,
             step * 0.8,
-            _clamp(58 + 3 * (index + 1) + (note_index % 3), 56, 74),
+            _clamp(52 + 2 * (index + 1) + (note_index % 3), 50, 66),
             voice=VOICE_RIGHT,
         )
 

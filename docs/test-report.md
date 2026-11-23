@@ -935,7 +935,7 @@ pytest -q backend/tests/test_api_m5_chords.py::test_arrangement_history_and_tail
 python tools/check.py --render
 ```
 
-结果：WAV 裁剪单测和伴奏历史 API 测试通过；全量 302 collected，301 passed + 1 skipped。
+结果：WAV 裁剪单测和伴奏历史 API 测试通过；全量 304 collected，303 passed + 1 skipped。
 
 参考简谱（92 小节）两个版本：
 
@@ -947,3 +947,12 @@ python tools/check.py --render
 B 的 WAV 峰值 0.890、RMS 0.1114、削波 0；A/B 列表接口按创建时间倒序返回，
 历史版本带 `score_summary`。限制：A/B 为顺序试听；裁剪点固定在乐谱结束处；
 历史列表最多 50 条。
+
+### M6.9 修正验证
+
+- 自动识别：通过生产 API 上传参考简谱并指定 `kind=auto`；Audiveris 未得到谱表后
+  自动回退，最终 `status=completed`、`grade=A`、引擎 `rule_based_jianpu 0.1.0`，
+  42 小节/154 音符/43 个和弦窗口，warnings 首条为“已自动改用简谱识别”。
+- 伴奏平衡：joyful/112 BPM、guide、2 遍主体；右手 328 音符（118 旋律 + 210 织体），
+  左手 619 音符，WAV 197.143 秒、峰值 0.890、RMS 0.1021、削波 0。
+- 测试新增 `test_recognition_auto.py` 2 例；全量 304 collected / 303 passed + 1 skipped。

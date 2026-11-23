@@ -836,5 +836,18 @@ RMS 0.0970；45 秒处的前一音从 44.625 s 持续到 47.25 s，不再在 45.
   切换试听，避免两个 Tone.js 合成器同时发声。
 - 参考曲验证：A = reverent 60 BPM，92 小节、368.0 s；B = joyful 112 BPM，
   92 小节、197.143 s，裁剪后 WAV 与乐谱时长一致（峰值 0.890、RMS 0.1114）。
-- 测试：302 collected / 301 passed + 1 skipped；新增 WAV 裁剪单测与伴奏历史 API 测试。
+- 测试：304 collected / 303 passed + 1 skipped；新增 WAV 裁剪单测与伴奏历史 API 测试。
 - 文档 `docs/player-ab-tail.md`；API、README、HANDOVER、测试报告同步更新。
+
+### M6.9 修正：自动识别与 guide 伴奏平衡
+
+- 工作台上传默认改为“自动识别”：先走 Audiveris，未得到谱表时自动回退到简谱；
+  `RecognitionStartRequest.kind` 增加 `auto`，完成后把实际引擎写回识别记录。
+  显式选“五线谱”失败时，错误信息会提示改选简谱。
+- 实测上传参考简谱（`kind=auto`）：自动回退后 `completed/A`、
+  `rule_based_jianpu 0.1.0`、42 小节/154 音符、43 个和弦窗口。
+- guide 模式右手伴奏降为背景层：音高超过 MIDI 72 时下移八度，和弦块每小节最多
+  一次，琶音最多 4 音/小节，力度限制 44–70；加花限制 50–66。欢乐/112 BPM 版本
+  右手音符从 520 降到 328，整体 RMS 从 0.1114 降到 0.1021。
+- 新增 `test_recognition_auto.py` 2 例（回退、成功不回退），全量 304 collected /
+  303 passed + 1 skipped。

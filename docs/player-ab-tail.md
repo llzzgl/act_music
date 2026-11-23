@@ -70,7 +70,7 @@ python -m backend.cli.main --jianpu storage/worktmp/jianpu/ref.jpg \
 
 - `backend/tests/test_audio.py::test_trim_wav_tail_keeps_duration_and_fades`
 - `backend/tests/test_api_m5_chords.py::test_arrangement_history_and_tail_trim`
-- 全量：302 collected / 301 passed + 1 skipped。
+- 全量：304 collected / 303 passed + 1 skipped。
 
 ## 限制
 

@@ -286,6 +286,7 @@ class Store:
             "mxl_asset_id",
             "started_at",
             "finished_at",
+            "engine",
             "engine_version",
         }
         unknown = set(fields) - allowed
