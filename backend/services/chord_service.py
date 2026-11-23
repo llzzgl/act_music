@@ -31,6 +31,7 @@ from backend.models.chord_event import (
 from backend.models.song_score import QUALITY_SYMBOLS, SongScore
 from backend.music.chord_analysis import analyze_chords
 from backend.music.chord_editing import manual_edit, manual_symbol, restore_auto
+from backend.music.emotion import get_emotion, tempo_source
 from backend.music.midi_generator import write_midi
 from backend.music.pipeline import build_score_from_analysis
 from backend.music.theory import CHORD_INTERVALS
@@ -327,6 +328,7 @@ def render_arrangement(
     song_sections: bool = False,
     expression: bool = True,
     melody_mode: str = "throughout",
+    emotion: str = "neutral",
     render_audio: bool = True,
     soundfont: str | Path | None = None,
     sample_rate: int = DEFAULT_SAMPLE_RATE,
@@ -340,6 +342,10 @@ def render_arrangement(
         raise ChordEditError("tempo must be > 0")
     if melody_mode not in ("throughout", "guide"):
         raise ChordEditError("melody_mode must be 'throughout' or 'guide'")
+    try:
+        profile = get_emotion(emotion)
+    except ValueError as exc:
+        raise ChordEditError(str(exc)) from exc
     revision, score = _current(store, song_id)
     row, analysis = load_analysis(store, song_id)
     arrangement_score = build_score_from_analysis(
@@ -353,6 +359,7 @@ def render_arrangement(
         tempo=tempo,
         expression=expression,
         melody_mode=melody_mode,
+        emotion=emotion,
     )
     root = Path(asset_root) if asset_root else DEFAULT_ASSET_ROOT
     out_dir = root / song_id
@@ -368,6 +375,10 @@ def render_arrangement(
         "song_sections": song_sections,
         "expression": expression,
         "melody_mode": melody_mode,
+        "emotion": emotion,
+        "emotion_label": profile.label,
+        "recommended_tempo": profile.recommended_tempo,
+        "tempo_source": tempo_source(profile, tempo),
         "soundfont": str(soundfont) if soundfont else None,
         "sample_rate": sample_rate,
         "gain": gain,

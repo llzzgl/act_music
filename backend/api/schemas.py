@@ -184,6 +184,7 @@ class ArrangeRequest(BaseModel):
     song_sections: bool = False
     expression: bool = True
     melody_mode: Literal["throughout", "guide"] = "throughout"
+    emotion: Literal["neutral", "passionate", "solemn", "reverent", "joyful"] = "neutral"
     render_audio: bool = True
 
 

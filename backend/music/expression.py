@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from math import pi, sin
 
 from backend.models.arrangement_plan import ArrangementPlan, PhrasePlan
+from backend.music.emotion import EmotionProfile, get_emotion
 
 MIN_DYNAMIC = 0.35
 MAX_DYNAMIC = 1.0
@@ -47,6 +48,7 @@ class ExpressionPlan:
 
     phrases: tuple[PhraseExpression, ...]
     warnings: tuple[str, ...] = ()
+    emotion: str = "neutral"
 
     def at_beat(self, beat: float) -> PhraseExpression | None:
         for phrase in self.phrases:
@@ -65,6 +67,7 @@ def _expression_for(
     index: int,
     count: int,
     bar_beats: float,
+    profile: EmotionProfile,
 ) -> PhraseExpression:
     # A gentle arch: phrase starts are slightly softer, the middle of the song
     # opens up, and the final phrase relaxes.  Tension adds local weight.
@@ -75,15 +78,23 @@ def _expression_for(
         dynamic = _clamp(dynamic + 0.04)
     if index == count - 1:
         dynamic = _clamp(dynamic - 0.12)
+    dynamic = _clamp(dynamic + profile.dynamic_offset)
 
-    if phrase.suggested_texture == "hymn" and phrase.bar_count <= 1:
+    if profile.articulation is not None:
+        articulation = profile.articulation
+    elif phrase.suggested_texture == "hymn" and phrase.bar_count <= 1:
         articulation = "staccato"
     elif phrase.tension >= 0.62 and phrase.cadence in ("HC", "deceptive"):
         articulation = "normal"
     else:
         articulation = "legato"
 
-    pedal = phrase.suggested_texture != "pop_wide" and phrase.tension < 0.78
+    if profile.pedal is False:
+        pedal = False
+    elif profile.pedal is True:
+        pedal = True
+    else:
+        pedal = phrase.suggested_texture != "pop_wide" and phrase.tension < 0.78
     if phrase.cadence in ("HC", "IAC", "PAC") and index < count - 1:
         fill = "arpeggio" if phrase.tension >= 0.45 else "scale"
         fill_beats = min(1.5, 0.5 * bar_beats)
@@ -103,25 +114,36 @@ def _expression_for(
     )
 
 
-def build_expression_plan(plan: ArrangementPlan, *, bar_beats: float) -> ExpressionPlan:
+def build_expression_plan(
+    plan: ArrangementPlan,
+    *,
+    bar_beats: float,
+    emotion: str | EmotionProfile | None = "neutral",
+) -> ExpressionPlan:
     """Derive a deterministic expression plan from phrase tension and cadences."""
     if bar_beats <= 0:
         raise ValueError("bar_beats must be > 0")
+    profile = get_emotion(emotion)
     if not plan.phrases:
-        return ExpressionPlan(phrases=(), warnings=("no phrases to express",))
+        return ExpressionPlan(
+            phrases=(), warnings=("no phrases to express",), emotion=profile.key
+        )
     expressions = tuple(
         _expression_for(
             phrase,
             index=index,
             count=len(plan.phrases),
             bar_beats=bar_beats,
+            profile=profile,
         )
         for index, phrase in enumerate(plan.phrases)
     )
     warnings: list[str] = []
     if all(item.fill == "none" for item in expressions):
         warnings.append("no cadence fill was selected for this plan")
-    return ExpressionPlan(phrases=expressions, warnings=tuple(warnings))
+    return ExpressionPlan(
+        phrases=expressions, warnings=tuple(warnings), emotion=profile.key
+    )
 
 
 def dynamic_velocity(base: float, dynamic: float, *, accent: int = 0) -> int:

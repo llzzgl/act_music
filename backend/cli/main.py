@@ -119,6 +119,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="texture: keep the melody throughout or use it as a guide",
     )
     parser.add_argument(
+        "--emotion",
+        choices=("neutral", "passionate", "solemn", "reverent", "joyful"),
+        default="neutral",
+        help="mood preset: recommended tempo and texture/expression bias",
+    )
+    parser.add_argument(
         "--reference",
         default=None,
         help="hand-checked MusicXML reference used to score image recognition",
@@ -235,6 +241,8 @@ def _musicxml_results(
             normalize=not args.no_normalize,
             expression=not args.no_expression,
             melody_mode=args.melody_mode,
+            emotion=args.emotion,
+            tempo=args.tempo,
         )
         payload = _result_payload(pattern, build.score, build.midi_path, build.wav_path)
         payload["source_warnings"] = list(build.score.metadata.get("source_warnings", []))
@@ -265,6 +273,8 @@ def _image_results(
             reference=args.reference,
             expression=not args.no_expression,
             melody_mode=args.melody_mode,
+            emotion=args.emotion,
+            tempo=args.tempo,
         )
         payload = _result_payload(pattern, build.score, build.midi_path, build.wav_path)
         payload["recognition"] = build.score.metadata.get("recognition")
@@ -308,6 +318,7 @@ def _jianpu_results(
             song_sections=not args.no_song_sections,
             expression=not args.no_expression,
             melody_mode=args.melody_mode,
+            emotion=args.emotion,
         )
         payload = _result_payload(pattern, build.score, build.midi_path, build.wav_path)
         payload["recognition"] = build.score.metadata.get("recognition")

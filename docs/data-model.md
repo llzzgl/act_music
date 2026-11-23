@@ -153,13 +153,15 @@ ArrangementConfig(pattern: str, intro_bars=4, body_bars=8, outro_bars=4,
                   right_hand_octave=4, left_hand_octave=3,
                   final_bass_octave=2, velocity=80, program=0,
                   expression: bool = True,
-                  melody_mode: str = "throughout")
+                  melody_mode: str = "throughout",
+                  emotion: str = "neutral")
 ```
 
 - 伴奏型 `pattern ∈ {"block", "arpeggio", "bass_chord", "texture"}`；解析器输出的未编曲乐谱使用
   `"none"`，编曲函数会拒绝它。
 - 三个段落小节数可以有一个为 0，但不能全为 0。
 - `expression` 控制力度/踏板/终止加花；`melody_mode` 为 `throughout` 或 `guide`。
+- `emotion` 为 `neutral|passionate|solemn|reverent|joyful`；它只影响推荐速度、织体密度/音区和表情，不改变和弦与旋律。
 
 ### ControlChange
 

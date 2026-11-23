@@ -224,17 +224,18 @@ PATCH /api/v1/songs/{song_id}/score
   "song_sections": true,
   "expression": true,
   "melody_mode": "throughout",
+  "emotion": "reverent",
   "render_audio": true
 }
 ```
 
-`expression` 缺省 true，控制力度/踏板/终止加花；`melody_mode` 为
+`emotion` 为 `neutral|passionate|solemn|reverent|joyful`（默认 `neutral`）。非中性预设会推荐速度并调整织体/表情；`tempo` 显式传入时永远优先，`tempo=null` 时使用该情绪推荐速度。`expression` 缺省 true，控制力度/踏板/终止加花；`melody_mode` 为
 `throughout`（全程旋律）或 `guide`（只在乐句/段落起点与终止处放旋律，其余右手
 用和弦/琶音织体）。`body_repeats` 缺省 1，重复主体和弦/音符；`song_sections` 缺省 false，为 true 时前奏取
 歌曲开头和弦、尾奏取结尾和弦并把最后一小节强制回主和弦。简谱 CLI 默认开启 2 遍主体
 与歌曲自身前奏/尾奏；MusicXML 路径保持旧默认。
 
-返回 `ArrangementOut`：`status`（`ready|stale|failed`）、`config`（回显 `body_repeats`/`song_sections`/`expression`/`melody_mode`）、`midi_asset_id`、
+返回 `ArrangementOut`：`status`（`ready|stale|failed`）、`config`（回显 `body_repeats`/`song_sections`/`expression`/`melody_mode`/`emotion`/`recommended_tempo`）、`midi_asset_id`、
 `wav_asset_id`、`score{total_bars,total_beats,duration_seconds,note_count,bar_beats,sections,segments,expression,melody_mode}`（`sections` 是分析段落，`segments` 是用户标注的跳转入口）。
 生成使用当前修订和当前和弦分析；任何音符或和弦修改都会把旧伴奏标记为 `stale`，
 需要重新生成，不会把过期音频当成最新结果。

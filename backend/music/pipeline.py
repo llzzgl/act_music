@@ -42,6 +42,7 @@ from backend.music.chord_analysis import (
     analysis_mode,
     analyze_chords,
 )
+from backend.music.emotion import EMOTION_KEYS, get_emotion, resolve_tempo, tempo_source
 from backend.music.midi_generator import write_midi
 from backend.music.phrase_analysis import build_arrangement_plan
 from backend.music.piano_arranger import arrange_progression, split_by_hand
@@ -325,6 +326,8 @@ def build_score_from_musicxml(
     song_sections: bool = False,
     expression: bool = True,
     melody_mode: str = "throughout",
+    emotion: str = "neutral",
+    tempo: float | None = None,
 ) -> SongScore:
     """Turn a parsed MusicXML score into a performable accompaniment.
 
@@ -346,6 +349,8 @@ def build_score_from_musicxml(
         song_sections=song_sections,
         expression=expression,
         melody_mode=melody_mode,
+        emotion=emotion,
+        tempo=tempo,
     )
 
 
@@ -439,6 +444,7 @@ def build_score_from_analysis(
     song_sections: bool = False,
     expression: bool = True,
     melody_mode: str = "throughout",
+    emotion: str = "neutral",
 ) -> SongScore:
     """Arrange an explicit chord analysis (automatic or manually corrected).
 
@@ -459,8 +465,14 @@ def build_score_from_analysis(
         raise ValueError("body_repeats must be >= 1")
     if melody_mode not in ("throughout", "guide"):
         raise ValueError("melody_mode must be 'throughout' or 'guide'")
+    if emotion not in EMOTION_KEYS:
+        raise ValueError(
+            "emotion must be one of " + ", ".join(EMOTION_KEYS) + f", got {emotion!r}"
+        )
+    profile = get_emotion(emotion)
     if tempo is not None and tempo <= 0:
         raise ValueError("tempo must be > 0")
+    resolved_tempo = resolve_tempo(parsed.tempo, profile, tempo)
     if analysis.events and abs(analysis.events[0].start_beat) > EPS:
         raise ValueError("the first chord window must start at beat 0")
     for previous, current in pairwise(analysis.events):
@@ -535,6 +547,7 @@ def build_score_from_analysis(
         outro_bars=outro_bars,
         expression=expression,
         melody_mode=melody_mode,
+        emotion=emotion,
     )
     texture = None
     if pattern == TEXTURE_PATTERN:
@@ -550,6 +563,7 @@ def build_score_from_analysis(
             expression=expression,
             melody_mode=melody_mode,
             segments=tuple(parsed.metadata.get("segments", ())),
+            emotion=emotion,
         )
         notes = list(texture.notes)
     else:
@@ -557,14 +571,16 @@ def build_score_from_analysis(
         if intro:
             notes.extend(
                 arrange_progression(
-                    intro, arrangement, velocity_scale=_INTRO_VELOCITY_SCALE
+                    intro,
+                    arrangement,
+                    velocity_scale=_INTRO_VELOCITY_SCALE * profile.velocity_scale,
                 )
             )
         notes.extend(
             arrange_progression(
                 body,
                 arrangement,
-                velocity_scale=_BODY_VELOCITY_SCALE,
+                velocity_scale=_BODY_VELOCITY_SCALE * profile.velocity_scale,
                 final_chord=outro_bars == 0,
             )
         )
@@ -611,8 +627,8 @@ def build_score_from_analysis(
         )
         for mark in parsed.tempo_map
     ) or (TempoMark(beat=0.0, bpm=float(parsed.tempo)),)
-    if tempo is not None:
-        tempo_map = (TempoMark(beat=0.0, bpm=float(tempo)),)
+    if tempo is not None or profile.recommended_tempo is not None:
+        tempo_map = (TempoMark(beat=0.0, bpm=float(resolved_tempo)),)
     key_events = tuple(
         KeySignatureEvent(
             beat=0.0 if abs(event.beat) <= EPS else event.beat + body_start,
@@ -663,6 +679,10 @@ def build_score_from_analysis(
             "segments": list(parsed.metadata.get("segments", ())),
             "expression": expression,
             "melody_mode": melody_mode,
+            "emotion": emotion,
+            "emotion_label": profile.label,
+            "recommended_tempo": profile.recommended_tempo,
+            "tempo_source": tempo_source(profile, tempo),
             **(
                 {
                     "texture": {
@@ -678,6 +698,7 @@ def build_score_from_analysis(
                             if item.fill != "none"
                         ),
                         "pedal_events": len(texture.pedal_events),
+                        "emotion": texture.emotion,
                         "expression": (
                             [
                                 {
@@ -784,6 +805,8 @@ def generate_from_musicxml(
     song_sections: bool = False,
     expression: bool = True,
     melody_mode: str = "throughout",
+    emotion: str = "neutral",
+    tempo: float | None = None,
     render: bool = True,
     midi_dir: str | Path = DEFAULT_MIDI_DIR,
     wav_dir: str | Path = DEFAULT_AUDIO_DIR,
@@ -814,6 +837,8 @@ def generate_from_musicxml(
         song_sections=song_sections,
         expression=expression,
         melody_mode=melody_mode,
+        emotion=emotion,
+        tempo=tempo,
     )
     score.metadata["source_warnings"] = list(parsed.warnings)
     score.metadata["source_statistics"] = {
@@ -858,6 +883,8 @@ def generate_from_image(
     song_sections: bool = False,
     expression: bool = True,
     melody_mode: str = "throughout",
+    emotion: str = "neutral",
+    tempo: float | None = None,
     render: bool = True,
     midi_dir: str | Path = DEFAULT_MIDI_DIR,
     wav_dir: str | Path = DEFAULT_AUDIO_DIR,
@@ -887,6 +914,8 @@ def generate_from_image(
         song_sections=song_sections,
         expression=expression,
         melody_mode=melody_mode,
+        emotion=emotion,
+        tempo=tempo,
     )
     quality_payload: dict[str, object] | None = None
     if reference is not None:
@@ -959,6 +988,7 @@ def generate_from_jianpu(
     song_sections: bool = True,
     expression: bool = True,
     melody_mode: str = "throughout",
+    emotion: str = "neutral",
 ) -> ScoreBuildResult:
     """Jianpu image -> SongScore -> accompaniment -> MIDI (-> WAV)."""
     from backend.omr.jianpu_recognition import JianpuRecognitionError, recognize_jianpu
@@ -1030,8 +1060,10 @@ def generate_from_jianpu(
         outro_bars=outro_bars,
         body_repeats=body_repeats,
         song_sections=song_sections,
+        tempo=tempo,
         expression=expression,
         melody_mode=melody_mode,
+        emotion=emotion,
     )
     score.metadata["final_bar_repaired"] = repaired
     score.metadata["source_image"] = str(recognition.source_path)

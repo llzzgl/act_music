@@ -24,6 +24,7 @@ from backend.models.song_score import (
     MusicNote,
     SongScore,
 )
+from backend.music.emotion import apply_emotion, get_emotion
 from backend.music.expression import (
     ExpressionPlan,
     PhraseExpression,
@@ -57,6 +58,7 @@ class TextureArrangement:
     pedal_events: tuple[ControlChange, ...] = ()
     melody_mode: str = "throughout"
     guide_bars: tuple[int, ...] = ()
+    emotion: str = "neutral"
 
 
 def _clamp(value: float, low: float, high: float) -> int:
@@ -93,6 +95,22 @@ def _add(
 ) -> None:
     if not 0 <= pitch <= 127 or duration <= 0.05 or start < 0:
         return
+    # A repeated bass note must not overlap its previous instance: the shared
+    # score validator treats same-pitch retriggers as an invalid overlap.
+    for index in range(len(notes) - 1, -1, -1):
+        previous = notes[index]
+        if previous.voice != voice or previous.pitch != pitch:
+            continue
+        if previous.start_beat >= start - EPS:
+            if previous.start_beat <= start + EPS:
+                return
+            continue
+        if start < previous.end_beat - EPS:
+            clipped = start - previous.start_beat
+            if clipped <= 0.05:
+                return
+            notes[index] = replace(previous, duration=clipped)
+        break
     notes.append(
         MusicNote(
             pitch=pitch,
@@ -469,6 +487,7 @@ def arrange_texture(
     expression: bool = True,
     melody_mode: str = "throughout",
     segments: Sequence[dict[str, object]] = (),
+    emotion: str = "neutral",
 ) -> TextureArrangement:
     """Keep or guide the melody and add phrase-aware expression and accompaniment.
 
@@ -481,8 +500,13 @@ def arrange_texture(
         raise ValueError("body_repeats must be >= 1")
     if melody_mode not in ("throughout", "guide"):
         raise ValueError("melody_mode must be 'throughout' or 'guide'")
-    plan = build_arrangement_plan(parsed, analysis=analysis)
-    expression_plan = build_expression_plan(plan, bar_beats=bar_beats) if expression else None
+    profile = get_emotion(emotion)
+    plan = apply_emotion(build_arrangement_plan(parsed, analysis=analysis), profile)
+    expression_plan = (
+        build_expression_plan(plan, bar_beats=bar_beats, emotion=profile)
+        if expression
+        else None
+    )
     guide_bars = _guide_bars(plan, body_bars=body_bars, segments=segments) if melody_mode == "guide" else ()
     body_start = intro_bars * bar_beats
     repeated_body_bars = body_bars * body_repeats
@@ -607,7 +631,12 @@ def arrange_texture(
     notes = tuple(
         sorted((*melody, *right_comp, *accompaniment), key=lambda n: (n.start_beat, n.pitch))
     )
-    pedal_events = _pedal_events(chords, total_end) if expression_plan is not None else ()
+    pedal_events = (
+        _pedal_events(chords, total_end)
+        if expression_plan is not None
+        and any(item.pedal for item in expression_plan.phrases)
+        else ()
+    )
     return TextureArrangement(
         notes=notes,
         melody=tuple(melody),

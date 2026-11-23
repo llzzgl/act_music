@@ -27,6 +27,14 @@ const GRADE_TEXT: Record<string, string> = {
   D: "D · 没有得到可用乐谱，请重新上传",
 };
 
+const EMOTIONS = [
+  { value: "neutral", label: "中性", tempo: null },
+  { value: "passionate", label: "激情", tempo: 100 },
+  { value: "solemn", label: "庄重", tempo: 72 },
+  { value: "reverent", label: "肃穆", tempo: 60 },
+  { value: "joyful", label: "欢乐", tempo: 112 },
+] as const;
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -46,6 +54,7 @@ export default function App() {
   const [chordBusy, setChordBusy] = useState(false);
   const [splitBeats, setSplitBeats] = useState<Record<number, string>>({});
   const [pattern, setPattern] = useState("arpeggio");
+  const [emotion, setEmotion] = useState("neutral");
   const [tempo, setTempo] = useState("");
   const [introBars, setIntroBars] = useState(4);
   const [outroBars, setOutroBars] = useState(4);
@@ -69,6 +78,7 @@ export default function App() {
   const [dragging, setDragging] = useState(false);
   const [kind, setKind] = useState<"staff" | "jianpu">("staff");
   const isJianpu = run?.engine === "rule_based_jianpu";
+  const emotionProfile = EMOTIONS.find((item) => item.value === emotion) ?? EMOTIONS[0];
 
   useEffect(() => {
     setBodyRepeats(isJianpu ? 2 : 1);
@@ -319,6 +329,7 @@ export default function App() {
     try {
       const created = await api.createArrangement(song.id, {
         pattern,
+        emotion,
         tempo: tempo.trim() ? Number(tempo) : null,
         intro_bars: introBars,
         outro_bars: outroBars,
@@ -811,6 +822,19 @@ export default function App() {
               </div>
               <div className="editor-toolbar">
                 <label>
+                  情绪
+                  <select
+                    value={emotion}
+                    onChange={(event) => setEmotion(event.target.value)}
+                  >
+                    {EMOTIONS.map((item) => (
+                      <option key={item.value} value={item.value}>
+                        {item.label}{item.tempo ? ` · 推荐 ${item.tempo}` : ""}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
                   伴奏型
                   <select value={pattern} onChange={(event) => setPattern(event.target.value)}>
                     <option value="arpeggio">分解和弦</option>
@@ -843,10 +867,15 @@ export default function App() {
                     type="number"
                     min={20}
                     max={240}
-                    placeholder="120"
+                    placeholder={emotionProfile.tempo ? `推荐 ${emotionProfile.tempo}` : "乐谱速度"}
                     value={tempo}
                     onChange={(event) => setTempo(event.target.value)}
                   />
+                  <span className="hint">
+                    {emotionProfile.tempo
+                      ? `留空使用 ${emotionProfile.tempo} BPM`
+                      : "留空使用乐谱速度"}
+                  </span>
                 </label>
                 <label>
                   前奏

@@ -906,3 +906,21 @@ python tools/check.py --render
 结论：Phase C 已把乐句表情、引导旋律和用户段落接入产品链路；`throughout` 仍是
 默认旋律模式，`block`/`arpeggio`/`bass_chord` 默认行为未变。听感、踏板密度和
 段落跳转仍需人工试听确认。
+
+## M6.8 情绪预设与速度建议
+
+执行：
+
+```bash
+pytest -q backend/tests/test_emotion.py
+pytest -q backend/tests/test_cli.py::test_emotion_recommends_tempo_and_explicit_tempo_wins
+python tools/check.py
+```
+
+结果：情绪/速度目标用例全部通过；全量 300 collected，299 passed + 1 skipped。
+参考简谱 `--pattern texture --melody-mode guide --emotion reverent` 输出 92 小节、60 BPM、
+973 音符（406 右手 + 567 左手）、189 个 CC64，MIDI 367.979 秒；WAV 370.743 秒、
+峰值 0.890、RMS 0.0711、削波 0。CLI 单元测试用 2 小节 fixture 验证显式 100 BPM 覆盖
+（10 小节、24 秒）。
+
+限制：推荐速度是规则常量；情绪不改变旋律和和弦；尚无 rubato/半踏板。

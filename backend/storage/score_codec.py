@@ -279,6 +279,7 @@ def _arrangement_to_dict(config: ArrangementConfig) -> dict[str, Any]:
         "program": config.program,
         "expression": config.expression,
         "melody_mode": config.melody_mode,
+        "emotion": config.emotion,
     }
 
 
@@ -295,6 +296,7 @@ def _arrangement_from_dict(data: dict[str, Any]) -> ArrangementConfig:
         program=int(data.get("program", 0)),
         expression=bool(data.get("expression", True)),
         melody_mode=str(data.get("melody_mode", "throughout")),
+        emotion=str(data.get("emotion", "neutral")),
     )
 
 

@@ -808,3 +808,20 @@ RMS 0.0970；45 秒处的前一音从 44.625 s 持续到 47.25 s，不再在 45.
 - 测试新增 `test_phase_c.py` 6 例；全量 294 collected / 293 passed + 1 skipped，
   `tools/check.py --render` 通过。
 - 文档 `docs/phase-c-expression.md`；API、数据模型、README、HANDOVER、测试报告同步。
+
+## 2026-11-23 — M6.8 情绪预设与速度建议
+
+- 新增 `backend/music/emotion.py`：`neutral/passionate/solemn/reverent/joyful` 五个预设，
+  每个预设包含推荐速度、织体密度偏移、声部数偏移、力度偏移、发音和踏板策略。
+- `ArrangementConfig` 增加 `emotion`，`ExpressionPlan` 增加 `emotion`；
+  `build_score_from_analysis` 统一解析速度（显式 > 情绪推荐 > 乐谱速度），
+  并把情绪传给 `texture_arranger` 与通用伴奏型的力度。
+- CLI 新增 `--emotion`；API `ArrangeRequest` 新增 `emotion`；
+  前端编排面板增加情绪下拉框和推荐速度提示。
+- 参考简谱（`storage/worktmp/jianpu/ref.jpg`，92 小节，2 遍主体）：
+  `--pattern texture --emotion reverent` 使用 60 BPM；guide 版 973 音符
+  （406 右手 + 567 左手）、189 个 CC64，WAV 370.743 s、RMS 0.0711；
+  显式 `--tempo` 可覆盖推荐值。
+- 修复伴奏低音重复音重叠：`texture_arranger._add` 会裁剪/跳过同音高重叠，
+  避免 `SongScore.validate()` 报 `pitch ... is retriggered`。
+- 测试：300 collected；目标用例与全量测试通过；文档新增本页。

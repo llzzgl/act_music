@@ -407,6 +407,7 @@ class ArrangementConfig:
     program: int = 0  # General MIDI acoustic grand piano
     expression: bool = True
     melody_mode: str = "throughout"  # "throughout" or "guide" (texture only)
+    emotion: str = "neutral"
 
     def __post_init__(self) -> None:
         # "none" marks a parsed source score that has not been arranged yet.
@@ -418,6 +419,11 @@ class ArrangementConfig:
         if self.melody_mode not in ("throughout", "guide"):
             raise ValueError(
                 f"melody_mode must be 'throughout' or 'guide', got {self.melody_mode!r}"
+            )
+        if self.emotion not in ("neutral", "passionate", "solemn", "reverent", "joyful"):
+            raise ValueError(
+                "emotion must be neutral, passionate, solemn, reverent or joyful, "
+                f"got {self.emotion!r}"
             )
         for name in ("intro_bars", "body_bars", "outro_bars"):
             value = getattr(self, name)

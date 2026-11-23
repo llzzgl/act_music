@@ -461,6 +461,7 @@ def create_arrangement(
             song_sections=payload.song_sections,
             expression=payload.expression,
             melody_mode=payload.melody_mode,
+            emotion=payload.emotion,
             render_audio=payload.render_audio,
         )
     except (chord_service.ChordEditError, ValueError) as exc:

@@ -90,3 +90,9 @@ POST /api/v1/songs/{id}/arrangements
 - 乐句固定按 4 小节切分，缺少自动终止式/乐段检测；`ArrangementPlan` 的
   6 个“未检测到终止式”乐句会按默认 `ballad_arpeggio` 处理。
 - 旋律来自识别结果，识别错误会原样进入 guide line；正式使用前仍应检查音符表。
+
+
+## 情绪预设
+
+`texture` 可与 `--emotion` 组合；情绪会调整乐句密度、右手声部数、力度、发音和踏板，
+推荐速度在用户未显式填写时生效。详见 [emotion-tempo.md](emotion-tempo.md)。

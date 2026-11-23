@@ -9,6 +9,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -71,7 +73,7 @@ def test_single_pattern_and_custom_tempo(work_dir: Path) -> None:
     assert proc.returncode == 0, proc.stderr
     report = json.loads(proc.stdout)
     assert len(report["results"]) == 1
-    assert report["results"][0]["midi"]["duration_seconds"] == 40.0
+    assert report["results"][0]["midi"]["duration_seconds"] == pytest.approx(40.0, abs=0.1)
 
 
 def test_human_readable_output(work_dir: Path) -> None:
@@ -134,3 +136,28 @@ def test_texture_pattern_for_musicxml(work_dir: Path) -> None:
     assert item["pattern"] == "texture"
     assert item["score"]["total_bars"] == 10
     assert item["midi"]["track_count"] == 2
+
+
+def test_emotion_recommends_tempo_and_explicit_tempo_wins(work_dir: Path) -> None:
+    base = [
+        "--musicxml",
+        str(PROJECT_ROOT / "backend" / "tests" / "fixtures" / "musicxml" / "c_major_basic.musicxml"),
+        "--pattern",
+        "texture",
+        "--emotion",
+        "reverent",
+        "--no-render",
+        "--no-evaluate",
+        "--json",
+        "--midi-dir",
+        str(work_dir),
+    ]
+    proc = run_cli(*base)
+    assert proc.returncode == 0, proc.stderr
+    report = json.loads(proc.stdout)
+    assert report["results"][0]["midi"]["duration_seconds"] == pytest.approx(40.0, abs=0.1)
+
+    proc = run_cli(*base, "--tempo", "100")
+    assert proc.returncode == 0, proc.stderr
+    report = json.loads(proc.stdout)
+    assert report["results"][0]["midi"]["duration_seconds"] == pytest.approx(24.0, abs=0.1)

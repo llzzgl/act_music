@@ -283,6 +283,7 @@ export async function createArrangement(
   songId: string,
   body: {
     pattern: string;
+    emotion?: string;
     tempo: number | null;
     intro_bars: number;
     outro_bars: number;
