@@ -300,6 +300,7 @@ def arrangement_out(
     midi_path: Path | None = None,
     wav_path: Path | None = None,
 ) -> dict[str, Any]:
+    config = json.loads(arrangement.get("config_json") or "{}")
     return {
         "id": arrangement["id"],
         "song_id": arrangement["song_id"],
@@ -309,11 +310,28 @@ def arrangement_out(
         "tempo": arrangement["tempo"],
         "status": arrangement["status"],
         "engine_version": arrangement["engine_version"],
-        "config": json.loads(arrangement.get("config_json") or "{}"),
+        "config": config,
+        "score": config.get("score_summary", {}),
         "midi_path": str(midi_path) if midi_path else None,
         "wav_path": str(wav_path) if wav_path else None,
         "created_at": arrangement["created_at"],
     }
+
+
+def list_arrangements(store: Store, song_id: str, *, limit: int = 50) -> list[dict[str, Any]]:
+    """Return recent arrangement versions with their persisted score summary."""
+    items: list[dict[str, Any]] = []
+    for row in store.list_arrangements(song_id, limit=limit):
+        midi_path = None
+        wav_path = None
+        if row.get("midi_asset_id"):
+            asset = store.get_asset(row["midi_asset_id"])
+            midi_path = Path(asset["path"]) if asset else None
+        if row.get("wav_asset_id"):
+            asset = store.get_asset(row["wav_asset_id"])
+            wav_path = Path(asset["path"]) if asset else None
+        items.append(arrangement_out(row, midi_path=midi_path, wav_path=wav_path))
+    return items
 
 
 def render_arrangement(
@@ -329,6 +347,7 @@ def render_arrangement(
     expression: bool = True,
     melody_mode: str = "throughout",
     emotion: str = "neutral",
+    trim_tail: bool = False,
     render_audio: bool = True,
     soundfont: str | Path | None = None,
     sample_rate: int = DEFAULT_SAMPLE_RATE,
@@ -366,6 +385,23 @@ def render_arrangement(
     (out_dir / "midi").mkdir(parents=True, exist_ok=True)
     (out_dir / "audio").mkdir(parents=True, exist_ok=True)
 
+    score_summary = {
+        "total_bars": arrangement_score.total_bars,
+        "total_beats": arrangement_score.total_beats,
+        "duration_seconds": round(arrangement_score.duration_seconds, 3),
+        "note_count": len(arrangement_score.all_notes),
+        "bar_beats": arrangement_score.bar_beats,
+        "sections": [
+            {"name": section.name, "start_bar": section.start_bar, "end_bar": section.end_bar}
+            for section in arrangement_score.sections
+            if section.end_bar >= section.start_bar
+        ],
+        "segments": normalize_segments(
+            arrangement_score, arrangement_score.metadata.get("segments", [])
+        ),
+        "expression": bool(arrangement_score.metadata.get("expression", False)),
+        "melody_mode": arrangement_score.metadata.get("melody_mode", "throughout"),
+    }
     config = {
         "pattern": pattern,
         "tempo": arrangement_score.tempo,
@@ -383,6 +419,8 @@ def render_arrangement(
         "sample_rate": sample_rate,
         "gain": gain,
         "normalize": normalize,
+        "trim_tail": trim_tail,
+        "score_summary": score_summary,
     }
     arrangement = store.add_arrangement(
         song_id,
@@ -421,6 +459,7 @@ def render_arrangement(
             sample_rate=sample_rate,
             gain=gain,
             normalize=normalize,
+            trim_to_seconds=arrangement_score.duration_seconds if trim_tail else None,
         )
         verify_expected_duration(result.info, arrangement_score.duration_seconds, tolerance=1.0)
         wav_asset = store.add_asset(
@@ -448,21 +487,5 @@ def render_arrangement(
     out = arrangement_out(arrangement, midi_path=midi_path, wav_path=wav_path)
     out["midi_asset_id"] = midi_asset["id"]
     out["wav_asset_id"] = wav_asset["id"] if wav_asset else None
-    out["score"] = {
-        "total_bars": arrangement_score.total_bars,
-        "total_beats": arrangement_score.total_beats,
-        "duration_seconds": round(arrangement_score.duration_seconds, 3),
-        "note_count": len(arrangement_score.all_notes),
-        "bar_beats": arrangement_score.bar_beats,
-        "sections": [
-            {"name": section.name, "start_bar": section.start_bar, "end_bar": section.end_bar}
-            for section in arrangement_score.sections
-            if section.end_bar >= section.start_bar
-        ],
-        "segments": normalize_segments(
-            arrangement_score, arrangement_score.metadata.get("segments", [])
-        ),
-        "expression": bool(arrangement_score.metadata.get("expression", False)),
-        "melody_mode": arrangement_score.metadata.get("melody_mode", "throughout"),
-    }
+    out["score"] = score_summary
     return out

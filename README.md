@@ -72,7 +72,9 @@
   详见 `docs/emotion-tempo.md`。
 - M6.4（分析层）：`--plan` 把简谱/MusicXML 展开为乐句、级数/功能、终止式、张力、
   旋律统计和建议织体密度，不改变 MIDI/WAV；见 `docs/arrangement-planning.md`。
-- 300 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
+- M6.9（播放器验收）：伴奏历史列表与 A/B 切换试听；`--trim-tail` / `trim_tail`
+  可把 FluidSynth 混响尾音裁到乐谱时长；详见 `docs/player-ab-tail.md`。
+- 302 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
 
 ## 目录结构
 
@@ -359,7 +361,7 @@ OSMD，并提供“下载 MusicXML”；识别原稿仍可通过 `?source=recogn
 - 接口、版本链与状态机见 [`docs/phase5-data-model.md`](docs/phase5-data-model.md)，
   页面与校正范围见 [`docs/web-workbench-architecture.md`](docs/web-workbench-architecture.md)。
 
-统一检查（ruff + compileall + pytest，共 300 个测试）：
+统一检查（ruff + compileall + pytest，共 302 个测试）：
 
 ```powershell
 python tools\check.py
@@ -477,6 +479,11 @@ MIDI 为 48.0 秒（16 小节 × 4 拍 @ 80 BPM）；WAV 比 MIDI 长约 2.9 秒
 - `docs/phase5-data-model.md` — 阶段五数据库表、API、状态机与版本链
 - `docs/jianpu-recognition-design.md` — 简谱识别设计
 - `docs/jianpu.md` — 简谱识别实现、命令、API、实测与限制
+- `docs/arrangement-planning.md` — 乐句/功能/终止式/张力与建议织体
+- `docs/texture-arrangement.md` — 旋律引导 + 乐句织体
+- `docs/phase-c-expression.md` — 力度/踏板/加花、旋律模式与演奏段落
+- `docs/emotion-tempo.md` — 情绪预设与推荐速度
+- `docs/player-ab-tail.md` — 伴奏 A/B 对比与尾音裁剪
 - `docs/development-log.md` — 开发记录
 - `docs/test-report.md` — 实际执行的测试与验收结果
 

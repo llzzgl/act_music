@@ -13,6 +13,7 @@ from backend.audio.audio_renderer import (
     find_fluidsynth,
     find_soundfont,
     inspect_wav,
+    trim_wav_tail,
     verify_expected_duration,
 )
 
@@ -98,3 +99,18 @@ def test_normalization_produces_a_consistent_peak(work_dir: Path) -> None:
     _normalize_wav(source, target_peak=0.89)
     info = inspect_wav(source)
     assert info.peak == pytest.approx(0.89, abs=0.01)
+
+
+def test_trim_wav_tail_keeps_duration_and_fades(work_dir: Path) -> None:
+    source = work_dir / "tail.wav"
+    samples = (np.sin(np.linspace(0, 100, 88200)) * 12000).astype(np.int16)
+    with wave.open(str(source), "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(44100)
+        handle.writeframes(samples.tobytes())
+
+    info = trim_wav_tail(source, 1.0)
+    assert info.duration_seconds == pytest.approx(1.0, abs=0.01)
+    assert info.frames == 44100
+    assert info.peak > 0.0

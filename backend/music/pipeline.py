@@ -87,6 +87,7 @@ class PocConfig:
     gain: float = DEFAULT_GAIN
     sample_rate: int = DEFAULT_SAMPLE_RATE
     normalize: bool = True
+    trim_tail: bool = False
     soundfont: str | None = None
 
     def __post_init__(self) -> None:
@@ -309,6 +310,7 @@ def generate(
             sample_rate=config.sample_rate,
             gain=config.gain,
             normalize=config.normalize,
+            trim_to_seconds=score.duration_seconds if config.trim_tail else None,
         )
         verify_expected_duration(result.info, score.duration_seconds, tolerance=1.0)
 
@@ -814,6 +816,7 @@ def generate_from_musicxml(
     sample_rate: int = DEFAULT_SAMPLE_RATE,
     gain: float = DEFAULT_GAIN,
     normalize: bool = True,
+    trim_tail: bool = False,
 ) -> ScoreBuildResult:
     """MusicXML -> SongScore -> accompaniment -> MIDI (-> WAV) in one call.
 
@@ -863,6 +866,7 @@ def generate_from_musicxml(
             sample_rate=sample_rate,
             gain=gain,
             normalize=normalize,
+            trim_to_seconds=score.duration_seconds if trim_tail else None,
         )
         verify_expected_duration(result.info, score.duration_seconds, tolerance=1.0)
 
@@ -892,6 +896,7 @@ def generate_from_image(
     sample_rate: int = DEFAULT_SAMPLE_RATE,
     gain: float = DEFAULT_GAIN,
     normalize: bool = True,
+    trim_tail: bool = False,
     work_dir: str | Path | None = None,
     timeout: int = 240,
     reference: str | Path | None = None,
@@ -958,6 +963,7 @@ def generate_from_image(
             sample_rate=sample_rate,
             gain=gain,
             normalize=normalize,
+            trim_to_seconds=score.duration_seconds if trim_tail else None,
         )
         verify_expected_duration(result.info, score.duration_seconds, tolerance=1.0)
 
@@ -981,6 +987,7 @@ def generate_from_jianpu(
     sample_rate: int = DEFAULT_SAMPLE_RATE,
     gain: float = DEFAULT_GAIN,
     normalize: bool = True,
+    trim_tail: bool = False,
     base_octave: int = 3,
     key: str | None = None,
     tempo: float | None = None,
@@ -1085,6 +1092,7 @@ def generate_from_jianpu(
             sample_rate=sample_rate,
             gain=gain,
             normalize=normalize,
+            trim_to_seconds=score.duration_seconds if trim_tail else None,
         )
         verify_expected_duration(result.info, score.duration_seconds, tolerance=1.0)
 

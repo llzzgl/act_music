@@ -486,6 +486,14 @@ class Store:
         ).fetchone()
         return _row(row) if row else None
 
+    def list_arrangements(self, song_id: str, limit: int = 50) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            "SELECT * FROM arrangements WHERE song_id = ?"
+            " ORDER BY created_at DESC, rowid DESC LIMIT ?",
+            (song_id, limit),
+        ).fetchall()
+        return [_row(row) for row in rows]
+
     def update_arrangement(self, arrangement_id: str, **fields: Any) -> dict[str, Any]:
         allowed = {"status", "midi_asset_id", "wav_asset_id", "engine_version"}
         unknown = set(fields) - allowed

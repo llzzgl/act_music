@@ -5,9 +5,11 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from backend.api.app import create_app
+from backend.audio.audio_renderer import inspect_wav
 from backend.music.musicxml_parser import parse_musicxml
 from backend.storage.db import Store, connect
 
@@ -251,3 +253,33 @@ def test_arrangement_repeats_and_song_sections(work_dir: Path) -> None:
     ]
     assert body["config"]["body_repeats"] == 2
     assert body["config"]["song_sections"] is True
+
+
+def test_arrangement_history_and_tail_trim(work_dir: Path) -> None:
+    client, _store, song = _setup(work_dir)
+    first = client.post(
+        f"/api/v1/songs/{song['id']}/arrangements",
+        json={"pattern": "block", "intro_bars": 0, "outro_bars": 0, "render_audio": False},
+    ).json()
+    second = client.post(
+        f"/api/v1/songs/{song['id']}/arrangements",
+        json={
+            "pattern": "arpeggio",
+            "intro_bars": 0,
+            "outro_bars": 0,
+            "trim_tail": True,
+            "render_audio": True,
+        },
+    ).json()
+
+    assert second["wav_asset_id"]
+    info = inspect_wav(second["wav_path"])
+    assert info.duration_seconds == pytest.approx(second["score"]["duration_seconds"], abs=0.1)
+    assert second["config"]["trim_tail"] is True
+    assert second["config"]["score_summary"]["total_bars"] == 2
+
+    history = client.get(f"/api/v1/songs/{song['id']}/arrangements")
+    assert history.status_code == 200
+    items = history.json()
+    assert [item["id"] for item in items] == [second["id"], first["id"]]
+    assert items[0]["score"]["total_bars"] == 2

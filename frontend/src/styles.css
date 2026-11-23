@@ -636,3 +636,14 @@ body {
 .playback-segments button:hover {
   background: #eef4ff;
 }
+
+.compare-panel .compare-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+}
+
+.compare-panel .compare-row label {
+  min-width: 220px;
+}

@@ -228,6 +228,57 @@ def _normalize_wav(wav_path: Path, target_peak: float = DEFAULT_TARGET_PEAK) -> 
         handle.writeframes(scaled.tobytes())
 
 
+def trim_wav_tail(
+    wav_path: str | Path,
+    duration_seconds: float,
+    *,
+    fade_seconds: float = 0.08,
+) -> WavInfo:
+    """Trim a rendered WAV to ``duration_seconds`` with a short fade-out.
+
+    FluidSynth keeps the SoundFont release/reverb tail after the last note.  A
+    trimmed export keeps the musical duration and removes that tail.  The file
+    is rewritten in place; callers should only use a dedicated output path.
+    """
+    path = Path(wav_path)
+    if duration_seconds <= 0:
+        raise AudioRenderError(f"duration_seconds must be > 0, got {duration_seconds}")
+    if fade_seconds < 0:
+        raise AudioRenderError(f"fade_seconds must be >= 0, got {fade_seconds}")
+    if not path.is_file():
+        raise AudioRenderError(f"WAV file does not exist: {path}")
+
+    with wave.open(str(path), "rb") as handle:
+        channels = handle.getnchannels()
+        sample_width = handle.getsampwidth()
+        sample_rate = handle.getframerate()
+        frames = handle.getnframes()
+        raw = handle.readframes(frames)
+
+    if sample_width != 2 or not raw:
+        raise AudioRenderError(f"cannot trim non 16-bit/empty WAV: {path}")
+    target = min(frames, max(1, round(duration_seconds * sample_rate)))
+    if target >= frames:
+        return inspect_wav(path)
+
+    samples = np.frombuffer(raw, dtype=np.int16).astype(np.float64)
+    samples = samples[: target * channels].copy()
+    fade_frames = min(target, round(fade_seconds * sample_rate))
+    if fade_frames > 1:
+        fade = np.linspace(1.0, 0.0, fade_frames, dtype=np.float64)
+        if channels > 1:
+            fade = np.repeat(fade, channels)
+        samples[-fade_frames * channels :] *= fade
+    trimmed = np.clip(samples, -32768.0, 32767.0).astype(np.int16)
+
+    with wave.open(str(path), "wb") as handle:
+        handle.setnchannels(channels)
+        handle.setsampwidth(sample_width)
+        handle.setframerate(sample_rate)
+        handle.writeframes(trimmed.tobytes())
+    return inspect_wav(path)
+
+
 def render_midi_to_wav(
     midi_path: str | Path,
     wav_path: str | Path,
@@ -236,6 +287,7 @@ def render_midi_to_wav(
     sample_rate: int = DEFAULT_SAMPLE_RATE,
     gain: float = DEFAULT_GAIN,
     normalize: bool = True,
+    trim_to_seconds: float | None = None,
     timeout: int = RENDER_TIMEOUT_SECONDS,
 ) -> RenderResult:
     """Render ``midi_path`` to ``wav_path`` with FluidSynth and validate the result."""
@@ -292,6 +344,9 @@ def render_midi_to_wav(
 
     if normalize:
         _normalize_wav(wav)
+
+    if trim_to_seconds is not None:
+        trim_wav_tail(wav, trim_to_seconds)
 
     info = inspect_wav(wav)
     return RenderResult(

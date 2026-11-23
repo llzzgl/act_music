@@ -825,3 +825,16 @@ RMS 0.0970；45 秒处的前一音从 44.625 s 持续到 47.25 s，不再在 45.
 - 修复伴奏低音重复音重叠：`texture_arranger._add` 会裁剪/跳过同音高重叠，
   避免 `SongScore.validate()` 报 `pitch ... is retriggered`。
 - 测试：300 collected；目标用例与全量测试通过；文档新增本页。
+
+## 2026-11-23 — M6.9 伴奏 A/B 对比与尾音裁剪
+
+- 新增 `GET /songs/{id}/arrangements`，按创建时间倒序返回最近 50 个伴奏版本；
+  渲染时把 `score_summary` 持久化到 `config`，历史版本无需重新生成即可播放。
+- `ArrangeRequest` 增加 `trim_tail`；`audio_renderer.trim_wav_tail` 在归一化后按
+  `score.duration_seconds` 截断，并加 80 ms 淡出；CLI 增加 `--trim-tail`。
+- 工作台新增版本 A/B 对比面板，生成面板增加“裁剪混响尾音”开关；A/B 采用顺序
+  切换试听，避免两个 Tone.js 合成器同时发声。
+- 参考曲验证：A = reverent 60 BPM，92 小节、368.0 s；B = joyful 112 BPM，
+  92 小节、197.143 s，裁剪后 WAV 与乐谱时长一致（峰值 0.890、RMS 0.1114）。
+- 测试：302 collected / 301 passed + 1 skipped；新增 WAV 裁剪单测与伴奏历史 API 测试。
+- 文档 `docs/player-ab-tail.md`；API、README、HANDOVER、测试报告同步更新。

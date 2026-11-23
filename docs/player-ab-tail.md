@@ -1,0 +1,81 @@
+# M6.9 伴奏 A/B 对比与尾音裁剪
+
+## 目标
+
+工作台已经能生成多个伴奏版本，但此前只保留“当前一次”结果，无法快速比较不同
+伴奏型、情绪、速度或旋律模式；WAV 又总是保留 FluidSynth 的混响尾音，导出长度
+比乐谱长。M6.9 补上两个验收工具：
+
+1. 保存并可回看同一首歌的最近 50 个伴奏版本；
+2. 在工作台选择 A/B 两个版本切换试听；
+3. 可选把 WAV 裁到乐谱时长，去掉混响尾音。
+
+默认行为不变：不勾选裁尾时仍保留 FluidSynth 原始尾音。
+
+## 伴奏历史
+
+`POST /songs/{id}/arrangements` 在创建时把 `score_summary` 写入
+`arrangements.config_json`：
+
+```json
+{
+  "total_bars": 92,
+  "total_beats": 331.43,
+  "duration_seconds": 368.0,
+  "bar_beats": 4.0,
+  "note_count": 973,
+  "sections": [{"name": "intro", "start_bar": 1, "end_bar": 4}],
+  "segments": []
+}
+```
+
+`GET /songs/{id}/arrangements` 返回 `ArrangementOut` 列表（最近优先）。响应顶层
+`score` 直接复用该摘要，所以切换历史版本时不需要重新渲染或重新推断和弦。
+旧版本如果没有摘要，仍会出现在列表里，但 `score` 为空；工作台会过滤掉这类版本，
+避免播放器拿到 `total_bars=0`。
+
+## A/B 对比
+
+工作台在已有至少两个可播放版本时显示“版本 A/B 对比”面板：
+
+- A/B 各选一个版本，按钮“试听 A / 试听 B”切换；
+- 切换会停止当前播放并重新加载对应 MIDI；
+- 当前版本信息显示在面板下方（id、伴奏型、速度）。
+
+A/B 是顺序比较，不叠加两个播放器；这样不会出现两个 Tone.js 合成器同时发声或
+踏板状态互相干扰。
+
+## 尾音裁剪
+
+API 请求字段 `trim_tail`（默认 `false`），CLI 参数 `--trim-tail`：
+
+```bash
+python -m backend.cli.main --jianpu storage/worktmp/jianpu/ref.jpg \
+  --pattern texture --emotion joyful --trim-tail --json
+```
+
+渲染流程：
+
+1. FluidSynth 渲染完整 WAV；
+2. 峰值归一化；
+3. `trim_wav_tail` 按 `score.duration_seconds` 截断；
+4. 末尾 80 ms 线性淡出，避免硬切爆音；
+5. 重新 `inspect_wav`，`verify_expected_duration` 仍要求不短于乐谱时长。
+
+裁剪目标是“乐谱最后一个音符结束”而不是固定秒数，所以不同速度/段落会自动得到
+对应长度。参考曲 joyful 112 BPM 版本：92 小节、乐谱 197.143 s，裁剪后 WAV 为
+197.143 s；未裁剪的 reverent 60 BPM 版本保留 370.743 s 的混响尾音。
+
+## 测试
+
+- `backend/tests/test_audio.py::test_trim_wav_tail_keeps_duration_and_fades`
+- `backend/tests/test_api_m5_chords.py::test_arrangement_history_and_tail_trim`
+- 全量：302 collected / 301 passed + 1 skipped。
+
+## 限制
+
+- A/B 只比较已经生成好的版本；修改和弦/音符会让旧版本变成 `stale`，仍可试听但
+  不代表当前分析。
+- 裁剪不区分“混响尾音”和“最后一个音符的释放”，统一在乐谱时长处淡出；需要保留
+  更长自然衰减时保持 `trim_tail=false`。
+- 历史列表最多返回 50 条，不提供删除/重命名。

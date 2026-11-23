@@ -185,6 +185,7 @@ PATCH /api/v1/songs/{song_id}/score
 | POST | `/songs/{id}/chords/{index}/restore` | 恢复单个窗口为谱面预填或自动推断（拆分后的窗口会拒绝） |
 | POST | `/songs/{id}/chords/restore-all` | 恢复整首为谱面预填；没有预填时重新推断，清空所有人工修改 |
 | POST | `/songs/{id}/arrangements` | 按当前和弦与参数生成伴奏（MIDI，可选 WAV） |
+| GET | `/songs/{id}/arrangements` | 按创建时间倒序列出最近 50 个伴奏版本（含 score summary） |
 | GET | `/arrangements/{id}` | 读取伴奏状态、配置与文件资产 id |
 | GET | `/arrangements/{id}/midi` | 下载 MIDI（`audio/midi`） |
 | GET | `/arrangements/{id}/audio` | 下载 WAV（`audio/wav`） |
@@ -225,17 +226,19 @@ PATCH /api/v1/songs/{song_id}/score
   "expression": true,
   "melody_mode": "throughout",
   "emotion": "reverent",
+  "trim_tail": false,
   "render_audio": true
 }
 ```
 
 `emotion` 为 `neutral|passionate|solemn|reverent|joyful`（默认 `neutral`）。非中性预设会推荐速度并调整织体/表情；`tempo` 显式传入时永远优先，`tempo=null` 时使用该情绪推荐速度。`expression` 缺省 true，控制力度/踏板/终止加花；`melody_mode` 为
 `throughout`（全程旋律）或 `guide`（只在乐句/段落起点与终止处放旋律，其余右手
-用和弦/琶音织体）。`body_repeats` 缺省 1，重复主体和弦/音符；`song_sections` 缺省 false，为 true 时前奏取
+用和弦/琶音织体）。`trim_tail` 缺省 false；为 true 时把 WAV 裁到乐谱时长（`duration_seconds`），并加
+80 ms 淡出，去掉 FluidSynth 的混响尾音。`body_repeats` 缺省 1，重复主体和弦/音符；`song_sections` 缺省 false，为 true 时前奏取
 歌曲开头和弦、尾奏取结尾和弦并把最后一小节强制回主和弦。简谱 CLI 默认开启 2 遍主体
 与歌曲自身前奏/尾奏；MusicXML 路径保持旧默认。
 
-返回 `ArrangementOut`：`status`（`ready|stale|failed`）、`config`（回显 `body_repeats`/`song_sections`/`expression`/`melody_mode`/`emotion`/`recommended_tempo`）、`midi_asset_id`、
+返回 `ArrangementOut`：`status`（`ready|stale|failed`）、`config`（回显 `body_repeats`/`song_sections`/`expression`/`melody_mode`/`emotion`/`recommended_tempo`/`trim_tail`/`score_summary`）、`midi_asset_id`、
 `wav_asset_id`、`score{total_bars,total_beats,duration_seconds,note_count,bar_beats,sections,segments,expression,melody_mode}`（`sections` 是分析段落，`segments` 是用户标注的跳转入口）。
 生成使用当前修订和当前和弦分析；任何音符或和弦修改都会把旧伴奏标记为 `stale`，
 需要重新生成，不会把过期音频当成最新结果。
@@ -304,3 +307,15 @@ PUT /api/v1/songs/{song_id}/segments
 旋律，并根据 `ArrangementPlan` 的乐句张力/密度建议切换左手织体；详见
 [`docs/texture-arrangement.md`](texture-arrangement.md)。默认的 `block` /
 `arpeggio` / `bass_chord` 行为不变。
+
+
+## M6.9 伴奏历史与尾音裁剪
+
+`GET /songs/{id}/arrangements` 返回 `ArrangementOut` 列表，最近的排在最前。每个
+版本在 `config.score_summary` 中持久化 `total_bars` / `total_beats` /
+`duration_seconds` / `bar_beats` / `sections` / `segments`，响应顶层的 `score`
+直接复用该摘要，因此历史版本无需重新渲染即可在工作台播放。
+
+`trim_tail=true` 时，渲染完成并归一化后调用 `trim_wav_tail`，目标长度是
+`score.duration_seconds`；写入的 WAV 会比未裁剪版本短，最长不超过乐谱时长
+（误差 1 帧），并保留 80 ms 淡出以避免硬切。默认 `false`，不改变既有导出。

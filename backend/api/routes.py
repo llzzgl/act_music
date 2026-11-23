@@ -462,11 +462,17 @@ def create_arrangement(
             expression=payload.expression,
             melody_mode=payload.melody_mode,
             emotion=payload.emotion,
+            trim_tail=payload.trim_tail,
             render_audio=payload.render_audio,
         )
     except (chord_service.ChordEditError, ValueError) as exc:
         raise _chord_error(exc) from exc
     return ArrangementOut(**out)
+
+
+@router.get("/songs/{song_id}/arrangements", response_model=list[ArrangementOut])
+def list_arrangements(song_id: str, store: StoreDep) -> list[ArrangementOut]:
+    return [ArrangementOut(**item) for item in chord_service.list_arrangements(store, song_id)]
 
 
 @router.get("/arrangements/{arrangement_id}", response_model=ArrangementOut)

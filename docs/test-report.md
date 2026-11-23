@@ -924,3 +924,26 @@ python tools/check.py
 （10 小节、24 秒）。
 
 限制：推荐速度是规则常量；情绪不改变旋律和和弦；尚无 rubato/半踏板。
+
+## M6.9 伴奏 A/B 对比与尾音裁剪
+
+执行：
+
+```bash
+pytest -q backend/tests/test_audio.py::test_trim_wav_tail_keeps_duration_and_fades
+pytest -q backend/tests/test_api_m5_chords.py::test_arrangement_history_and_tail_trim
+python tools/check.py --render
+```
+
+结果：WAV 裁剪单测和伴奏历史 API 测试通过；全量 302 collected，301 passed + 1 skipped。
+
+参考简谱（92 小节）两个版本：
+
+| 版本 | 情绪/速度 | 时长 | 说明 |
+| --- | --- | ---: | --- |
+| A | reverent / 60 BPM | 368.0 s 乐谱，WAV 未裁剪 | 保留 FluidSynth 混响尾音 |
+| B | joyful / 112 BPM | 197.143 s | `trim_tail=true`，WAV 与乐谱时长一致 |
+
+B 的 WAV 峰值 0.890、RMS 0.1114、削波 0；A/B 列表接口按创建时间倒序返回，
+历史版本带 `score_summary`。限制：A/B 为顺序试听；裁剪点固定在乐谱结束处；
+历史列表最多 50 条。

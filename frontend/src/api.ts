@@ -291,6 +291,7 @@ export async function createArrangement(
     song_sections: boolean;
     expression?: boolean;
     melody_mode?: string;
+    trim_tail?: boolean;
     render_audio: boolean;
   },
 ): Promise<Arrangement> {
@@ -299,6 +300,10 @@ export async function createArrangement(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
+}
+
+export async function listArrangements(songId: string): Promise<Arrangement[]> {
+  return request<Arrangement[]>(`/songs/${songId}/arrangements`);
 }
 
 export function arrangementFileUrl(arrangementId: string, kind: "midi" | "audio"): string {

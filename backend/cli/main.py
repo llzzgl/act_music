@@ -148,6 +148,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="skip the automated music quality report",
     )
     parser.add_argument(
+        "--trim-tail",
+        action="store_true",
+        help="trim FluidSynth's release/reverb tail to the score duration",
+    )
+    parser.add_argument(
         "--no-render",
         action="store_true",
         help="only write MIDI, skip FluidSynth rendering",
@@ -239,6 +244,7 @@ def _musicxml_results(
             wav_dir=args.wav_dir,
             soundfont=args.soundfont,
             normalize=not args.no_normalize,
+            trim_tail=args.trim_tail,
             expression=not args.no_expression,
             melody_mode=args.melody_mode,
             emotion=args.emotion,
@@ -270,6 +276,7 @@ def _image_results(
             wav_dir=args.wav_dir,
             soundfont=args.soundfont,
             normalize=not args.no_normalize,
+            trim_tail=args.trim_tail,
             reference=args.reference,
             expression=not args.no_expression,
             melody_mode=args.melody_mode,
@@ -311,6 +318,7 @@ def _jianpu_results(
             wav_dir=args.wav_dir,
             soundfont=args.soundfont,
             normalize=not args.no_normalize,
+            trim_tail=args.trim_tail,
             base_octave=args.base_octave,
             key=args.key,
             tempo=args.tempo,
@@ -466,6 +474,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 outro_bars=args.outro_bars,
                 velocity=args.velocity,
                 normalize=not args.no_normalize,
+                trim_tail=args.trim_tail,
                 soundfont=args.soundfont,
             )
             results = []
@@ -481,6 +490,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     outro_bars=base.outro_bars,
                     velocity=base.velocity,
                     normalize=base.normalize,
+                    trim_tail=base.trim_tail,
                     soundfont=base.soundfont,
                 )
                 build = generate(

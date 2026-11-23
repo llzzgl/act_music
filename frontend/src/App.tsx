@@ -73,6 +73,10 @@ export default function App() {
   const [segmentsBusy, setSegmentsBusy] = useState(false);
   const [symbolDrafts, setSymbolDrafts] = useState<Record<number, string>>({});
   const [arrangement, setArrangement] = useState<api.Arrangement | null>(null);
+  const [arrangementHistory, setArrangementHistory] = useState<api.Arrangement[]>([]);
+  const [compareA, setCompareA] = useState("");
+  const [compareB, setCompareB] = useState("");
+  const [trimTail, setTrimTail] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -322,6 +326,27 @@ export default function App() {
     }
   };
 
+  const refreshArrangementHistory = async (songId: string) => {
+    try {
+      const items = await api.listArrangements(songId);
+      setArrangementHistory(
+        items.filter((item) => item.status === "ready" && (item.score?.total_bars ?? 0) > 0),
+      );
+    } catch {
+      setArrangementHistory([]);
+    }
+  };
+
+  useEffect(() => {
+    if (!song) {
+      setArrangementHistory([]);
+      setCompareA("");
+      setCompareB("");
+      return;
+    }
+    void refreshArrangementHistory(song.id);
+  }, [song?.id]);
+
   const generateArrangement = async () => {
     if (!song) return;
     setChordBusy(true);
@@ -337,10 +362,13 @@ export default function App() {
         song_sections: songSections,
         expression: expressionOn,
         melody_mode: melodyMode,
+        trim_tail: trimTail,
         render_audio: true,
       });
       setArrangement(created);
+      setCompareB(created.id);
       if (created.score.segments) setSegments(created.score.segments);
+      await refreshArrangementHistory(song.id);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -861,6 +889,14 @@ export default function App() {
                   />
                   力度/踏板/加花
                 </label>
+                <label className="checkbox">
+                  <input
+                    type="checkbox"
+                    checked={trimTail}
+                    onChange={(event) => setTrimTail(event.target.checked)}
+                  />
+                  裁剪混响尾音
+                </label>
                 <label>
                   速度
                   <input
@@ -1035,6 +1071,62 @@ export default function App() {
           </section>
         )}
 
+        {arrangementHistory.length > 1 && (
+          <section className="panel compare-panel">
+            <h2>版本 A/B 对比</h2>
+            <p className="hint">选择两个已生成版本，切换试听；切换会停止当前播放。</p>
+            <div className="compare-row">
+              <label>
+                A
+                <select value={compareA} onChange={(event) => setCompareA(event.target.value)}>
+                  <option value="">选择版本 A</option>
+                  {arrangementHistory.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.pattern} · {Math.round(item.tempo)} BPM · {item.id.slice(-6)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                B
+                <select value={compareB} onChange={(event) => setCompareB(event.target.value)}>
+                  <option value="">选择版本 B</option>
+                  {arrangementHistory.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.pattern} · {Math.round(item.tempo)} BPM · {item.id.slice(-6)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                className="link"
+                disabled={!compareA}
+                onClick={() => {
+                  const picked = arrangementHistory.find((item) => item.id === compareA);
+                  if (picked) setArrangement(picked);
+                }}
+              >
+                试听 A
+              </button>
+              <button
+                className="link"
+                disabled={!compareB}
+                onClick={() => {
+                  const picked = arrangementHistory.find((item) => item.id === compareB);
+                  if (picked) setArrangement(picked);
+                }}
+              >
+                试听 B
+              </button>
+            </div>
+            {arrangement && (
+              <p className="hint">
+                当前：{arrangement.id} · {arrangement.pattern} · {Math.round(arrangement.tempo)} BPM
+              </p>
+            )}
+          </section>
+        )}
+
         {arrangement && arrangement.status === "ready" && (
           <Playback
             key={arrangement.id}
@@ -1042,7 +1134,7 @@ export default function App() {
             barBeats={arrangement.score.bar_beats ?? 4}
             totalBars={arrangement.score.total_bars}
             sections={arrangement.score.sections ?? []}
-            segments={segments}
+            segments={arrangement.score.segments ?? segments}
           />
         )}
         </>
