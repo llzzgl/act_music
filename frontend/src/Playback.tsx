@@ -44,6 +44,7 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
   const synthRef = useRef<Tone.PolySynth | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const queuedRef = useRef<PlaybackSegment | null>(null);
+  const queuedAtBeatRef = useRef<number | null>(null);
   const audioStartRef = useRef(0);
   const baseBeatRef = useRef(0);
   const endBeatRef = useRef(0);
@@ -70,6 +71,7 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
     setNextSegmentId("");
     setQueuedSegmentName(null);
     queuedRef.current = null;
+    queuedAtBeatRef.current = null;
     const audio = audioRef.current;
     if (audio) {
       audio.pause();
@@ -208,6 +210,19 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
         const seconds = Math.max(0, Tone.now() - audioStartRef.current);
         const beat = baseBeatRef.current + seconds * (bpmRef.current / 60);
         setPositionBeat(Math.min(beat, endBeatRef.current));
+        const queuedAt = queuedAtBeatRef.current;
+        if (queuedRef.current && queuedAt !== null && beat >= queuedAt - 1e-6) {
+          const queued = queuedRef.current;
+          queuedRef.current = null;
+          queuedAtBeatRef.current = null;
+          setQueuedSegmentName(null);
+          const leadInBar = Math.max(1, queued.start_bar - queued.transition_bars);
+          setLoopStartBar(leadInBar);
+          setLoopEndBar(queued.end_bar);
+          loopRef.current = { enabled: true, startBar: leadInBar, endBar: queued.end_bar };
+          scheduleFrom(queued.play_from_beat);
+          return;
+        }
         if (beat >= endBeatRef.current) {
           const queued = queuedRef.current;
           if (queued) {
@@ -290,6 +305,7 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
 
   const playSegment = (segment: PlaybackSegment) => {
     queuedRef.current = null;
+    queuedAtBeatRef.current = null;
     setQueuedSegmentName(null);
     const leadInBar = Math.max(1, segment.start_bar - segment.transition_bars);
     setLoopStartBar(leadInBar);
@@ -309,7 +325,16 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
   const queueSegment = () => {
     const segment = segments[Number(nextSegmentId)];
     if (!segment) return;
+    const beat = currentBeat();
+    const current = segments.find(
+      (item) => beat >= item.start_beat - 1e-6 && beat < item.end_beat - 1e-6,
+    );
     queuedRef.current = segment;
+    queuedAtBeatRef.current = current
+      ? current.end_beat
+      : loopRef.current.enabled
+        ? barToBeat(loopRef.current.endBar + 1)
+        : totalBars * barBeats;
     setQueuedSegmentName(segment.name);
     setNextSegmentId("");
   };
@@ -334,6 +359,20 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
     if (!audio) return;
     const beat = (audio.currentTime * bpmRef.current) / 60;
     setPositionBeat(beat);
+    const queuedAt = queuedAtBeatRef.current;
+    if (queuedRef.current && queuedAt !== null && beat >= queuedAt - 1e-6) {
+      const queued = queuedRef.current;
+      queuedRef.current = null;
+      queuedAtBeatRef.current = null;
+      setQueuedSegmentName(null);
+      const leadInBar = Math.max(1, queued.start_bar - queued.transition_bars);
+      setLoopStartBar(leadInBar);
+      setLoopEndBar(queued.end_bar);
+      loopRef.current = { enabled: true, startBar: leadInBar, endBar: queued.end_bar };
+      audio.currentTime = (queued.play_from_beat * 60) / bpmRef.current;
+      setPositionBeat(queued.play_from_beat);
+      return;
+    }
     const loop = loopRef.current;
     if (loop.enabled) {
       const startBeat = barToBeat(loop.startBar);
