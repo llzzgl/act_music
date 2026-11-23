@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { SyntheticEvent } from "react";
 import { Midi } from "@tonejs/midi";
 import * as Tone from "tone";
 import type { Arrangement, PlaybackSegment } from "./api";
@@ -42,7 +43,10 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
 
   const notesRef = useRef<NoteEvent[]>([]);
   const synthRef = useRef<Tone.PolySynth | null>(null);
+  const audioARef = useRef<HTMLAudioElement | null>(null);
+  const audioBRef = useRef<HTMLAudioElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const fadeRef = useRef<number | null>(null);
   const queuedRef = useRef<PlaybackSegment | null>(null);
   const queuedAtBeatRef = useRef<number | null>(null);
   const audioStartRef = useRef(0);
@@ -72,10 +76,19 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
     setQueuedSegmentName(null);
     queuedRef.current = null;
     queuedAtBeatRef.current = null;
-    const audio = audioRef.current;
-    if (audio) {
+    const audioA = audioARef.current;
+    const audioB = audioBRef.current;
+    for (const audio of [audioA, audioB]) {
+      if (!audio) continue;
       audio.pause();
       audio.currentTime = 0;
+      audio.volume = 1;
+    }
+    audioRef.current = audioA;
+    if (audioB) audioB.volume = 0;
+    if (fadeRef.current !== null) {
+      cancelAnimationFrame(fadeRef.current);
+      fadeRef.current = null;
     }
   }, [arrangement.id, arrangement.tempo, arrangement.wav_asset_id, totalBars]);
 
@@ -147,10 +160,19 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
   }, []);
 
   const stopAudio = useCallback((reset = true) => {
-    const audio = audioRef.current;
-    if (audio) {
+    if (fadeRef.current !== null) {
+      cancelAnimationFrame(fadeRef.current);
+      fadeRef.current = null;
+    }
+    for (const audio of [audioARef.current, audioBRef.current]) {
+      if (!audio) continue;
       audio.pause();
       if (reset) audio.currentTime = 0;
+      audio.volume = 1;
+    }
+    if (reset) {
+      audioRef.current = audioARef.current;
+      if (audioBRef.current) audioBRef.current.volume = 0;
     }
     setPlaying(false);
     if (reset) setPositionBeat(0);
@@ -172,11 +194,15 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
   const scheduleFrom = useCallback(
     (startBeat: number) => {
       stopScheduler();
-      const synth = new Tone.PolySynth(Tone.Synth, {
-        oscillator: { type: "triangle" },
-        envelope: { attack: 0.004, decay: 0.22, sustain: 0.18, release: 0.55 },
+      const synth = new Tone.PolySynth(Tone.FMSynth, {
+        harmonicity: 2.01,
+        modulationIndex: 1.6,
+        oscillator: { type: "sine" },
+        envelope: { attack: 0.002, decay: 0.85, sustain: 0.08, release: 1.0 },
+        modulation: { type: "sine" },
+        modulationEnvelope: { attack: 0.002, decay: 0.28, sustain: 0.03, release: 0.5 },
       }).toDestination();
-      synth.volume.value = -9;
+      synth.volume.value = -12;
       synthRef.current = synth;
 
       const loop = loopRef.current;
@@ -256,13 +282,53 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
     setPositionBeat(Math.max(0, beat));
   };
 
+  const crossfadeAudio = (beat: number) => {
+    const current = audioRef.current;
+    const spare = current === audioARef.current ? audioBRef.current : audioARef.current;
+    if (!current || !spare) {
+      seekAudio(beat);
+      return;
+    }
+    if (fadeRef.current !== null) {
+      cancelAnimationFrame(fadeRef.current);
+      fadeRef.current = null;
+    }
+    const targetTime = Math.max(0, (beat * 60) / bpmRef.current);
+    spare.pause();
+    spare.currentTime = targetTime;
+    spare.volume = 0;
+    setPositionBeat(beat);
+    const started = performance.now();
+    const fade = () => {
+      const progress = Math.min(1, (performance.now() - started) / 550);
+      spare.volume = progress;
+      current.volume = 1 - progress;
+      if (progress < 1) {
+        fadeRef.current = requestAnimationFrame(fade);
+        return;
+      }
+      current.pause();
+      current.currentTime = 0;
+      current.volume = 1;
+      spare.volume = 1;
+      audioRef.current = spare;
+      fadeRef.current = null;
+      setPositionBeat(beat);
+    };
+    void spare.play().then(() => {
+      fadeRef.current = requestAnimationFrame(fade);
+    }).catch(() => {
+      seekAudio(beat);
+    });
+    setPlaying(true);
+  };
+
   const togglePlay = async () => {
     if (source === "wav") {
       const audio = audioRef.current;
       if (!audio || !audioReady) return;
       if (playing) {
-        audio.pause();
-        setPlaying(false);
+        stopAudio(false);
         return;
       }
       await audio.play();
@@ -312,7 +378,11 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
     setLoopEndBar(segment.end_bar);
     loopRef.current = { enabled: loopEnabled, startBar: leadInBar, endBar: segment.end_bar };
     if (source === "wav") {
-      seekAudio(segment.play_from_beat);
+      if (playing) {
+        crossfadeAudio(segment.play_from_beat);
+      } else {
+        seekAudio(segment.play_from_beat);
+      }
       return;
     }
     if (playing) {
@@ -354,9 +424,9 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
     setSource(next);
   };
 
-  const handleAudioTime = () => {
-    const audio = audioRef.current;
-    if (!audio) return;
+  const handleAudioTime = (event: SyntheticEvent<HTMLAudioElement>) => {
+    const audio = event.currentTarget;
+    if (audio !== audioRef.current || fadeRef.current !== null) return;
     const beat = (audio.currentTime * bpmRef.current) / 60;
     setPositionBeat(beat);
     const queuedAt = queuedAtBeatRef.current;
@@ -369,8 +439,7 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
       setLoopStartBar(leadInBar);
       setLoopEndBar(queued.end_bar);
       loopRef.current = { enabled: true, startBar: leadInBar, endBar: queued.end_bar };
-      audio.currentTime = (queued.play_from_beat * 60) / bpmRef.current;
-      setPositionBeat(queued.play_from_beat);
+      crossfadeAudio(queued.play_from_beat);
       return;
     }
     const loop = loopRef.current;
@@ -386,20 +455,18 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
           setLoopStartBar(leadInBar);
           setLoopEndBar(queued.end_bar);
           loopRef.current = { enabled: true, startBar: leadInBar, endBar: queued.end_bar };
-          audio.currentTime = (queued.play_from_beat * 60) / bpmRef.current;
-          setPositionBeat(queued.play_from_beat);
+          crossfadeAudio(queued.play_from_beat);
         } else {
-          audio.currentTime = (startBeat * 60) / bpmRef.current;
-          setPositionBeat(startBeat);
+          crossfadeAudio(startBeat);
         }
       }
     }
   };
 
-  const handleAudioEnded = () => {
-    const audio = audioRef.current;
+  const handleAudioEnded = (event: SyntheticEvent<HTMLAudioElement>) => {
+    const audio = event.currentTarget;
     const loop = loopRef.current;
-    if (!audio) return;
+    if (audio !== audioRef.current || fadeRef.current !== null) return;
     const queued = queuedRef.current;
     if (queued) {
       queuedRef.current = null;
@@ -408,14 +475,11 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
       setLoopStartBar(leadInBar);
       setLoopEndBar(queued.end_bar);
       loopRef.current = { enabled: true, startBar: leadInBar, endBar: queued.end_bar };
-      audio.currentTime = (queued.play_from_beat * 60) / bpmRef.current;
-      setPositionBeat(queued.play_from_beat);
-      void audio.play();
+      crossfadeAudio(queued.play_from_beat);
       return;
     }
     if (loop.enabled) {
-      audio.currentTime = (barToBeat(loop.startBar) * 60) / bpmRef.current;
-      void audio.play();
+      crossfadeAudio(barToBeat(loop.startBar));
       return;
     }
     setPlaying(false);
@@ -443,15 +507,26 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
         </span>
       </div>
       {arrangement.wav_asset_id && (
-        <audio
-          ref={audioRef}
-          src={`/api/v1/arrangements/${arrangement.id}/audio`}
-          preload="metadata"
-          onCanPlay={() => setAudioReady(true)}
-          onTimeUpdate={handleAudioTime}
-          onEnded={handleAudioEnded}
-          onError={() => setLoadError("WAV 试听加载失败")}
-        />
+        <>
+          <audio
+            ref={audioARef}
+            src={`/api/v1/arrangements/${arrangement.id}/audio`}
+            preload="auto"
+            onCanPlay={() => setAudioReady(true)}
+            onTimeUpdate={handleAudioTime}
+            onEnded={handleAudioEnded}
+            onError={() => setLoadError("WAV 试听加载失败")}
+          />
+          <audio
+            ref={audioBRef}
+            src={`/api/v1/arrangements/${arrangement.id}/audio`}
+            preload="auto"
+            onCanPlay={() => setAudioReady(true)}
+            onTimeUpdate={handleAudioTime}
+            onEnded={handleAudioEnded}
+            onError={() => setLoadError("WAV 试听加载失败")}
+          />
+        </>
       )}
       {loadError && (source === "synth" || loadError.includes("WAV")) && (
         <div className="banner error">{loadError}</div>
@@ -468,7 +543,7 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
           className={source === "synth" ? "active" : ""}
           onClick={() => switchSource("synth")}
         >
-          MIDI 合成（可变速）
+          MIDI 合成（可变速，非钢琴采样）
         </button>
       </div>
       <div className="playback-bar">

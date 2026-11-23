@@ -693,3 +693,174 @@ body {
 .compare-panel .compare-row label {
   min-width: 220px;
 }
+
+.score-tabs {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.score-tabs button {
+  border: 0;
+  background: #fff;
+  padding: 4px 12px;
+  font-size: 13px;
+  cursor: pointer;
+  color: var(--muted);
+}
+.score-tabs button.active {
+  background: var(--accent);
+  color: #fff;
+}
+
+.jianpu-score {
+  background: #fffdf8;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  overflow-x: auto;
+  font-family: "Songti SC", "Noto Serif CJK SC", Georgia, serif;
+}
+.jianpu-key {
+  font-size: 13px;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+.jianpu-key span {
+  font-weight: 400;
+}
+.jianpu-measures {
+  display: grid;
+  gap: 4px;
+}
+.jianpu-measure {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px dashed #d9d2c2;
+}
+.jianpu-bar-number {
+  min-width: 24px;
+  font-size: 11px;
+  color: #9b927f;
+  padding-top: 7px;
+}
+.jianpu-events {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 42px;
+}
+.jianpu-event {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 22px;
+  padding: 0 2px;
+}
+.jianpu-dots,
+.jianpu-lowdots {
+  min-height: 12px;
+  font-size: 10px;
+  line-height: 1;
+  letter-spacing: 1px;
+  color: #222;
+}
+.jianpu-body {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 1px;
+  padding-bottom: 2px;
+}
+.jianpu-event.u1 .jianpu-body {
+  border-bottom: 2px solid #222;
+}
+.jianpu-event.u2 .jianpu-body {
+  border-bottom: 3px double #222;
+}
+.jianpu-digit {
+  position: relative;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1;
+}
+.jianpu-dot {
+  font-size: 24px;
+  margin-left: 1px;
+}
+.jianpu-dashes {
+  display: inline-flex;
+  gap: 3px;
+  font-size: 20px;
+  line-height: 1;
+  color: #333;
+}
+.jianpu-barline {
+  color: #8f8674;
+  font-size: 22px;
+  padding-top: 7px;
+}
+.jianpu-rest {
+  font-size: 20px;
+  color: #888;
+}
+.jianpu-lyric {
+  flex-basis: 100%;
+  font-size: 12px;
+  color: #6b6252;
+  padding: 2px 0 0 32px;
+  letter-spacing: 0.5px;
+}
+
+.lyrics-reference {
+  margin: 10px 0 4px;
+  border: 1px solid #e4dccb;
+  border-radius: 8px;
+  background: #fdfaf2;
+  padding: 8px 10px;
+}
+.lyrics-reference-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #6d5c3c;
+  margin-bottom: 6px;
+}
+.lyrics-reference-title span {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.lyrics-reference-list {
+  display: grid;
+  gap: 4px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.lyric-hint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  padding: 3px 0;
+  border-bottom: 1px dotted #e8dfcd;
+}
+.lyric-hint-bar {
+  min-width: 66px;
+  color: #9b7c45;
+  font-variant-numeric: tabular-nums;
+}
+.lyric-hint-text {
+  flex: 1;
+  color: #3f3a32;
+}
+.lyric-hint .link {
+  font-size: 12px;
+  white-space: nowrap;
+}

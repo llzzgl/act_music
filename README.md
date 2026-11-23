@@ -77,10 +77,14 @@
   可把 FluidSynth 混响尾音裁到乐谱时长；上传默认“自动识别”，五线谱失败会回退简谱；
   guide 模式右手伴奏限制在旋律之下。详见 `docs/player-ab-tail.md`。
 - M6.10（试听源与现场导航）：播放器默认播放导出的 FluidSynth WAV，音色与下载
-  文件一致；Tone.js 三角波合成保留为“MIDI 合成（可变速）”预听分支。任意小节
+  文件一致；Tone.js 合成保留为“MIDI 合成（可变速）”预听分支。任意小节
   跳转不再被循环范围拉回；预设段落可即时发射，也可“排队下一段”，在当前段/
   循环结束时切入目标段落的弱起过渡。
-- 304 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
+- M6.11（段落试听与读谱辅助）：WAV 段落切换改为双缓冲 550 ms 交叉淡化，减少
+  断裂感；MIDI 合成改为较柔和的 FM 音色并明确标注“非钢琴采样”。简谱识别额外
+  OCR 歌词行，段落面板按小节列出歌词参考并可直接设为起点/终点；乐谱面板增加
+  “五线谱 / 简谱”标签，简谱视图由当前 `SongScore` 近似重排并显示歌词。
+- 305 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
 
 ## 目录结构
 
@@ -367,7 +371,7 @@ OSMD，并提供“下载 MusicXML”；识别原稿仍可通过 `?source=recogn
 - 接口、版本链与状态机见 [`docs/phase5-data-model.md`](docs/phase5-data-model.md)，
   页面与校正范围见 [`docs/web-workbench-architecture.md`](docs/web-workbench-architecture.md)。
 
-统一检查（ruff + compileall + pytest，共 304 个测试）：
+统一检查（ruff + compileall + pytest，共 305 个测试）：
 
 ```powershell
 python tools\check.py
@@ -468,7 +472,7 @@ MIDI 为 48.0 秒（16 小节 × 4 拍 @ 80 BPM）；WAV 比 MIDI 长约 2.9 秒
 - 工作台已支持“上传 → 识别 → 对照查看 → 音符修正 → 和弦编辑 → 生成伴奏 →
   浏览器播放 / 下载”的完整闭环；修正后的乐谱由 SongScore→MusicXML 导出器
   在 OSMD 中重绘并可下载；浏览器默认直接播放后端 FluidSynth + SoundFont 导出的
-  WAV，Tone.js 合成只作为可变速预听分支。
+  WAV，Tone.js FM 合成只作为可变速预听分支。
 - FluidSynth 渲染使用单 SoundFont 的 program 0；换音色需要另配 SoundFont。
 - WAV 尾部混响约 2–3 秒未裁剪，属于刻意保留的自然尾音。
 

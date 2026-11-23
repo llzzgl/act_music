@@ -32,6 +32,7 @@ from backend.omr.jianpu_recognition import (
     _normalize_chord_text,
     _parse_header_text,
     _System,
+    extract_lyrics,
 )
 
 
@@ -236,6 +237,9 @@ def test_reference_image_end_to_end() -> None:
     assert score.metadata["chord_grid"][0]["source"] == "printed"
     assert score.metadata["tied_notes"] == 8
     assert [c.symbol for c in score.chords[13:17]] == ["C#m", "F#m", "Bm", "E"]
+    assert len(score.metadata["lyrics"]) == 18
+    assert score.metadata["lyrics"][0]["bar"] == 8
+    assert score.metadata["lyrics"][0]["text"] == "有敬"
 
     # Phase A planning is analysis-only and must work on the recognised score.
     from backend.music.phrase_analysis import build_arrangement_plan
@@ -274,3 +278,32 @@ def test_hole_count_resolves_four_six_confusion() -> None:
     assert _correct_label("4", 1.0, notch=0, holes=1) == "4"
     assert _correct_label("8", 0.99, notch=0, holes=2) == "6"
     assert _correct_label("8", 0.77, notch=4, holes=2) == "3"
+
+
+class _LyricReader:
+    def read_line_boxes(self, image: np.ndarray):
+        del image
+        return [
+            ("第一句歌词", 0.98, (40.0, 4.0, 260.0, 24.0)),
+            ("not lyrics", 0.99, (310.0, 4.0, 380.0, 24.0)),
+            ("第二句", 0.91, (320.0, 4.0, 460.0, 24.0)),
+            ("低置信", 0.20, (40.0, 30.0, 200.0, 50.0)),
+        ]
+
+
+def test_extract_lyrics_maps_text_to_global_bars() -> None:
+    system = _System(
+        barlines=[_bar(100), _bar(300), _bar(500)],
+        digits=[_digit(110, "5"), _digit(330, "1")],
+        dots=[],
+        lines=[],
+        cy=100,
+        bar_height=50,
+        width=600,
+    )
+    layout = JianpuLayout(image=np.zeros((240, 600, 3), dtype=np.uint8), systems=[system])
+    lyrics = extract_lyrics(layout, reader=_LyricReader())  # type: ignore[arg-type]
+    assert lyrics == [
+        {"bar": 1, "text": "第一句歌词", "confidence": 0.98},
+        {"bar": 2, "text": "第二句", "confidence": 0.91},
+    ]

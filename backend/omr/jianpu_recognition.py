@@ -1536,6 +1536,77 @@ def _header_text(
 # Public adapter
 
 
+_CJK_RE = re.compile(r"[\u3400-\u9fff]")
+
+
+def extract_lyrics(
+    layout: JianpuLayout,
+    *,
+    reader: DigitReader,
+) -> list[dict[str, object]]:
+    """Read the printed lyric line under each system and map it to bars.
+
+    Lyric OCR is best-effort: it is exposed as reference material for segment
+    annotation, never as authoritative score content.  Bars are global
+    (1-based) and a bar may carry several fragments when a lyric phrase spans
+    a line break.
+    """
+    read_line_boxes = getattr(reader, "read_line_boxes", None)
+    if read_line_boxes is None:
+        return []
+    image = layout.image
+    height, _width = image.shape[:2]
+    lyrics: list[dict[str, object]] = []
+    seen: set[tuple[int, str]] = set()
+    bar_offset = 0
+    systems = sorted(layout.systems, key=lambda item: item.cy)
+    for index, system in enumerate(systems):
+        spans = system.spans
+        top = max(0, round(system.cy + 0.55 * system.bar_height))
+        if index + 1 < len(systems):
+            following = systems[index + 1]
+            bottom = max(top + 4, round(following.cy - 0.90 * following.bar_height))
+        else:
+            bottom = min(height, round(system.cy + 2.65 * system.bar_height))
+        if bottom - top < 6:
+            bar_offset += len(spans)
+            continue
+        crop = image[top:bottom, :]
+        try:
+            lines = read_line_boxes(crop)
+        except Exception:  # noqa: BLE001 - lyrics are optional
+            bar_offset += len(spans)
+            continue
+        for text, score, box in lines:
+            cleaned = " ".join(str(text).strip().split())
+            if not cleaned or not _CJK_RE.search(cleaned):
+                continue
+            if float(score) < 0.35:
+                continue
+            center = (float(box[0]) + float(box[2])) / 2.0
+            bar = None
+            for span in spans:
+                if span.x0 - 2.0 <= center < span.x1 + 2.0:
+                    bar = bar_offset + span.bar_number
+                    break
+            if bar is None:
+                continue
+            key = (bar, cleaned)
+            if key in seen:
+                continue
+            seen.add(key)
+            lyrics.append(
+                {
+                    "bar": bar,
+                    "text": cleaned,
+                    "confidence": round(float(score), 3),
+                }
+            )
+        bar_offset += len(spans)
+    lyrics.sort(key=lambda item: (int(item["bar"]), str(item["text"])))
+    return lyrics
+
+
 def recognize_jianpu(
     image: str | Path,
     *,
@@ -1610,6 +1681,15 @@ def recognize_jianpu(
     except Exception as exc:  # noqa: BLE001 - accompaniment still works without chords
         warnings.append(f"printed chord extraction skipped: {exc}")
 
+    lyrics: list[dict[str, object]] = []
+    try:
+        lyrics = extract_lyrics(layout, reader=ocr)
+    except Exception as exc:  # noqa: BLE001 - lyrics are optional
+        warnings.append(f"lyric extraction skipped: {exc}")
+    if lyrics:
+        parsed.metadata["lyrics"] = lyrics
+        score.metadata["lyrics"] = lyrics
+
     statistics = {
         "parts": 1,
         "staves": ["P1:1"],
@@ -1617,6 +1697,7 @@ def recognize_jianpu(
         "notes": len(score.notes),
         "rests": len(score.rests),
         "chords": len(score.chords),
+        "lyrics": len(lyrics),
         "duration_beats": score.total_beats,
     }
     status = RecognitionStatus.OK if score.notes else RecognitionStatus.FAILED

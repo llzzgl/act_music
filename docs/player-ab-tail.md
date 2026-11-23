@@ -1,4 +1,4 @@
-# M6.9 伴奏 A/B 对比与尾音裁剪
+# M6.9–M6.11 伴奏对比、尾音裁剪与试听导航
 
 ## 目标
 
@@ -52,7 +52,7 @@ A/B 是顺序比较，不叠加两个播放器；这样不会出现两个音频�
 | 选项 | 音源 | 用途 | 限制 |
 | --- | --- | --- | --- |
 | WAV 原声（推荐） | 后端 FluidSynth + SoundFont 渲染的 `audio` 资源 | 与下载 WAV 完全一致，用来判断真实音色和伴奏平衡 | 不能实时变速；变速/弱起循环请切到 MIDI 合成 |
-| MIDI 合成（可变速） | 浏览器 Tone.js `PolySynth` 三角波 | 快速检查音符、节奏、段落、变速和循环 | 不是钢琴采样，音色与导出 WAV 不同 |
+| MIDI 合成（可变速） | 浏览器 Tone.js `PolySynth` + 较柔和的 FM 音色 | 快速检查音符、节奏、段落、变速和循环 | 不是钢琴采样，音色与导出 WAV 不同 |
 
 默认选 WAV 的前提是该伴奏有 `wav_asset_id`；如果历史版本没有渲染音频，则退回
 MIDI 合成。WAV 分支按 `arrangement.tempo` 把播放秒数换算成拍位，并复用同一套
@@ -72,8 +72,11 @@ MIDI 合成。WAV 分支按 `arrangement.tempo` 把播放秒数换算成拍位�
 - 段落的过渡长度仍来自 `transition_bars`（0–2）；它不是重新生成音频，而是从
   已经渲染好的段落起点提前播放。
 
-WAV 的跳转是文件内 seek，段落边界处可能有极短的音频断点；MIDI 合成会重新调度
-音符，跳转更即时。需要边演边变速时使用 MIDI 分支。
+WAV 段落切换使用两个 `<audio>` 元素做 550 ms 音量交叉淡化：当前段渐弱、目标段
+从 `play_from_beat` 预加载并渐强，淡化结束后交换活动元素。循环回跳也走同一路径，
+因此段落边界不再出现单元素 `currentTime` seek 造成的明显断点。浏览器若拒绝自动
+播放目标元素，会退回普通 seek。MIDI 合成会重新调度音符，跳转更即时；需要边演边
+变速时使用 MIDI 分支。
 
 ## 尾音裁剪
 
@@ -100,7 +103,7 @@ python -m backend.cli.main --jianpu storage/worktmp/jianpu/ref.jpg \
 
 - `backend/tests/test_audio.py::test_trim_wav_tail_keeps_duration_and_fades`
 - `backend/tests/test_api_m5_chords.py::test_arrangement_history_and_tail_trim`
-- 全量：304 collected / 303 passed + 1 skipped。
+- 全量：305 collected / 304 passed + 1 skipped。
 
 ## 限制
 
@@ -109,3 +112,23 @@ python -m backend.cli.main --jianpu storage/worktmp/jianpu/ref.jpg \
 - 裁剪不区分“混响尾音”和“最后一个音符的释放”，统一在乐谱时长处淡出；需要保留
   更长自然衰减时保持 `trim_tail=false`。
 - 历史列表最多返回 50 条，不提供删除/重命名。
+- WAV 交叉淡化是固定 550 ms；过渡小节本身太短或目标片段缺失时，仍可能听到轻微
+  重叠/断点。
+- MIDI 预览仍是浏览器合成音色，不能替代正式 WAV 的钢琴音色判断。
+
+## 歌词参考与简谱标签（M6.11）
+
+简谱识别会在数字行下方 OCR 歌词，按 x 坐标映射到全局小节，结果写入
+`SongScore.metadata["lyrics"]`：
+
+```json
+{"bar": 9, "text": "拜的声音发出，", "confidence": 0.994}
+```
+
+参考图得到 18 条片段，覆盖第 8–42 小节；OCR 只作分段参考，字符可能有误。
+工作台的“演奏段落标注”面板会在编辑框上方列出这些歌词，点“设为起点/终点”即可
+把对应小节写入段落草稿；不需要自己数小节。
+
+乐谱面板新增“五线谱 / 简谱”标签。简谱视图由当前 `SongScore` 近似重排：显示
+级数、八度点、附点、时值横线/下划线、小节线和该小节歌词；它不替代原始图片，
+但音符修正后会随修订刷新，便于确认旋律和歌词位置。

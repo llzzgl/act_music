@@ -4,6 +4,7 @@ import { OpenSheetMusicDisplay } from "opensheetmusicdisplay";
 import * as api from "./api";
 import type { Recognition, ScoreDoc, ScoreNote } from "./api";
 import Playback from "./Playback";
+import { JianpuView } from "./JianpuView";
 
 const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 
@@ -45,6 +46,7 @@ export default function App() {
   const [run, setRun] = useState<Recognition | null>(null);
   const [xml, setXml] = useState<string | null>(null);
   const [scoreDoc, setScoreDoc] = useState<ScoreDoc | null>(null);
+  const [scoreView, setScoreView] = useState<"staff" | "jianpu">("staff");
   const [revision, setRevision] = useState<api.Revision | null>(null);
   const [notes, setNotes] = useState<ScoreNote[]>([]);
   const [editMessage, setEditMessage] = useState("");
@@ -87,6 +89,7 @@ export default function App() {
   useEffect(() => {
     setBodyRepeats(isJianpu ? 2 : 1);
     setSongSections(isJianpu);
+    setScoreView(isJianpu ? "jianpu" : "staff");
   }, [isJianpu]);
   const scoreRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -446,6 +449,9 @@ export default function App() {
   const warnings = run?.warnings ?? song?.latest_recognition?.warnings ?? [];
   const issues = run?.issues ?? song?.latest_recognition?.issues ?? [];
   const status = run?.status ?? song?.status ?? "uploaded";
+  const lyricHints =
+    ((scoreDoc?.metadata as { lyrics?: { bar: number; text: string; confidence?: number }[] })
+      ?.lyrics ?? []);
 
   return (
     <div className="app">
@@ -614,10 +620,24 @@ export default function App() {
                 {revision?.source === "manual"
                   ? `修正后的乐谱（v${revision.revision_no}）`
                   : isJianpu
-                    ? "简谱识别结果（五线谱预览）"
+                    ? "简谱识别结果"
                     : "识别后的乐谱"}
               </h2>
-              <span className="muted">只读预览（OSMD）</span>
+              <span className="muted">只读预览</span>
+              <div className="score-tabs">
+                <button
+                  className={scoreView === "staff" ? "active" : ""}
+                  onClick={() => setScoreView("staff")}
+                >
+                  五线谱
+                </button>
+                <button
+                  className={scoreView === "jianpu" ? "active" : ""}
+                  onClick={() => setScoreView("jianpu")}
+                >
+                  简谱
+                </button>
+              </div>
               {song && revision && (
                 <a className="muted" href={api.musicXmlDownloadUrl(song.id)}>
                   下载 MusicXML
@@ -626,14 +646,22 @@ export default function App() {
             </div>
             {isJianpu && (
               <p className="hint">
-                简谱没有原始 MusicXML；此处由识别结果重新排版为五线谱预览，音高与时值以“音符校对”表为准。
+                简谱视图由当前 SongScore 近似重排，歌词来自图片 OCR，仅作分段参考；音高与时值以“音符校对”表为准。
               </p>
             )}
             {busy && !xml && <div className="placeholder">正在识别，请稍候…</div>}
             {!busy && !xml && status !== "queued" && status !== "processing" && (
               <div className="placeholder">还没有可显示的乐谱</div>
             )}
-            <div ref={scoreRef} className="osmd" />
+            <div
+              ref={scoreRef}
+              className="osmd"
+              style={{ display: scoreView === "staff" ? "block" : "none" }}
+            />
+            {scoreView === "jianpu" && scoreDoc && <JianpuView score={scoreDoc} />}
+            {scoreView === "jianpu" && !scoreDoc && (
+              <div className="placeholder">识别完成后可查看简谱</div>
+            )}
           </section>
         </main>
 
@@ -997,6 +1025,38 @@ export default function App() {
               <h2>演奏段落标注</h2>
               <span className="muted">选择段落即可从小节或弱起拍开始，并保留 0–2 小节过渡</span>
             </div>
+            {lyricHints.length > 0 && (
+              <div className="lyrics-reference">
+                <div className="lyrics-reference-title">
+                  歌词参考
+                  <span>按歌词找到段落边界，再点“设为起点/终点”</span>
+                </div>
+                <div className="lyrics-reference-list">
+                  {lyricHints.map((item, index) => (
+                    <div className="lyric-hint" key={`${item.bar}-${index}`}>
+                      <span className="lyric-hint-bar">第 {item.bar} 小节</span>
+                      <span className="lyric-hint-text">{item.text}</span>
+                      <button
+                        className="link"
+                        onClick={() =>
+                          setSegmentDraft({ ...segmentDraft, start_bar: String(item.bar) })
+                        }
+                      >
+                        设为起点
+                      </button>
+                      <button
+                        className="link"
+                        onClick={() =>
+                          setSegmentDraft({ ...segmentDraft, end_bar: String(item.bar) })
+                        }
+                      >
+                        设为终点
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
             <div className="editor-toolbar">
               <label>
                 名称

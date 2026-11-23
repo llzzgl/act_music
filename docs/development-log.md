@@ -851,3 +851,21 @@ RMS 0.0970；45 秒处的前一音从 44.625 s 持续到 47.25 s，不再在 45.
   右手音符从 520 降到 328，整体 RMS 从 0.1114 降到 0.1021。
 - 新增 `test_recognition_auto.py` 2 例（回退、成功不回退），全量 304 collected /
   303 passed + 1 skipped。
+
+## 2026-11-24 — M6.11 平滑切换、歌词参考与简谱视图
+
+- WAV 播放器改为双 `<audio>` 缓冲：段落切换/循环回跳时 550 ms 交叉淡化，
+  避免单元素 `currentTime` seek 的断点；MIDI 分支保留实时变速。
+- MIDI 预听合成从三角波改为较柔和的 FM 音色并降低音量，UI 明确标注
+  “非钢琴采样”；正式音色仍以 FluidSynth WAV 为准。
+- 简谱识别新增 `extract_lyrics`：按系统裁剪数字下方歌词行，过滤 CJK 文本，
+  按 x 坐标映射到全局小节，写入 `SongScore.metadata["lyrics"]`；参考图 18 条。
+- 工作台段落面板显示歌词参考，可一键设为段落起点/终点；乐谱面板增加
+  “五线谱 / 简谱”标签，简谱视图由 `SongScore` 近似重排（级数、八度点、
+  时值横线/下划线、小节线、歌词），并随音符修正刷新。
+- 新增 `test_extract_lyrics_maps_text_to_global_bars`；参考图测试断言 18 条歌词。
+- 验证：305 collected / 304 passed + 1 skipped；参考简谱 15 passed；
+  `tools/check.py --render` ruff/compileall/pytest/render 全通过；
+  `npm run build` 通过（`index-CWJY9DPy.js` / `index-HlSn2EGI.css`）。
+- 限制：歌词 OCR 仍可能错字、只按行映射到小节；简谱视图是近似排版，不是
+  正式制谱；WAV 交叉淡化固定 550 ms。

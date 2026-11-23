@@ -178,6 +178,13 @@ ControlChange(beat: float, controller: int, value: int)
 以及服务端计算的 `start_beat` / `end_beat` / `play_from_beat`。详见
 [`docs/phase-c-expression.md`](phase-c-expression.md)。
 
+### 歌词参考
+
+简谱识别的歌词 OCR 结果存放在 `SongScore.metadata["lyrics"]`，每项为
+`{"bar": int, "text": str, "confidence": float}`，`bar` 是全局 1-based 小节号。
+它只作为段落标注的参考，不参与 MIDI/WAV 生成，也不保证逐字准确；前端在
+“演奏段落标注”面板和简谱视图中展示。
+
 ### SongScore
 
 ```python

@@ -956,3 +956,43 @@ B 的 WAV 峰值 0.890、RMS 0.1114、削波 0；A/B 列表接口按创建时间
 - 伴奏平衡：joyful/112 BPM、guide、2 遍主体；右手 328 音符（118 旋律 + 210 织体），
   左手 619 音符，WAV 197.143 秒、峰值 0.890、RMS 0.1021、削波 0。
 - 测试新增 `test_recognition_auto.py` 2 例；全量 304 collected / 303 passed + 1 skipped。
+
+## M6.11 平滑切换、歌词参考与简谱视图（2026-11-24）
+
+### 自动化
+
+```bash
+python tools/check.py --render
+# ruff=ok, compileall=ok, pytest=ok, render=ok
+# 305 collected, 304 passed, 1 skipped
+
+JIANPU_REFERENCE_IMAGE=storage/worktmp/jianpu/ref.jpg \
+  python -m pytest backend/tests/test_jianpu.py -q
+# 15 passed
+```
+
+新增 `test_extract_lyrics_maps_text_to_global_bars`；参考图测试增加
+`len(score.metadata["lyrics"]) == 18`、首条为第 8 小节“有敬”。
+
+### 前端
+
+`npm run build` 通过；产物 `frontend/dist/assets/index-CWJY9DPy.js`
+（1,763.22 kB）与 `index-HlSn2EGI.css`（11.07 kB）。
+
+### 参考图歌词
+
+| 小节 | 文本 | 置信度 |
+| --- | --- | --- |
+| 8 | 有敬 | 1.000 |
+| 9 | 拜的声音发出， | 0.994 |
+| 11 | 从最高的山到海洋深处 | 1.000 |
+| 22 | 新的眼界新的异象，新的故事新的方向. | 0.950 |
+
+OCR 仍有错字（如“称来”），只作段落参考。歌词按行映射到小节，不逐字对齐。
+
+### 人工确认项
+
+- 试听 WAV 段落切换的 550 ms 交叉淡化是否足够平滑；
+- MIDI FM 合成是否仍明显“电子味”；
+- 简谱视图的八度点、下划线和歌词位置是否易读；
+- 在真实歌曲上歌词 OCR 的错字率是否可接受。
