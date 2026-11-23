@@ -662,6 +662,26 @@ body {
 .playback-segments button:hover {
   background: #eef4ff;
 }
+.playback-segments .segment-queue {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  border-left: 1px solid var(--border);
+  padding-left: 10px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.playback-segments .segment-queue select {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 7px;
+  font-size: 13px;
+  background: #fff;
+}
+.playback-segments .segment-queue span {
+  color: var(--accent);
+}
 
 .compare-panel .compare-row {
   display: flex;
