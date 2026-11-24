@@ -632,4 +632,17 @@ feat: add M5.5 browser playback with tempo, loop and export controls
 - 乐谱面板增加“五线谱 / 简谱”标签；简谱视图由当前 SongScore 近似重排，
   显示级数、八度点、时值横线/下划线、小节线和歌词，且会随音符修正刷新。
 - 测试 305 collected / 304 passed + 1 skipped；新增歌词映射单测，参考简谱 15 例全通过。
-  前端构建 `frontend/dist/assets/index-D9KCHveu.js` / `index-HlSn2EGI.css`。
+  前端构建 `frontend/dist/assets/index-BKnuCmhV.js` / `index-HlSn2EGI.css`。
+
+### M6.12 段落谱面坐标与 guide 起音修正（2026-11-24）
+
+- 段落标注统一按识别谱面的 1-based 小节号保存；播放器新增 `introBars`，
+  在定位 WAV/MIDI 时加上 `config.intro_bars` 偏移。谱面第 8 小节、4 小节前奏
+  会落到成品第 12 小节，按钮显示“谱面 8 / 成品 12”。
+- `texture`/guide 模式在段落或乐句起点遇到跨小节长音时，从该小节起点补入
+  剩余时值，不再因为音符起始在上一小节而丢掉段落第一个音；参考歌曲谱面第 8
+  小节现在从成品第 12 小节正拍就有旋律。
+- 变更段落会生成新的 manual 修订并使旧伴奏 stale；重新生成后 guide 的起音
+  才会按新段落更新。
+- 前端构建 `frontend/dist/assets/index-BKnuCmhV.js`（1,763.39 kB）/ `index-HlSn2EGI.css`；
+  测试仍 305 collected / 304 passed + 1 skipped。

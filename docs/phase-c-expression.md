@@ -71,7 +71,8 @@ Phase C 在 `texture` 织体之上增加三件事：**表情计划**、**可选�
 - `start_offset_beats` 是段落在起始小节内的弱起拍位，`0 <= offset < bar_beats`。
 - `transition_bars` 为 0–2；用于从暂停状态试听时提前进入。现场接段不再整体提前：
   有弱起时在当前小节同一拍位接弱起，来不及则顺延到下一小节，目标强拍落在小节线。
-- `start_beat` / `end_beat` / `play_from_beat` 由服务端计算，前端只读。
+- `start_beat` / `end_beat` / `play_from_beat` 由服务端计算，前端只读，均使用
+  **识别谱面坐标**；成品含前奏时，播放器按 `config.intro_bars` 加偏移后再定位。
 - `PUT /songs/{id}/segments` 会写入新的 `manual` 修订，因此旧伴奏会变成 `stale`；
   这是有意的：段落标注和乐谱修订共享版本链。
 

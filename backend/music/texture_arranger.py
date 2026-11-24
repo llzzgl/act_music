@@ -321,22 +321,38 @@ def _melody_notes(
         offset = body_start_beat + repeat_index * body_bars * bar_beats
         block: list[MusicNote] = []
         for index, note in enumerate(parsed.notes):
-            body_bar = int(note.start_beat // bar_beats) + 1
+            note_start = note.start_beat
+            note_end = note.start_beat + note.duration
+            body_bar = int(note_start // bar_beats) + 1
             body_bar = max(1, min(body_bars, body_bar))
             if melody_mode == "guide" and body_bar not in selected_bars:
-                continue
-            phrase_expression = expression.at_beat(note.start_beat) if expression else None
+                # A long note may begin in the previous bar and still sound at
+                # the guide bar.  Keep its remaining part so a segment that
+                # starts on a tie does not begin with silence.
+                first_bar = body_bar
+                last_bar = int((note_end - 1e-9) // bar_beats) + 1
+                last_bar = max(first_bar, min(body_bars, last_bar))
+                overlap = next(
+                    (bar for bar in range(first_bar, last_bar + 1) if bar in selected_bars),
+                    None,
+                )
+                if overlap is None:
+                    continue
+                note_start = (overlap - 1) * bar_beats
+                note_end = max(note_end, note_start + 0.01)
+                body_bar = overlap
+            phrase_expression = expression.at_beat(note_start) if expression else None
             dynamic = phrase_expression.dynamic if phrase_expression else 0.62
-            phase = note.start_beat % bar_beats
+            phase = note_start % bar_beats
             accent = 4 if abs(phase) < 0.1 else 1 if abs(phase - bar_beats / 2) < 0.1 else 0
             velocity = dynamic_velocity(94.0, dynamic, accent=accent + ((index % 4) - 1))
-            duration = note.duration
+            duration = note_end - note_start
             if phrase_expression and phrase_expression.articulation == "staccato":
                 duration = max(0.12, duration * 0.72)
             block.append(
                 replace(
                     note,
-                    start_beat=offset + note.start_beat,
+                    start_beat=offset + note_start,
                     duration=duration,
                     velocity=_clamp(velocity, 80, 112),
                     voice=VOICE_RIGHT,

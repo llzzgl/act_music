@@ -15,6 +15,7 @@ type Props = {
   arrangement: Arrangement;
   barBeats: number;
   totalBars: number;
+  introBars?: number;
   sections: { name: string; start_bar: number; end_bar: number }[];
   segments?: PlaybackSegment[];
 };
@@ -26,7 +27,14 @@ const SECTION_TEXT: Record<string, string> = {
   song: "整首",
 };
 
-export default function Playback({ arrangement, barBeats, totalBars, sections, segments = [] }: Props) {
+export default function Playback({
+  arrangement,
+  barBeats,
+  totalBars,
+  introBars = 0,
+  sections,
+  segments = [],
+}: Props) {
   const [bpm, setBpm] = useState(arrangement.tempo || 100);
   const [playing, setPlaying] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -137,6 +145,9 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
   }, [arrangement.id]);
 
   const barToBeat = useCallback((bar: number) => (bar - 1) * barBeats, [barBeats]);
+  // Segment annotations are stored in source-score bars. The rendered
+  // arrangement prepends an intro, so playback coordinates add introBars.
+  const segmentOffsetBeats = introBars * barBeats;
 
   const segueSlot = useCallback(
     (segment: PlaybackSegment, fromBeat: number) => {
@@ -149,9 +160,9 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
       if (atBeat < fromBeat - 1e-6 || (offset > 0 && atBeat - fromBeat < 0.12)) {
         atBeat += barBeats;
       }
-      return { atBeat, targetBeat: segment.start_beat };
+      return { atBeat, targetBeat: segment.start_beat + segmentOffsetBeats };
     },
-    [barBeats],
+    [barBeats, segmentOffsetBeats],
   );
 
   const currentBeat = useCallback(() => {
@@ -330,9 +341,11 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
 
   const startSegue = (segment: PlaybackSegment) => {
     const { atBeat, targetBeat } = segueSlot(segment, currentBeat());
-    const loop = { enabled: true, startBar: segment.start_bar, endBar: segment.end_bar };
-    setLoopStartBar(segment.start_bar);
-    setLoopEndBar(segment.end_bar);
+    const startBar = segment.start_bar + introBars;
+    const endBar = segment.end_bar + introBars;
+    const loop = { enabled: true, startBar, endBar };
+    setLoopStartBar(startBar);
+    setLoopEndBar(endBar);
     loopRef.current = loop;
     if (!playing) {
       if (source === "wav") seekAudio(targetBeat);
@@ -354,9 +367,11 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
     queuedAtBeatRef.current = null;
     queuedTargetBeatRef.current = null;
     setQueuedSegmentName(null);
-    setLoopStartBar(queued.start_bar);
-    setLoopEndBar(queued.end_bar);
-    loopRef.current = { enabled: true, startBar: queued.start_bar, endBar: queued.end_bar };
+    const startBar = queued.start_bar + introBars;
+    const endBar = queued.end_bar + introBars;
+    setLoopStartBar(startBar);
+    setLoopEndBar(endBar);
+    loopRef.current = { enabled: true, startBar, endBar };
     if (source === "wav") {
       crossfadeAudio(targetBeat, 350);
     } else if (playing) {
@@ -422,15 +437,17 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
     queuedAtBeatRef.current = null;
     queuedTargetBeatRef.current = null;
     setQueuedSegmentName(null);
-    const leadInBar = Math.max(1, segment.start_bar - segment.transition_bars);
+    const leadInBar = Math.max(1, segment.start_bar + introBars - segment.transition_bars);
+    const endBar = segment.end_bar + introBars;
+    const targetBeat = segment.play_from_beat + segmentOffsetBeats;
     setLoopStartBar(leadInBar);
-    setLoopEndBar(segment.end_bar);
-    loopRef.current = { enabled: loopEnabled, startBar: leadInBar, endBar: segment.end_bar };
+    setLoopEndBar(endBar);
+    loopRef.current = { enabled: loopEnabled, startBar: leadInBar, endBar };
     if (source === "wav") {
-      seekAudio(segment.play_from_beat);
+      seekAudio(targetBeat);
       return;
     }
-    setPositionBeat(segment.play_from_beat);
+    setPositionBeat(targetBeat);
   };
 
   const queueSegment = () => {
@@ -626,10 +643,11 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
             <button
               key={`${segment.name}-${segment.start_bar}-${index}`}
               onClick={() => playSegment(segment)}
-              title={`现场接段：第 ${segment.start_bar} 小节${segment.start_offset_beats ? `第 ${segment.start_offset_beats} 拍弱起` : "强拍"}；有弱起时在当前小节对应拍位接，接不上则顺延一小节`}
+              title={`现场接段：谱面第 ${segment.start_bar} 小节${segment.start_offset_beats ? `第 ${segment.start_offset_beats} 拍弱起` : "强拍"}；成品第 ${segment.start_bar + introBars} 小节。有弱起时在当前小节对应拍位接，接不上则顺延一小节`}
             >
-              {segment.name}（{segment.start_bar}
+              {segment.name}（谱面 {segment.start_bar}
               {segment.start_offset_beats ? `+${segment.start_offset_beats}` : ""}–{segment.end_bar}）
+              {introBars > 0 && <span className="muted"> / 成品 {segment.start_bar + introBars}</span>}
             </button>
           ))}
           <label className="segment-queue">

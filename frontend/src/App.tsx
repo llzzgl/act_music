@@ -1023,7 +1023,7 @@ export default function App() {
           <section className="panel segment-panel">
             <div className="panel-title">
               <h2>演奏段落标注</h2>
-              <span className="muted">现场接段按下一拍位自然衔接；0–2 小节过渡用于暂停试听</span>
+              <span className="muted">小节号按识别谱面；成品含前奏时播放器自动加偏移。现场接段按下一拍位自然衔接，0–2 小节过渡仅用于暂停试听</span>
             </div>
             {lyricHints.length > 0 && (
               <div className="lyrics-reference">
@@ -1034,7 +1034,7 @@ export default function App() {
                 <div className="lyrics-reference-list">
                   {lyricHints.map((item, index) => (
                     <div className="lyric-hint" key={`${item.bar}-${index}`}>
-                      <span className="lyric-hint-bar">第 {item.bar} 小节</span>
+                      <span className="lyric-hint-bar">谱面第 {item.bar} 小节</span>
                       <span className="lyric-hint-text">{item.text}</span>
                       <button
                         className="link"
@@ -1202,6 +1202,7 @@ export default function App() {
             arrangement={arrangement}
             barBeats={arrangement.score.bar_beats ?? 4}
             totalBars={arrangement.score.total_bars}
+            introBars={Number(arrangement.config?.intro_bars ?? 0)}
             sections={arrangement.score.sections ?? []}
             segments={arrangement.score.segments ?? segments}
           />

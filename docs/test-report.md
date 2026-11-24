@@ -976,8 +976,8 @@ JIANPU_REFERENCE_IMAGE=storage/worktmp/jianpu/ref.jpg \
 
 ### 前端
 
-`npm run build` 通过；产物 `frontend/dist/assets/index-D9KCHveu.js`
-（1,763.22 kB）与 `index-HlSn2EGI.css`（11.07 kB）。
+`npm run build` 通过；产物 `frontend/dist/assets/index-BKnuCmhV.js`
+（1,763.39 kB）与 `index-HlSn2EGI.css`（11.07 kB）。
 
 ### 参考图歌词
 
@@ -996,3 +996,28 @@ OCR 仍有错字（如“称来”），只作段落参考。歌词按行映射�
 - MIDI FM 合成是否仍明显“电子味”；
 - 简谱视图的八度点、下划线和歌词位置是否易读；
 - 在真实歌曲上歌词 OCR 的错字率是否可接受。
+
+
+## M6.12 段落谱面坐标与 guide 起音修正（2026-11-24）
+
+### 自动化
+
+```bash
+python -m pytest -q
+# 305 collected, 304 passed, 1 skipped
+
+JIANPU_REFERENCE_IMAGE=storage/worktmp/jianpu/ref.jpg \
+  python -m pytest backend/tests/test_jianpu.py -q
+# 15 passed
+
+cd frontend && npm run build
+# 通过；index-BKnuCmhV.js / index-HlSn2EGI.css
+```
+
+### 验证点
+
+- 谱面第 8 小节 + 4 小节前奏 → 成品第 12 小节；段落按钮显示“谱面 8 / 成品 12”。
+- guide 模式跨小节长音在段落起点从当前小节补入剩余时值，参考歌曲成品第 12
+  小节正拍已有旋律（pitch 69），不再等到第 13 小节。
+- 重新生成 `song_3018678e8fb3` 的 texture/passionate/guide 伴奏后，MIDI 右
+  手第 12 小节有 3 个音，第 13 小节 6 个音。

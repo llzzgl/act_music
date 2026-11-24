@@ -870,4 +870,14 @@ RMS 0.0970；45 秒处的前一音从 44.625 s 持续到 47.25 s，不再在 45.
   `tools/check.py --render` ruff/compileall/pytest/render 全通过；
   `npm run build` 通过（`index-D9KCHveu.js` / `index-HlSn2EGI.css`）。
 - 限制：歌词 OCR 仍可能错字、只按行映射到小节；简谱视图是近似排版，不是
-  正式制谱；WAV 交叉淡化固定 550 ms。
+  正式制谱；WAV 交叉淡化固定 350 ms（循环 450 ms）。
+
+## 2026-11-24 — M6.12 段落谱面坐标与 guide 起音修正
+
+- `Playback` 新增 `introBars`：段落按钮/接段/暂停试听都把谱面小节加上成品
+  前奏偏移，谱面第 8 小节在 4 小节前奏的成品中落到第 12 小节。
+- 段落按钮同时显示谱面/成品小节，标注面板说明小节号按识别谱面。
+- `texture` guide 模式在段落起点补入跨小节长音在当前小节的剩余时值，修复
+  “段落开头只有伴奏、旋律晚一小节才出现”的问题。
+- 验证：305 collected / 304 passed + 1 skipped；参考简谱 15 passed；
+  `npm run build` 通过（`index-BKnuCmhV.js` / `index-HlSn2EGI.css`）。
