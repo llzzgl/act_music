@@ -49,6 +49,7 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
   const fadeRef = useRef<number | null>(null);
   const queuedRef = useRef<PlaybackSegment | null>(null);
   const queuedAtBeatRef = useRef<number | null>(null);
+  const queuedTargetBeatRef = useRef<number | null>(null);
   const audioStartRef = useRef(0);
   const baseBeatRef = useRef(0);
   const endBeatRef = useRef(0);
@@ -76,6 +77,7 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
     setQueuedSegmentName(null);
     queuedRef.current = null;
     queuedAtBeatRef.current = null;
+    queuedTargetBeatRef.current = null;
     const audioA = audioARef.current;
     const audioB = audioBRef.current;
     for (const audio of [audioA, audioB]) {
@@ -135,6 +137,22 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
   }, [arrangement.id]);
 
   const barToBeat = useCallback((bar: number) => (bar - 1) * barBeats, [barBeats]);
+
+  const segueSlot = useCallback(
+    (segment: PlaybackSegment, fromBeat: number) => {
+      const offset = Math.max(0, segment.start_offset_beats);
+      const barStart = Math.floor((fromBeat + 1e-6) / barBeats) * barBeats;
+      let atBeat = barStart + offset;
+      // A pickup must start before its downbeat. If its bar position has already
+      // passed (or is too close to prepare), shift the whole figure one bar later
+      // so the target downbeat still lands on a barline.
+      if (atBeat < fromBeat - 1e-6 || (offset > 0 && atBeat - fromBeat < 0.12)) {
+        atBeat += barBeats;
+      }
+      return { atBeat, targetBeat: segment.start_beat };
+    },
+    [barBeats],
+  );
 
   const currentBeat = useCallback(() => {
     if (!playing) return positionBeat;
@@ -238,27 +256,12 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
         setPositionBeat(Math.min(beat, endBeatRef.current));
         const queuedAt = queuedAtBeatRef.current;
         if (queuedRef.current && queuedAt !== null && beat >= queuedAt - 1e-6) {
-          const queued = queuedRef.current;
-          queuedRef.current = null;
-          queuedAtBeatRef.current = null;
-          setQueuedSegmentName(null);
-          const leadInBar = Math.max(1, queued.start_bar - queued.transition_bars);
-          setLoopStartBar(leadInBar);
-          setLoopEndBar(queued.end_bar);
-          loopRef.current = { enabled: true, startBar: leadInBar, endBar: queued.end_bar };
-          scheduleFrom(queued.play_from_beat);
+          launchQueuedSegue();
           return;
         }
         if (beat >= endBeatRef.current) {
-          const queued = queuedRef.current;
-          if (queued) {
-            queuedRef.current = null;
-            setQueuedSegmentName(null);
-            const leadInBar = Math.max(1, queued.start_bar - queued.transition_bars);
-            setLoopStartBar(leadInBar);
-            setLoopEndBar(queued.end_bar);
-            loopRef.current = { enabled: true, startBar: leadInBar, endBar: queued.end_bar };
-            scheduleFrom(queued.play_from_beat);
+          if (queuedRef.current) {
+            launchQueuedSegue();
           } else if (loopRef.current.enabled) {
             scheduleFrom(barToBeat(loopRef.current.startBar));
           } else {
@@ -282,7 +285,7 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
     setPositionBeat(Math.max(0, beat));
   };
 
-  const crossfadeAudio = (beat: number) => {
+  const crossfadeAudio = (beat: number, fadeMs = 550) => {
     const current = audioRef.current;
     const spare = current === audioARef.current ? audioBRef.current : audioARef.current;
     if (!current || !spare) {
@@ -296,12 +299,14 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
     const targetTime = Math.max(0, (beat * 60) / bpmRef.current);
     spare.pause();
     spare.currentTime = targetTime;
-    spare.volume = 0;
+    // Keep the incoming downbeat/pickup audible immediately; the old section
+    // fades out underneath it instead of making the new phrase start quiet.
+    spare.volume = 0.25;
     setPositionBeat(beat);
     const started = performance.now();
     const fade = () => {
-      const progress = Math.min(1, (performance.now() - started) / 550);
-      spare.volume = progress;
+      const progress = Math.min(1, (performance.now() - started) / fadeMs);
+      spare.volume = Math.min(1, 0.25 + progress * 3);
       current.volume = 1 - progress;
       if (progress < 1) {
         fadeRef.current = requestAnimationFrame(fade);
@@ -321,6 +326,45 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
       seekAudio(beat);
     });
     setPlaying(true);
+  };
+
+  const startSegue = (segment: PlaybackSegment) => {
+    const { atBeat, targetBeat } = segueSlot(segment, currentBeat());
+    const loop = { enabled: true, startBar: segment.start_bar, endBar: segment.end_bar };
+    setLoopStartBar(segment.start_bar);
+    setLoopEndBar(segment.end_bar);
+    loopRef.current = loop;
+    if (!playing) {
+      if (source === "wav") seekAudio(targetBeat);
+      else setPositionBeat(targetBeat);
+      return;
+    }
+    queuedRef.current = segment;
+    queuedAtBeatRef.current = atBeat;
+    queuedTargetBeatRef.current = targetBeat;
+    setQueuedSegmentName(segment.name);
+    setNextSegmentId("");
+  };
+
+  const launchQueuedSegue = () => {
+    const queued = queuedRef.current;
+    if (!queued) return false;
+    const targetBeat = queuedTargetBeatRef.current ?? queued.start_beat;
+    queuedRef.current = null;
+    queuedAtBeatRef.current = null;
+    queuedTargetBeatRef.current = null;
+    setQueuedSegmentName(null);
+    setLoopStartBar(queued.start_bar);
+    setLoopEndBar(queued.end_bar);
+    loopRef.current = { enabled: true, startBar: queued.start_bar, endBar: queued.end_bar };
+    if (source === "wav") {
+      crossfadeAudio(targetBeat, 350);
+    } else if (playing) {
+      scheduleFrom(targetBeat);
+    } else {
+      setPositionBeat(targetBeat);
+    }
+    return true;
   };
 
   const togglePlay = async () => {
@@ -370,43 +414,29 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
   };
 
   const playSegment = (segment: PlaybackSegment) => {
+    if (playing) {
+      startSegue(segment);
+      return;
+    }
     queuedRef.current = null;
     queuedAtBeatRef.current = null;
+    queuedTargetBeatRef.current = null;
     setQueuedSegmentName(null);
     const leadInBar = Math.max(1, segment.start_bar - segment.transition_bars);
     setLoopStartBar(leadInBar);
     setLoopEndBar(segment.end_bar);
     loopRef.current = { enabled: loopEnabled, startBar: leadInBar, endBar: segment.end_bar };
     if (source === "wav") {
-      if (playing) {
-        crossfadeAudio(segment.play_from_beat);
-      } else {
-        seekAudio(segment.play_from_beat);
-      }
+      seekAudio(segment.play_from_beat);
       return;
     }
-    if (playing) {
-      scheduleFrom(segment.play_from_beat);
-    } else {
-      setPositionBeat(segment.play_from_beat);
-    }
+    setPositionBeat(segment.play_from_beat);
   };
 
   const queueSegment = () => {
     const segment = segments[Number(nextSegmentId)];
     if (!segment) return;
-    const beat = currentBeat();
-    const current = segments.find(
-      (item) => beat >= item.start_beat - 1e-6 && beat < item.end_beat - 1e-6,
-    );
-    queuedRef.current = segment;
-    queuedAtBeatRef.current = current
-      ? current.end_beat
-      : loopRef.current.enabled
-        ? barToBeat(loopRef.current.endBar + 1)
-        : totalBars * barBeats;
-    setQueuedSegmentName(segment.name);
-    setNextSegmentId("");
+    startSegue(segment);
   };
 
   const changeTempo = (value: number) => {
@@ -431,15 +461,7 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
     setPositionBeat(beat);
     const queuedAt = queuedAtBeatRef.current;
     if (queuedRef.current && queuedAt !== null && beat >= queuedAt - 1e-6) {
-      const queued = queuedRef.current;
-      queuedRef.current = null;
-      queuedAtBeatRef.current = null;
-      setQueuedSegmentName(null);
-      const leadInBar = Math.max(1, queued.start_bar - queued.transition_bars);
-      setLoopStartBar(leadInBar);
-      setLoopEndBar(queued.end_bar);
-      loopRef.current = { enabled: true, startBar: leadInBar, endBar: queued.end_bar };
-      crossfadeAudio(queued.play_from_beat);
+      launchQueuedSegue();
       return;
     }
     const loop = loopRef.current;
@@ -447,17 +469,10 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
       const startBeat = barToBeat(loop.startBar);
       const endBeat = barToBeat(loop.endBar + 1);
       if (beat >= endBeat - 1e-6) {
-        const queued = queuedRef.current;
-        if (queued) {
-          queuedRef.current = null;
-          setQueuedSegmentName(null);
-          const leadInBar = Math.max(1, queued.start_bar - queued.transition_bars);
-          setLoopStartBar(leadInBar);
-          setLoopEndBar(queued.end_bar);
-          loopRef.current = { enabled: true, startBar: leadInBar, endBar: queued.end_bar };
-          crossfadeAudio(queued.play_from_beat);
+        if (queuedRef.current) {
+          launchQueuedSegue();
         } else {
-          crossfadeAudio(startBeat);
+          crossfadeAudio(startBeat, 450);
         }
       }
     }
@@ -467,19 +482,12 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
     const audio = event.currentTarget;
     const loop = loopRef.current;
     if (audio !== audioRef.current || fadeRef.current !== null) return;
-    const queued = queuedRef.current;
-    if (queued) {
-      queuedRef.current = null;
-      setQueuedSegmentName(null);
-      const leadInBar = Math.max(1, queued.start_bar - queued.transition_bars);
-      setLoopStartBar(leadInBar);
-      setLoopEndBar(queued.end_bar);
-      loopRef.current = { enabled: true, startBar: leadInBar, endBar: queued.end_bar };
-      crossfadeAudio(queued.play_from_beat);
+    if (queuedRef.current) {
+      launchQueuedSegue();
       return;
     }
     if (loop.enabled) {
-      crossfadeAudio(barToBeat(loop.startBar));
+      crossfadeAudio(barToBeat(loop.startBar), 450);
       return;
     }
     setPlaying(false);
@@ -618,14 +626,14 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
             <button
               key={`${segment.name}-${segment.start_bar}-${index}`}
               onClick={() => playSegment(segment)}
-              title={`从第 ${segment.start_bar} 小节${segment.start_offset_beats ? `第 ${segment.start_offset_beats} 拍` : ""}开始，提前 ${segment.transition_bars} 小节进入`}
+              title={`现场接段：第 ${segment.start_bar} 小节${segment.start_offset_beats ? `第 ${segment.start_offset_beats} 拍弱起` : "强拍"}；有弱起时在当前小节对应拍位接，接不上则顺延一小节`}
             >
               {segment.name}（{segment.start_bar}
               {segment.start_offset_beats ? `+${segment.start_offset_beats}` : ""}–{segment.end_bar}）
             </button>
           ))}
           <label className="segment-queue">
-            下一段
+            接下一段
             <select value={nextSegmentId} onChange={(event) => setNextSegmentId(event.target.value)}>
               <option value="">选择预设段落…</option>
               {segments.map((segment, index) => (
@@ -635,9 +643,9 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
               ))}
             </select>
             <button onClick={queueSegment} disabled={!nextSegmentId}>
-              排队
+              现在接
             </button>
-            {queuedSegmentName && <span>已排队：{queuedSegmentName}</span>}
+            {queuedSegmentName && <span>准备接：{queuedSegmentName}</span>}
           </label>
         </div>
       )}
@@ -665,8 +673,8 @@ export default function Playback({ arrangement, barBeats, totalBars, sections, s
       </div>
       <p className="hint">
         {source === "wav"
-          ? "当前播放导出的 FluidSynth WAV，音色与下载文件一致，但不能实时变速；需要变速或按拍循环时切到 MIDI 合成。"
-          : "MIDI 合成通过重新调度音符实现变速，不使用 playbackRate，因此音高保持不变；合成器不是钢琴采样，音色仅供节奏/音符预听。"}
+          ? "当前播放导出的 FluidSynth WAV，音色与下载文件一致，但不能实时变速；段落按钮按“下一拍位”现场接段：有弱起时在当前小节对应拍位接，接不上则顺延一小节。需要边演边变速时切到 MIDI 合成。"
+          : "MIDI 合成通过重新调度音符实现变速，不使用 playbackRate，因此音高保持不变；合成器不是钢琴采样，音色仅供节奏/音符预听。段落按钮同样按下一拍位接段。"}
       </p>
     </section>
   );

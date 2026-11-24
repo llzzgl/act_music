@@ -1023,7 +1023,7 @@ export default function App() {
           <section className="panel segment-panel">
             <div className="panel-title">
               <h2>演奏段落标注</h2>
-              <span className="muted">选择段落即可从小节或弱起拍开始，并保留 0–2 小节过渡</span>
+              <span className="muted">现场接段按下一拍位自然衔接；0–2 小节过渡用于暂停试听</span>
             </div>
             {lyricHints.length > 0 && (
               <div className="lyrics-reference">
@@ -1099,7 +1099,7 @@ export default function App() {
                 />
               </label>
               <label>
-                过渡
+                试听过渡
                 <input
                   type="number"
                   min={0}

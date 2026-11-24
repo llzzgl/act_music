@@ -619,8 +619,11 @@ feat: add M5.5 browser playback with tempo, loop and export controls
 
 ### M6.11 平滑段间切换、歌词参考与简谱视图（2026-11-24）
 
-- 播放器 WAV 源改为双音频缓冲：段落切换/循环回跳时用 550 ms 音量交叉淡化，
-  不再只做单元素 `currentTime` 跳转；MIDI 分支仍可实时变速。
+- 播放器 WAV 源改为双音频缓冲：段落接段用 350 ms、循环回跳用 450 ms 音量交叉
+  淡化，不再只做单元素 `currentTime` 跳转；MIDI 分支仍可实时变速。
+- 现场接段改为按下一拍位：目标段落有弱起时在当前小节同一拍位接弱起，强拍落到
+  下一小节线；接不上则顺延一小节。不再整体提前 `transition_bars` 小节，避免
+  点“接下一段”后还要等一整段。
 - Tone.js 合成从三角波改为较柔和的 FM 音色，并明确标注“非钢琴采样”，
   正式音色仍以 FluidSynth WAV 为准。
 - 简谱识别新增歌词行 OCR：`extract_lyrics` 按行裁剪数字下方区域，过滤 CJK 文本，
@@ -629,4 +632,4 @@ feat: add M5.5 browser playback with tempo, loop and export controls
 - 乐谱面板增加“五线谱 / 简谱”标签；简谱视图由当前 SongScore 近似重排，
   显示级数、八度点、时值横线/下划线、小节线和歌词，且会随音符修正刷新。
 - 测试 305 collected / 304 passed + 1 skipped；新增歌词映射单测，参考简谱 15 例全通过。
-  前端构建 `frontend/dist/assets/index-CWJY9DPy.js` / `index-HlSn2EGI.css`。
+  前端构建 `frontend/dist/assets/index-D9KCHveu.js` / `index-HlSn2EGI.css`。

@@ -854,8 +854,10 @@ RMS 0.0970；45 秒处的前一音从 44.625 s 持续到 47.25 s，不再在 45.
 
 ## 2026-11-24 — M6.11 平滑切换、歌词参考与简谱视图
 
-- WAV 播放器改为双 `<audio>` 缓冲：段落切换/循环回跳时 550 ms 交叉淡化，
+- WAV 播放器改为双 `<audio>` 缓冲：段落接段 350 ms、循环回跳 450 ms 交叉淡化，
   避免单元素 `currentTime` seek 的断点；MIDI 分支保留实时变速。
+- 现场接段按下一拍位对齐：目标有弱起时在当前小节同一拍位接，强拍落到下一小节线；
+  接不上顺延一小节；不再整体提前 1–2 小节。
 - MIDI 预听合成从三角波改为较柔和的 FM 音色并降低音量，UI 明确标注
   “非钢琴采样”；正式音色仍以 FluidSynth WAV 为准。
 - 简谱识别新增 `extract_lyrics`：按系统裁剪数字下方歌词行，过滤 CJK 文本，
@@ -866,6 +868,6 @@ RMS 0.0970；45 秒处的前一音从 44.625 s 持续到 47.25 s，不再在 45.
 - 新增 `test_extract_lyrics_maps_text_to_global_bars`；参考图测试断言 18 条歌词。
 - 验证：305 collected / 304 passed + 1 skipped；参考简谱 15 passed；
   `tools/check.py --render` ruff/compileall/pytest/render 全通过；
-  `npm run build` 通过（`index-CWJY9DPy.js` / `index-HlSn2EGI.css`）。
+  `npm run build` 通过（`index-D9KCHveu.js` / `index-HlSn2EGI.css`）。
 - 限制：歌词 OCR 仍可能错字、只按行映射到小节；简谱视图是近似排版，不是
   正式制谱；WAV 交叉淡化固定 550 ms。

@@ -976,7 +976,7 @@ JIANPU_REFERENCE_IMAGE=storage/worktmp/jianpu/ref.jpg \
 
 ### 前端
 
-`npm run build` 通过；产物 `frontend/dist/assets/index-CWJY9DPy.js`
+`npm run build` 通过；产物 `frontend/dist/assets/index-D9KCHveu.js`
 （1,763.22 kB）与 `index-HlSn2EGI.css`（11.07 kB）。
 
 ### 参考图歌词
@@ -992,7 +992,7 @@ OCR 仍有错字（如“称来”），只作段落参考。歌词按行映射�
 
 ### 人工确认项
 
-- 试听 WAV 段落切换的 550 ms 交叉淡化是否足够平滑；
+- 试听 WAV 段落接段的 350 ms 交叉淡化与弱起对齐是否自然；
 - MIDI FM 合成是否仍明显“电子味”；
 - 简谱视图的八度点、下划线和歌词位置是否易读；
 - 在真实歌曲上歌词 OCR 的错字率是否可接受。
