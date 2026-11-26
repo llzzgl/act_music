@@ -646,3 +646,12 @@ feat: add M5.5 browser playback with tempo, loop and export controls
   才会按新段落更新。
 - 前端构建 `frontend/dist/assets/index-BKnuCmhV.js`（1,763.39 kB）/ `index-HlSn2EGI.css`；
   测试仍 305 collected / 304 passed + 1 skipped。
+
+### M6.13 顺序播放、收句与段落入口（2026-11-26）
+
+- 播放器默认不循环；选择段落只把播放头放到该段入口，之后按曲谱顺序继续，
+  最后一节结束自然进入成品尾奏。只有勾选“循环”才在起止小节反复。
+- 接段前检查当前小节弱起拍位之后是否还有旋律在响；若有，弱起顺延一小节，
+  保证当前段最后一句完整，目标强拍仍落在小节线。
+- 前端构建 `frontend/dist/assets/index-sOX8RfCp.js`（1,763.63 kB）/ `index-HlSn2EGI.css`；
+  后端未改，测试仍 305 collected / 304 passed + 1 skipped。

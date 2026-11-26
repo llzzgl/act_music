@@ -1021,3 +1021,20 @@ cd frontend && npm run build
   小节正拍已有旋律（pitch 69），不再等到第 13 小节。
 - 重新生成 `song_3018678e8fb3` 的 texture/passionate/guide 伴奏后，MIDI 右
   手第 12 小节有 3 个音，第 13 小节 6 个音。
+
+
+## M6.13 顺序播放、收句与段落入口（2026-11-26）
+
+### 前端
+
+```bash
+cd frontend && npm run build
+# 通过；index-sOX8RfCp.js / index-HlSn2EGI.css
+```
+
+### 行为检查
+
+- “循环”默认不勾选；选择段落从入口开始，结束后继续按曲谱顺序播放并进入尾奏。
+- 有弱起的目标段若当前小节弱起拍位之后仍有旋律，接段顺延一小节，当前最后一句
+  不被切断；目标强拍仍落在小节线。
+- 后端无改动，沿用 305 collected / 304 passed + 1 skipped。

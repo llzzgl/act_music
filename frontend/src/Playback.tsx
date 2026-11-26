@@ -42,7 +42,7 @@ export default function Playback({
   const [source, setSource] = useState<"wav" | "synth">(arrangement.wav_asset_id ? "wav" : "synth");
   const [loadError, setLoadError] = useState<string | null>(null);
   const [positionBeat, setPositionBeat] = useState(0);
-  const [loopEnabled, setLoopEnabled] = useState(true);
+  const [loopEnabled, setLoopEnabled] = useState(false);
   const [loopStartBar, setLoopStartBar] = useState(1);
   const [loopEndBar, setLoopEndBar] = useState(Math.max(1, totalBars));
   const [jumpBar, setJumpBar] = useState("1");
@@ -77,7 +77,7 @@ export default function Playback({
     setBpm(arrangement.tempo || 100);
     setLoopEndBar(Math.max(1, totalBars));
     setLoopStartBar(1);
-    setLoopEnabled(true);
+    setLoopEnabled(false);
     setPositionBeat(0);
     setSource(arrangement.wav_asset_id ? "wav" : "synth");
     setAudioReady(false);
@@ -158,6 +158,19 @@ export default function Playback({
       // passed (or is too close to prepare), shift the whole figure one bar later
       // so the target downbeat still lands on a barline.
       if (atBeat < fromBeat - 1e-6 || (offset > 0 && atBeat - fromBeat < 0.12)) {
+        atBeat += barBeats;
+      }
+      // Do not cut the current sentence for a pickup.  If melody is still
+      // sounding after the pickup slot in this bar, finish the bar first and
+      // place the pickup at the same beat in the next bar.
+      const barEnd = barStart + barBeats;
+      const melodyAfter = notesRef.current.some(
+        (note) =>
+          note.velocity >= 0.58 &&
+          note.beat < barEnd - 1e-6 &&
+          note.beat + note.beats > atBeat + 0.05,
+      );
+      if (offset > 0 && atBeat < barEnd - 1e-6 && melodyAfter) {
         atBeat += barBeats;
       }
       return { atBeat, targetBeat: segment.start_beat + segmentOffsetBeats };
@@ -342,10 +355,16 @@ export default function Playback({
   const startSegue = (segment: PlaybackSegment) => {
     const { atBeat, targetBeat } = segueSlot(segment, currentBeat());
     const startBar = segment.start_bar + introBars;
-    const endBar = segment.end_bar + introBars;
-    const loop = { enabled: true, startBar, endBar };
+    let endBar = segment.end_bar + introBars;
+    const atBar = Math.floor(atBeat / barBeats) + 1;
+    const extendedLoop = atBeat >= barToBeat(endBar + 1) - 1e-6;
+    if (extendedLoop) {
+      // The pickup was delayed past the old loop end; let playback reach it.
+      endBar = Math.max(endBar, atBar);
+      setLoopEndBar(endBar);
+    }
+    const loop = { enabled: loopEnabled, startBar, endBar };
     setLoopStartBar(startBar);
-    setLoopEndBar(endBar);
     loopRef.current = loop;
     if (!playing) {
       if (source === "wav") seekAudio(targetBeat);
@@ -356,6 +375,10 @@ export default function Playback({
     queuedAtBeatRef.current = atBeat;
     queuedTargetBeatRef.current = targetBeat;
     setQueuedSegmentName(segment.name);
+    if (extendedLoop && loopEnabled && source === "synth") {
+      // The scheduler had already stopped at the old loop end; extend it.
+      scheduleFrom(currentBeat());
+    }
     setNextSegmentId("");
   };
 
@@ -371,7 +394,7 @@ export default function Playback({
     const endBar = queued.end_bar + introBars;
     setLoopStartBar(startBar);
     setLoopEndBar(endBar);
-    loopRef.current = { enabled: true, startBar, endBar };
+    loopRef.current = { enabled: loopEnabled, startBar, endBar };
     if (source === "wav") {
       crossfadeAudio(targetBeat, 350);
     } else if (playing) {
