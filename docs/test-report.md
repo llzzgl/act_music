@@ -1038,3 +1038,25 @@ cd frontend && npm run build
 - 有弱起的目标段若当前小节弱起拍位之后仍有旋律，接段顺延一小节，当前最后一句
   不被切断；目标强拍仍落在小节线。
 - 后端无改动，沿用 305 collected / 304 passed + 1 skipped。
+
+
+## M6.14 按歌词句收尾（2026-11-26）
+
+### 后端
+
+- `extract_lyrics` 输出增加 `line` 系统行号；`test_extract_lyrics_maps_text_to_global_bars`
+  同步断言。
+- `pytest backend/tests/test_jianpu.py -q` 通过（14 passed + 1 skipped）。
+
+### 前端
+
+```bash
+cd frontend && npm run build
+# 通过；index-DNUfbmEw.js / index-HlSn2EGI.css
+```
+
+### 行为检查
+
+- “按歌词句收尾”默认开启，播放中可切换。
+- 有歌词时，接段等到当前歌词句最后一个字的旋律（含延音）结束后再落弱起。
+- 关闭或无歌词时，退回保当前小节快速接段。

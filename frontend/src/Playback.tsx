@@ -11,6 +11,8 @@ type NoteEvent = {
   velocity: number;
 };
 
+type LyricLine = { bar: number; text: string; confidence?: number; line?: number };
+
 type Props = {
   arrangement: Arrangement;
   barBeats: number;
@@ -18,6 +20,7 @@ type Props = {
   introBars?: number;
   sections: { name: string; start_bar: number; end_bar: number }[];
   segments?: PlaybackSegment[];
+  lyrics?: LyricLine[];
 };
 
 const SECTION_TEXT: Record<string, string> = {
@@ -34,6 +37,7 @@ export default function Playback({
   introBars = 0,
   sections,
   segments = [],
+  lyrics = [],
 }: Props) {
   const [bpm, setBpm] = useState(arrangement.tempo || 100);
   const [playing, setPlaying] = useState(false);
@@ -48,6 +52,7 @@ export default function Playback({
   const [jumpBar, setJumpBar] = useState("1");
   const [nextSegmentId, setNextSegmentId] = useState("");
   const [queuedSegmentName, setQueuedSegmentName] = useState<string | null>(null);
+  const [lyricSegue, setLyricSegue] = useState(true);
 
   const notesRef = useRef<NoteEvent[]>([]);
   const synthRef = useRef<Tone.PolySynth | null>(null);
@@ -64,10 +69,15 @@ export default function Playback({
   const bpmRef = useRef(bpm);
   const frameRef = useRef<number | null>(null);
   const loopRef = useRef({ enabled: loopEnabled, startBar: loopStartBar, endBar: loopEndBar });
+  const lyricSegueRef = useRef(true);
 
   useEffect(() => {
     bpmRef.current = bpm;
   }, [bpm]);
+
+  useEffect(() => {
+    lyricSegueRef.current = lyricSegue;
+  }, [lyricSegue]);
 
   useEffect(() => {
     loopRef.current = { enabled: loopEnabled, startBar: loopStartBar, endBar: loopEndBar };
@@ -149,34 +159,112 @@ export default function Playback({
   // arrangement prepends an intro, so playback coordinates add introBars.
   const segmentOffsetBeats = introBars * barBeats;
 
+  const melodyEndForBar = useCallback(
+    (bar: number) => {
+      const start = barToBeat(bar);
+      const end = start + barBeats;
+      let latest = 0;
+      for (const note of notesRef.current) {
+        if (note.velocity < 0.58) continue;
+        if (note.beat >= end - 1e-6) continue;
+        if (note.beat + note.beats <= start + 1e-6) continue;
+        latest = Math.max(latest, note.beat + note.beats);
+      }
+      return latest > start + 1e-6 ? latest : end;
+    },
+    [barBeats, barToBeat],
+  );
+
+  // A lyric sentence ends at punctuation.  OCR often splits one line across
+  // several systems, so punctuation, not the OCR box, defines the sentence.
+  const lyricPhraseEnd = useCallback(
+    (fromBeat: number): number | null => {
+      if (!lyricSegueRef.current || lyrics.length === 0) return null;
+      const endBeats: { startBeat: number; endBeat: number }[] = [];
+      let buffer = "";
+      let startBar = lyrics[0].bar;
+      for (const line of lyrics) {
+        const parts = String(line.text).split(/(?<=[，,。.！!？?；;：:])/);
+        for (const part of parts) {
+          if (!part) continue;
+          if (!buffer) startBar = line.bar;
+          buffer += part;
+          if (/[，,。.！!？?；;：:]\s*$/.test(part)) {
+            const endBar = line.bar + introBars;
+            endBeats.push({
+              startBeat: (startBar - 1 + introBars) * barBeats,
+              endBeat: melodyEndForBar(endBar),
+            });
+            buffer = "";
+          }
+        }
+      }
+      if (buffer.trim()) {
+        const endBar = lyrics[lyrics.length - 1].bar + introBars;
+        endBeats.push({
+          startBeat: (startBar - 1 + introBars) * barBeats,
+          endBeat: melodyEndForBar(endBar),
+        });
+      }
+      const current = endBeats
+        .filter((item) => fromBeat >= item.startBeat - 1e-6 && fromBeat <= item.endBeat + 1e-6)
+        .sort((a, b) => b.endBeat - a.endBeat)[0];
+      return current ? current.endBeat : null;
+    },
+    [barBeats, introBars, lyrics, melodyEndForBar],
+  );
+
   const segueSlot = useCallback(
     (segment: PlaybackSegment, fromBeat: number) => {
       const offset = Math.max(0, segment.start_offset_beats);
-      const barStart = Math.floor((fromBeat + 1e-6) / barBeats) * barBeats;
-      let atBeat = barStart + offset;
-      // A pickup must start before its downbeat. If its bar position has already
-      // passed (or is too close to prepare), shift the whole figure one bar later
-      // so the target downbeat still lands on a barline.
-      if (atBeat < fromBeat - 1e-6 || (offset > 0 && atBeat - fromBeat < 0.12)) {
-        atBeat += barBeats;
-      }
-      // Do not cut the current sentence for a pickup.  If melody is still
-      // sounding after the pickup slot in this bar, finish the bar first and
-      // place the pickup at the same beat in the next bar.
-      const barEnd = barStart + barBeats;
-      const melodyAfter = notesRef.current.some(
-        (note) =>
-          note.velocity >= 0.58 &&
-          note.beat < barEnd - 1e-6 &&
-          note.beat + note.beats > atBeat + 0.05,
-      );
-      if (offset > 0 && atBeat < barEnd - 1e-6 && melodyAfter) {
-        atBeat += barBeats;
+      const sentenceEnd = lyricPhraseEnd(fromBeat);
+      let atBeat: number;
+      if (sentenceEnd !== null) {
+        // Wait until the lyric sentence (including a sustained final syllable)
+        // has finished, then fit the pickup at the same beat of that bar.
+        const barStart = Math.floor((sentenceEnd + 1e-6) / barBeats) * barBeats;
+        atBeat = barStart + offset;
+        if (atBeat < sentenceEnd - 1e-6) atBeat += barBeats;
+        if (atBeat < fromBeat - 1e-6) atBeat += barBeats;
+        if (offset > 0 && atBeat - fromBeat < 0.12) atBeat += barBeats;
+      } else {
+        const barStart = Math.floor((fromBeat + 1e-6) / barBeats) * barBeats;
+        atBeat = barStart + offset;
+        // A pickup must start before its downbeat. If its bar position has already
+        // passed (or is too close to prepare), shift the whole figure one bar later
+        // so the target downbeat still lands on a barline.
+        if (atBeat < fromBeat - 1e-6 || (offset > 0 && atBeat - fromBeat < 0.12)) {
+          atBeat += barBeats;
+        }
+        // Fast mode: protect the current bar, but not a sentence crossing bars.
+        const barEnd = barStart + barBeats;
+        const melodyAfter = notesRef.current.some(
+          (note) =>
+            note.velocity >= 0.58 &&
+            note.beat < barEnd - 1e-6 &&
+            note.beat + note.beats > atBeat + 0.05,
+        );
+        if (offset > 0 && atBeat < barEnd - 1e-6 && melodyAfter) {
+          atBeat += barBeats;
+        }
       }
       return { atBeat, targetBeat: segment.start_beat + segmentOffsetBeats };
     },
-    [barBeats, segmentOffsetBeats],
+    [barBeats, lyricPhraseEnd, segmentOffsetBeats],
   );
+
+  const toggleLyricSegue = (checked: boolean) => {
+    lyricSegueRef.current = checked;
+    setLyricSegue(checked);
+    const queued = queuedRef.current;
+    if (!queued || !playing) return;
+    const now = currentBeat();
+    const { atBeat, targetBeat } = segueSlot(queued, now);
+    if (atBeat > now + 0.05) {
+      queuedAtBeatRef.current = atBeat;
+      queuedTargetBeatRef.current = targetBeat;
+    }
+  };
 
   const currentBeat = useCallback(() => {
     if (!playing) return positionBeat;
@@ -625,6 +713,17 @@ export default function Playback({
           />
           循环
         </label>
+        <label
+          className="lyric-segue"
+          title="开：等到当前歌词句（含最后一个字的延音）结束再落弱起；关：只保证当前小节完整。行进中可随时切换。"
+        >
+          <input
+            type="checkbox"
+            checked={lyricSegue}
+            onChange={(event) => toggleLyricSegue(event.target.checked)}
+          />
+          按歌词句收尾
+        </label>
         <label>
           从
           <input
@@ -714,7 +813,7 @@ export default function Playback({
       </div>
       <p className="hint">
         {source === "wav"
-          ? "当前播放导出的 FluidSynth WAV，音色与下载文件一致，但不能实时变速；段落按钮按“下一拍位”现场接段：有弱起时在当前小节对应拍位接，接不上则顺延一小节。需要边演边变速时切到 MIDI 合成。"
+          ? "当前播放导出的 FluidSynth WAV，音色与下载文件一致，但不能实时变速；段落按钮按“下一拍位”现场接段；默认等到当前歌词句结束（含最后一个字的延音），也可切换为只保当前小节。需要边演边变速时切到 MIDI 合成。"
           : "MIDI 合成通过重新调度音符实现变速，不使用 playbackRate，因此音高保持不变；合成器不是钢琴采样，音色仅供节奏/音符预听。段落按钮同样按下一拍位接段。"}
       </p>
     </section>

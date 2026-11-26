@@ -655,3 +655,12 @@ feat: add M5.5 browser playback with tempo, loop and export controls
   保证当前段最后一句完整，目标强拍仍落在小节线。
 - 前端构建 `frontend/dist/assets/index-sOX8RfCp.js`（1,763.63 kB）/ `index-HlSn2EGI.css`；
   后端未改，测试仍 305 collected / 304 passed + 1 skipped。
+
+### M6.14 按歌词句收尾（2026-11-26）
+
+- 播放器新增“按歌词句收尾”开关，默认开启，行进中可随时切换。
+- 接段时按中文标点识别当前歌词句；等到该句最后一个字对应的旋律音（含延音线合并
+  后的时值）结束，再把目标弱起放到句末后的同拍位；目标强拍仍落在小节线。
+- 关闭开关时只保证当前小节完整；无歌词的五线谱自动退回快速逻辑。
+- 前端构建 `frontend/dist/assets/index-DNUfbmEw.js`（1,765.17 kB）/ `index-HlSn2EGI.css`；
+  后端歌词增加 `line` 系统行号字段，测试仍 305 collected / 304 passed + 1 skipped。

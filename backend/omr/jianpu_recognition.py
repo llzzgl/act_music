@@ -1600,10 +1600,11 @@ def extract_lyrics(
                     "bar": bar,
                     "text": cleaned,
                     "confidence": round(float(score), 3),
+                    "line": index,
                 }
             )
         bar_offset += len(spans)
-    lyrics.sort(key=lambda item: (int(item["bar"]), str(item["text"])))
+    lyrics.sort(key=lambda item: (int(item["line"]), int(item["bar"]), str(item["text"])))
     return lyrics
 
 

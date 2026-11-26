@@ -1205,6 +1205,7 @@ export default function App() {
             introBars={Number(arrangement.config?.intro_bars ?? 0)}
             sections={arrangement.score.sections ?? []}
             segments={arrangement.score.segments ?? segments}
+            lyrics={lyricHints}
           />
         )}
         </>

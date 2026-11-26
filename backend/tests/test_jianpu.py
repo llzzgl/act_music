@@ -304,6 +304,6 @@ def test_extract_lyrics_maps_text_to_global_bars() -> None:
     layout = JianpuLayout(image=np.zeros((240, 600, 3), dtype=np.uint8), systems=[system])
     lyrics = extract_lyrics(layout, reader=_LyricReader())  # type: ignore[arg-type]
     assert lyrics == [
-        {"bar": 1, "text": "第一句歌词", "confidence": 0.98},
-        {"bar": 2, "text": "第二句", "confidence": 0.91},
+        {"bar": 1, "text": "第一句歌词", "confidence": 0.98, "line": 0},
+        {"bar": 2, "text": "第二句", "confidence": 0.91, "line": 0},
     ]
