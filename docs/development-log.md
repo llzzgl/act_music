@@ -1007,3 +1007,8 @@ RMS 0.0970；45 秒处的前一音从 44.625 s 持续到 47.25 s，不再在 45.
 
 - 基础伴奏型共享 CC64 踏板事件；关闭 expression 时不写 CC。
 - 测试 339 collected / 338 passed + 1 skipped。
+
+## M6.31 基础 pattern 乐句表情
+
+- 基础伴奏型按 `GlobalArrangementPlan` 的源乐句映射应用 dynamic/articulation。
+- 测试 340 collected / 339 passed + 1 skipped。

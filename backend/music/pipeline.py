@@ -45,7 +45,12 @@ from backend.music.chord_analysis import (
     analyze_chords,
 )
 from backend.music.emotion import EMOTION_KEYS, get_emotion, resolve_tempo, tempo_source
-from backend.music.global_plan import apply_global_dynamics, build_global_plan
+from backend.music.expression import build_expression_plan
+from backend.music.global_plan import (
+    GlobalArrangementPlan,
+    apply_global_dynamics,
+    build_global_plan,
+)
 from backend.music.midi_generator import write_midi
 from backend.music.phrase_analysis import build_arrangement_plan
 from backend.music.piano_arranger import arrange_progression, split_by_hand
@@ -566,6 +571,34 @@ def _copy_events(
     return tuple(copied)
 
 
+def _apply_phrase_expression(
+    notes: Sequence[MusicNote],
+    phrase_plan: ArrangementPlan,
+    global_plan: GlobalArrangementPlan,
+    *,
+    bar_beats: float,
+    emotion: str,
+) -> tuple[MusicNote, ...]:
+    """Apply source-phrase dynamics and articulation to generic patterns."""
+    expression = build_expression_plan(phrase_plan, bar_beats=bar_beats, emotion=emotion)
+    if not expression.phrases:
+        return tuple(notes)
+    by_index = {item.phrase_index: item for item in expression.phrases}
+    result: list[MusicNote] = []
+    for note in notes:
+        gphrase = global_plan.phrase_at_beat(note.start_beat)
+        item = by_index.get(gphrase.source_phrase) if gphrase is not None else None
+        if item is None:
+            result.append(note)
+            continue
+        velocity = max(1, min(127, round(note.velocity * (0.82 + 0.36 * item.dynamic))))
+        duration = note.duration
+        if item.articulation == "staccato":
+            duration = max(0.05, duration * 0.78)
+        result.append(replace(note, velocity=velocity, duration=duration))
+    return tuple(result)
+
+
 def _measures_from_bars(
     bars: Sequence[BarPosition], notes: Sequence[MusicNote]
 ) -> tuple[Measure, ...]:
@@ -792,6 +825,16 @@ def build_score_from_analysis(
                 )
             )
         notes = apply_global_dynamics(notes, global_plan)
+        if expression:
+            notes = list(
+                _apply_phrase_expression(
+                    notes,
+                    phrase_plan,
+                    global_plan,
+                    bar_beats=bar_beats,
+                    emotion=emotion,
+                )
+            )
 
     measures = _measures_from_bars(all_bars, notes)
     by_hand = split_by_hand(notes)

@@ -76,6 +76,17 @@ def test_texture_expression_writes_sustain_pedal_to_left_track(tmp_path: Path) -
     assert any(item["controller"] == 64 for item in report["control_changes"])
 
 
+def test_basic_pattern_expression_applies_phrase_dynamics() -> None:
+    shaped = build_score_from_musicxml(parsed_score(), pattern="block")
+    flat = build_score_from_musicxml(
+        parsed_score(), pattern="block", expression=False
+    )
+    assert [note.velocity for note in shaped.notes] != [
+        note.velocity for note in flat.notes
+    ]
+    assert all(1 <= note.velocity <= 127 for note in shaped.notes)
+
+
 def test_basic_pattern_expression_writes_pedal_too() -> None:
     score = build_score_from_musicxml(parsed_score(), pattern="block")
     left = score.tracks[1]

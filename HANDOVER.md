@@ -20,7 +20,7 @@
 | 文档 | `README.md`、`AGENTS.md`、`docs/`（架构、数据模型、API、测试报告、开发日志、OMR、Web 工作台设计） |
 | Git 历史 | 完整 `.git/`，包含阶段一至阶段五的提交 |
 | 钢琴 SoundFont | `assets/soundfonts/FluidR3Mono_GM.sf3`（MIT，23.7 MB，未纳入 Git） |
-| 自动化测试 | `backend/tests/`，当前共 339 个用例 |
+| 自动化测试 | `backend/tests/`，当前共 340 个用例 |
 
 **不包含（刻意排除）**
 
@@ -118,7 +118,7 @@ ai-piano/
 │   ├── storage/               SQLite schema、SongScore codec
 │   ├── services/              assets / recognition_service / score_edit / chord_service
 │   ├── cli/                   命令行入口
-│   └── tests/                 339 个用例 + fixtures（musicxml / score_images / chords）
+│   └── tests/                 340 个用例 + fixtures（musicxml / score_images / chords）
 ├── frontend/                  React + TS + Vite + OSMD + Tone.js
 │   ├── src/                   App / Playback / api / styles
 │   └── dist/                  预构建产物，FastAPI 挂载到 /app/
@@ -772,3 +772,8 @@ feat: add M5.5 browser playback with tempo, loop and export controls
 
 - `block`/`arpeggio`/`bass_chord` 在 `expression=True` 时也写 CC64；`expression=False` 保持无 CC。
 - 新增 `test_basic_pattern_expression_writes_pedal_too`；全量 339 collected / 338 passed + 1 skipped。
+
+### M6.31 基础 pattern 乐句表情（2026-11-29）
+
+- `block`/`arpeggio`/`bass_chord` 在 `expression=True` 时按源乐句 dynamic 调整力度，staccato 乐句缩短音符。
+- 新增 `test_basic_pattern_expression_applies_phrase_dynamics`；全量 340 collected / 339 passed + 1 skipped。

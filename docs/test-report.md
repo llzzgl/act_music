@@ -1188,3 +1188,8 @@ python tools/check.py --render
 
 - 新增 `test_basic_pattern_expression_writes_pedal_too`：block 有 CC64，关闭 expression 后为空。
 - 全量 339 collected / 338 passed + 1 skipped。
+
+## M6.31 基础 pattern 乐句表情
+
+- 新增 `test_basic_pattern_expression_applies_phrase_dynamics`：expression 开关会改变 block 的力度。
+- 全量 340 collected / 339 passed + 1 skipped。
