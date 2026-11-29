@@ -965,3 +965,8 @@ RMS 0.0970；45 秒处的前一音从 44.625 s 持续到 47.25 s，不再在 45.
 - Viterbi 候选 margin 映射为 0.01–0.99 置信度；API/UI 展示。
 - 评测新增 mean confidence、Brier、ECE；dev/held-out Brier 0.010/0.011。
 - 测试 333 collected / 332 passed + 1 skipped。
+
+## M6.23 TransitionPlan
+
+- 抽出 `planTransition` 纯函数与 7 个 Node 测试；Playback 的接段只执行计划。
+- 新增 immediate/bar/phrase/auto 策略与界面选择；bar 模式保护当前小节未结束旋律。

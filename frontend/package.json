@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test:controller": "rm -rf .tmp/playback-controller && tsc src/playbackController.ts --target ES2022 --module ES2022 --moduleResolution bundler --skipLibCheck --outDir .tmp/playback-controller && node scripts/playback-controller.test.mjs"
+    "test:controller": "rm -rf .tmp/playback-controller && tsc src/playbackController.ts --target ES2022 --module ES2022 --moduleResolution bundler --skipLibCheck --outDir .tmp/playback-controller && node scripts/playback-controller.test.mjs",
+    "test:transition": "rm -rf .tmp/transition-plan && tsc src/transitionPlan.ts src/timeline.ts --target ES2022 --module ES2022 --moduleResolution bundler --skipLibCheck --outDir .tmp/transition-plan && node scripts/transition-plan.test.mjs"
   },
   "dependencies": {
     "@tonejs/midi": "^2.0.28",

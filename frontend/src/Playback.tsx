@@ -4,6 +4,7 @@ import { Midi } from "@tonejs/midi";
 import * as Tone from "tone";
 import type { Arrangement, PlaybackSegment } from "./api";
 import { PlaybackController } from "./playbackController";
+import { planTransition, type TransitionRequestedStrategy } from "./transitionPlan";
 import {
   barToBeat as timelineBarToBeat,
   beatToBar,
@@ -76,6 +77,7 @@ export default function Playback({
   const [source, setSource] = useState<"wav" | "synth">(arrangement.wav_asset_id ? "wav" : "synth");
   const [loadError, setLoadError] = useState<string | null>(null);
   const [positionBeat, setPositionBeat] = useState(0);
+  const [transitionMode, setTransitionMode] = useState<TransitionRequestedStrategy>("auto");
   const [loopEnabled, setLoopEnabled] = useState(false);
   const [loopStartBar, setLoopStartBar] = useState(1);
   const [loopEndBar, setLoopEndBar] = useState(Math.max(1, totalBars));
@@ -257,44 +259,36 @@ export default function Playback({
     (segment: PlaybackSegment, fromBeat: number) => {
       const offset = Math.max(0, segment.start_offset_beats);
       const sentenceEnd = lyricPhraseEnd(fromBeat);
-      let atBeat: number;
-      if (sentenceEnd !== null) {
-        // Wait until the lyric sentence (including a sustained final syllable)
-        // has finished, then fit the pickup at the same beat of that bar.
-        const sentenceBar = beatToBar(timeline, sentenceEnd);
-        const sentenceBarStart = sentenceBar.startBeat;
-        atBeat = sentenceBarStart + offset;
-        if (atBeat < sentenceEnd - 1e-6) atBeat += timeline.bars[sentenceBar.bar - 1].duration;
-        if (atBeat < fromBeat - 1e-6) atBeat += timeline.bars[sentenceBar.bar - 1].duration;
-        if (offset > 0 && atBeat - fromBeat < 0.12) {
-          atBeat += timeline.bars[sentenceBar.bar - 1].duration;
+      const currentBar = beatToBar(timeline, fromBeat);
+      const currentDuration = timeline.bars[currentBar.bar - 1]?.duration ?? barBeats;
+      let protectUntil: number | null = null;
+      if (transitionMode === "bar" || (transitionMode === "auto" && sentenceEnd === null)) {
+        const tentative = currentBar.startBeat + offset;
+        const barEnd = currentBar.startBeat + currentDuration;
+        let latest = tentative;
+        for (const note of notesRef.current) {
+          if (note.velocity < 0.58) continue;
+          if (note.beat >= barEnd - 1e-6) continue;
+          if (note.beat + note.beats > tentative + 0.05) {
+            latest = Math.max(latest, note.beat + note.beats);
+          }
         }
-      } else {
-        const currentBar = beatToBar(timeline, fromBeat);
-        const barStart = currentBar.startBeat;
-        const barDuration = timeline.bars[currentBar.bar - 1].duration;
-        atBeat = barStart + offset;
-        // A pickup must start before its downbeat. If its bar position has already
-        // passed (or is too close to prepare), shift the whole figure one bar later
-        // so the target downbeat still lands on a barline.
-        if (atBeat < fromBeat - 1e-6 || (offset > 0 && atBeat - fromBeat < 0.12)) {
-          atBeat += barDuration;
-        }
-        // Fast mode: protect the current bar, but not a sentence crossing bars.
-        const barEnd = barStart + barDuration;
-        const melodyAfter = notesRef.current.some(
-          (note) =>
-            note.velocity >= 0.58 &&
-            note.beat < barEnd - 1e-6 &&
-            note.beat + note.beats > atBeat + 0.05,
-        );
-        if (offset > 0 && atBeat < barEnd - 1e-6 && melodyAfter) {
-          atBeat += barDuration;
-        }
+        if (latest > tentative + 0.05) protectUntil = latest;
       }
-      return { atBeat, targetBeat: segment.start_beat + segmentOffsetBeats };
+      const strategy: TransitionRequestedStrategy =
+        transitionMode === "auto" && !lyricSegue ? "bar" : transitionMode;
+      const plan = planTransition({
+        strategy,
+        fromBeat,
+        targetBeat: segment.start_beat + segmentOffsetBeats,
+        targetOffsetBeats: offset,
+        timeline,
+        lyricPhraseEndBeat: sentenceEnd,
+        protectUntilBeat: protectUntil,
+      });
+      return { atBeat: plan.atBeat, targetBeat: plan.targetBeat };
     },
-    [lyricPhraseEnd, segmentOffsetBeats, timeline],
+    [barBeats, lyricPhraseEnd, segmentOffsetBeats, timeline, transitionMode, lyricSegue],
   );
 
   const toggleLyricSegue = (checked: boolean) => {
@@ -787,6 +781,18 @@ export default function Playback({
             onChange={(event) => toggleLyricSegue(event.target.checked)}
           />
           按歌词句收尾
+        </label>
+        <label title="自动：有歌词句时等到句末，否则保证当前小节；立即：马上切换；下一小节：在当前/下一小节同拍位接弱起；句末：强制等歌词句结束。">
+          接段
+          <select
+            value={transitionMode}
+            onChange={(event) => setTransitionMode(event.target.value as TransitionRequestedStrategy)}
+          >
+            <option value="auto">自动</option>
+            <option value="immediate">立即</option>
+            <option value="bar">下一小节</option>
+            <option value="phrase">句末</option>
+          </select>
         </label>
         <label>
           从

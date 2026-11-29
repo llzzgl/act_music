@@ -728,3 +728,9 @@ feat: add M5.5 browser playback with tempo, loop and export controls
 - `ChordEvent.confidence` 由 Viterbi 候选 margin 映射，API/UI 显示；`ChordEvaluation` 增加 mean confidence/Brier/ECE。
 - dev/held-out Top-1 1.000；Brier 0.010/0.011，ECE 0.095/0.102；置信度仍是启发式，非后验概率。
 - 测试 333 collected / 332 passed + 1 skipped；前端 `index-C5YBKDHY.js`。
+
+### M6.23 TransitionPlan（2026-11-29）
+
+- 新增 `frontend/src/transitionPlan.ts` 纯函数 `planTransition`，策略 `immediate/bar/phrase/auto`；Playback 只负责执行。
+- `bar` 保护当前小节内未结束的高力度旋律；`phrase` 等歌词句结束并用同一弱起拍位；无歌词回退 `bar`。
+- 播放器新增“接段”选择；`npm run test:transition` 覆盖 7 种场景；前端 `index-D4Dgypii.js`。
