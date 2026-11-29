@@ -317,6 +317,7 @@ def test_texture_supports_an_instrumental_interlude() -> None:
         "outro",
     ]
     assert score.arrangement.interlude_bars == 1
+    assert score.metadata["texture"]["interlude_source"] is not None
     assert score.validate() is None
 
 

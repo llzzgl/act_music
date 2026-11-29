@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+from backend.models.arrangement_plan import ArrangementPlan
 from backend.models.song_score import MusicNote, SongScore
 
 
@@ -26,6 +27,7 @@ def motif_notes(
     max_end: float,
     from_end: bool = False,
     resolve_tonic: int | None = None,
+    source_start_bar: int | None = None,
 ) -> tuple[MusicNote, ...]:
     """Copy a short opening/closing melody phrase into ``[start_beat, max_end]``.
 
@@ -38,7 +40,11 @@ def motif_notes(
     if not measures or bars <= 0:
         return ()
     count = min(int(bars), len(measures))
-    selected = measures[-count:] if from_end else measures[:count]
+    if source_start_bar is not None:
+        start_index = max(0, min(len(measures) - count, int(source_start_bar) - 1))
+        selected = measures[start_index : start_index + count]
+    else:
+        selected = measures[-count:] if from_end else measures[:count]
     window_start = selected[0].start_beat
     window_end = selected[-1].end_beat
     window_duration = window_end - window_start
@@ -68,3 +74,33 @@ def motif_notes(
             last, pitch=_nearest_pitch_class(last.pitch, resolve_tonic % 12)
         )
     return tuple(sorted(result, key=lambda note: (note.start_beat, note.pitch)))
+
+
+def select_interlude_phrase(
+    plan: ArrangementPlan,
+    *,
+    interlude_bars: int,
+) -> tuple[int, int, str, int | None, float]:
+    """Pick the most striking non-final phrase for an instrumental interlude.
+
+    Returns ``(start_bar, bars, reason, phrase_index, tension)``.  The last
+    phrase is excluded because it belongs to the outro; if there is no other
+    phrase, the caller falls back to the closing source bars.
+    """
+    if interlude_bars <= 0 or not plan.phrases:
+        return 0, 0, "no interlude", None, 0.0
+    candidates = [phrase for phrase in plan.phrases if phrase.index < len(plan.phrases)]
+    if not candidates:
+        candidates = list(plan.phrases)
+    # Prefer tension, then melodic density, then the earliest phrase.  This
+    # keeps the interlude recognisably from the song while avoiding a random bar.
+    best = max(
+        candidates,
+        key=lambda phrase: (phrase.tension, phrase.melody_density, -phrase.index),
+    )
+    bars = max(1, min(int(interlude_bars), best.bar_count, 2))
+    reason = (
+        f"引用第 {best.start_bar} 小节乐句（张力 {best.tension:.2f}，"
+        f"{best.cadence}）"
+    )
+    return best.start_bar, bars, reason, best.index, best.tension

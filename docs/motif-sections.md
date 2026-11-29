@@ -50,3 +50,15 @@ python -m backend.cli.main --jianpu score.jpg --pattern texture --motif-sections
 - 只支持 `texture` 模式；基础 block/arpeggio/bass_chord 没有右手旋律轨。
 - 动机长度固定最多 2 小节，不做动机发展与模进。
 - 尚未支持间奏（interlude）和按段落选择不同动机。
+
+## 间奏材料选择
+
+`select_interlude_phrase(plan, interlude_bars=...)` 从源谱乐句中选择间奏材料：
+
+- 排除最后一个（尾奏）乐句；
+- 优先张力高、旋律密度高的乐句；
+- 最多取 2 小节，且不超过间奏长度；
+- 找不到可用乐句时回退到源谱结尾。
+
+`TextureArrangement.interlude_source` / `metadata["texture"]["interlude_source"]` 记录
+`start_bar`、`bars`、`reason`、`phrase_index`、`tension`，便于 UI/日志解释。

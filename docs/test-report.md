@@ -1157,3 +1157,8 @@ python tools/check.py --render
 ## M6.24 双和弦事件
 
 - 新增双和弦显式事件测试；全量 334 collected / 333 passed + 1 skipped。
+
+## M6.25 间奏材料选择
+
+- 新增 `test_select_interlude_phrase_prefers_tension_but_skips_the_final_phrase`、`test_motif_notes_can_start_from_a_selected_source_bar`。
+- 手动验证参考曲间奏选择 bar 5（phrase 2）；全量 336 collected / 335 passed + 1 skipped。

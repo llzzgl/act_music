@@ -975,3 +975,9 @@ RMS 0.0970；45 秒处的前一音从 44.625 s 持续到 47.25 s，不再在 45.
 
 - 块状双和弦小节输出两个 ChordEvent（服务层 `split_two_chord_bars=True`）；第二和弦用局部候选/低音/进行上下文选出。
 - 测试 334 collected / 333 passed + 1 skipped。
+
+## M6.25 间奏材料选择
+
+- 由乐句张力/密度选择间奏动机，记录 `interlude_source`；无候选回退结尾。
+- 间奏动机做同音高避让，texture 输出前修复同音高重叠。
+- 测试 336 collected / 335 passed + 1 skipped。

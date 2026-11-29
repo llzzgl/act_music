@@ -31,7 +31,7 @@ from backend.music.expression import (
     build_expression_plan,
     dynamic_velocity,
 )
-from backend.music.motif import motif_notes
+from backend.music.motif import motif_notes, select_interlude_phrase
 from backend.music.phrase_analysis import build_arrangement_plan
 from backend.music.theory import CHORD_INTERVALS, midi_pitch, parse_key_name
 from backend.music.timeline import BarPosition
@@ -62,6 +62,7 @@ class TextureArrangement:
     guide_bars: tuple[int, ...] = ()
     emotion: str = "neutral"
     motif_notes: tuple[MusicNote, ...] = ()
+    interlude_source: dict[str, object] | None = None
 
 
 def _clamp(value: float, low: float, high: float) -> int:
@@ -172,6 +173,43 @@ def _body_velocity(
     accent = 5 if abs(phase) < 0.1 else 2 if abs(phase - bar_beats / 2) < 0.1 else -3
     human = (note_index * 7) % 5 - 2
     return _clamp(base + accent + human, 34, 76)
+
+
+def _fix_same_pitch_overlaps(notes: Sequence[MusicNote]) -> tuple[MusicNote, ...]:
+    """Clip invalid same-voice/pitch overlaps before the score validator sees them."""
+    kept: list[MusicNote] = []
+    last: dict[tuple[int, int], int] = {}
+    for note in sorted(notes, key=lambda item: (item.start_beat, item.pitch, item.voice)):
+        key = (note.voice, note.pitch)
+        index = last.get(key)
+        if index is not None:
+            previous = kept[index]
+            if note.start_beat < previous.end_beat - EPS:
+                clipped = note.start_beat - previous.start_beat
+                if clipped <= 0.05:
+                    continue
+                kept[index] = replace(previous, duration=clipped)
+        last[key] = len(kept)
+        kept.append(note)
+    return tuple(sorted(kept, key=lambda item: (item.start_beat, item.pitch)))
+
+
+def _avoid_overlap(
+    notes: Sequence[MusicNote], existing: Sequence[MusicNote]
+) -> list[MusicNote]:
+    """Trim motif notes that would collide with a sustained melody/accompaniment."""
+    result: list[MusicNote] = []
+    for note in notes:
+        start = note.start_beat
+        for other in existing:
+            if other.voice != note.voice or other.pitch != note.pitch:
+                continue
+            if other.start_beat < start + note.duration - EPS and other.end_beat > start + EPS:
+                start = max(start, other.end_beat)
+        duration = note.duration - (start - note.start_beat)
+        if duration > 0.05:
+            result.append(replace(note, start_beat=start, duration=duration))
+    return result
 
 
 def _add_accompaniment(
@@ -633,16 +671,46 @@ def arrange_texture(
 
     right_comp: list[MusicNote] = []
     interlude_motif: list[MusicNote] = []
+    interlude_source: dict[str, object] | None = None
     if interlude_bars:
-        interlude_motif = list(
-            motif_notes(
-                parsed,
-                bars=min(2, int(interlude_bars)),
-                start_beat=interlude_start,
-                max_end=outro_start,
-                from_end=True,
-            )
+        start_bar, motif_bars, reason, phrase_index, tension = select_interlude_phrase(
+            plan, interlude_bars=int(interlude_bars)
         )
+        if motif_bars:
+            interlude_motif = list(
+                motif_notes(
+                    parsed,
+                    bars=motif_bars,
+                    start_beat=interlude_start,
+                    max_end=outro_start,
+                    source_start_bar=start_bar,
+                )
+            )
+            interlude_source = {
+                "start_bar": start_bar,
+                "bars": motif_bars,
+                "reason": reason,
+                "phrase_index": phrase_index,
+                "tension": round(tension, 4),
+            }
+        if not interlude_motif:
+            interlude_motif = list(
+                motif_notes(
+                    parsed,
+                    bars=min(2, int(interlude_bars)),
+                    start_beat=interlude_start,
+                    max_end=outro_start,
+                    from_end=True,
+                )
+            )
+            interlude_source = {
+                "start_bar": parsed.measures[-1].measure_number,
+                "bars": min(2, int(interlude_bars)),
+                "reason": "fallback: closing bars",
+                "phrase_index": None,
+                "tension": None,
+            }
+        interlude_motif = _avoid_overlap(interlude_motif, (*melody, *right_comp))
         right_comp.extend(interlude_motif)
     if melody_mode == "guide":
         for repeat in range(body_repeats):
@@ -733,9 +801,7 @@ def arrange_texture(
             dynamic=dynamic,
         )
 
-    notes = tuple(
-        sorted((*melody, *right_comp, *accompaniment), key=lambda n: (n.start_beat, n.pitch))
-    )
+    notes = _fix_same_pitch_overlaps((*melody, *right_comp, *accompaniment))
     pedal_events = (
         _pedal_events(chords, total_end)
         if expression_plan is not None
@@ -754,4 +820,5 @@ def arrange_texture(
         melody_mode=melody_mode,
         guide_bars=guide_bars,
         motif_notes=tuple((*motif_melody, *interlude_motif)),
+        interlude_source=interlude_source,
     )

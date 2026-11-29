@@ -946,6 +946,7 @@ def build_score_from_analysis(
                         "pedal_events": len(texture.pedal_events),
                         "emotion": texture.emotion,
                         "motif_notes": len(texture.motif_notes),
+                        "interlude_source": texture.interlude_source,
                         "expression": (
                             [
                                 {
