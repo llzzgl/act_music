@@ -1167,3 +1167,9 @@ python tools/check.py --render
 
 - 新增 `test_develop_motif_repeats_as_a_sequence_and_clips_to_room`：两次上行模进、边界裁剪、无空间时保持原样。
 - 全量 337 collected / 336 passed + 1 skipped。
+
+## M6.27 尾奏调式与踏板修正
+
+- `test_minor_key_is_arranged_in_minor_mode` 增加尾奏 `Am` 断言。
+- `test_texture_expression_writes_sustain_pedal_to_left_track` 增加同拍 CC64 唯一值断言。
+- 全量 337 collected / 336 passed + 1 skipped。

@@ -986,3 +986,9 @@ RMS 0.0970；45 秒处的前一音从 44.625 s 持续到 47.25 s，不再在 45.
 
 - `develop_motif` 支持上行/下行模进、越界裁剪；texture 增加 `interlude_development`。
 - 测试 337 collected / 336 passed + 1 skipped。
+
+## M6.27 尾奏调式与踏板修正
+
+- song-section 尾奏按调式选择主和弦品质，小调不再强制大三。
+- CC64 在新和弦前释放，避免同拍 off/on。
+- 测试 337 collected / 336 passed + 1 skipped。

@@ -64,6 +64,11 @@ def test_texture_expression_writes_sustain_pedal_to_left_track(tmp_path: Path) -
     left = score.tracks[1]
     assert left.control_changes
     assert any(change.controller == 64 and change.value == 127 for change in left.control_changes)
+    pedal_by_beat: dict[float, set[int]] = {}
+    for change in left.control_changes:
+        if change.controller == 64:
+            pedal_by_beat.setdefault(change.beat, set()).add(change.value)
+    assert all(len(values) == 1 for values in pedal_by_beat.values())
     assert score.metadata["texture"]["expression"]
     midi_path = write_midi(score, tmp_path / "texture.mid")
     report = inspect_midi(midi_path)

@@ -419,6 +419,7 @@ def _song_outro(
     last_bar_duration: float,
     tonic: int,
     start_beat: float,
+    tonic_quality: str = "maj",
 ) -> list[Chord]:
     """Use the song's closing bars and resolve the last bar to the tonic."""
     if window_beats <= 0:
@@ -431,9 +432,9 @@ def _song_outro(
     chords = [chord for chord in chords if chord.start_beat < last_start - EPS]
     chords.append(
         Chord(
-            symbol=chord_symbol(tonic, "maj"),
+            symbol=chord_symbol(tonic, tonic_quality),
             root_pc=tonic,
-            quality="maj",
+            quality=tonic_quality,
             start_beat=last_start,
             duration=last_bar_duration,
         )
@@ -695,6 +696,7 @@ def build_score_from_analysis(
             last_bar_duration=outro_bars_list[-1].duration if outro_bars_list else bar_beats,
             tonic=tonic,
             start_beat=outro_start,
+            tonic_quality="min" if key_mode == "minor" else "maj",
         )
     else:
         intro = _generic_section(tonic, bars=intro_bars_list, intro=True, mode=mode)

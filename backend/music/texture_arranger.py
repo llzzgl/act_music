@@ -546,11 +546,19 @@ def _add_fill(
 
 def _pedal_events(chords: Sequence[Chord], total_end: float) -> tuple[ControlChange, ...]:
     events: list[ControlChange] = []
+    last_on: float | None = None
     for chord in chords:
         if chord.duration <= 0.2:
             continue
-        events.append(ControlChange(beat=chord.start_beat, controller=64, value=0))
+        if last_on is not None:
+            # Release just before the new harmony, never at the same beat as
+            # the previous pedal-down (some players drop same-beat CC pairs).
+            release = min(chord.start_beat - 0.02, chord.start_beat - 0.001)
+            release = max(last_on + 0.02, release)
+            if release < chord.start_beat:
+                events.append(ControlChange(beat=release, controller=64, value=0))
         events.append(ControlChange(beat=chord.start_beat, controller=64, value=127))
+        last_on = chord.start_beat
     events.append(ControlChange(beat=max(0.0, total_end - 0.02), controller=64, value=0))
     return tuple(events)
 

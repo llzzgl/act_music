@@ -750,3 +750,9 @@ feat: add M5.5 browser playback with tempo, loop and export controls
 
 - `develop_motif` 在间奏剩余空间内做移调模进，越界裁剪/跳过；`interlude_development=quote|sequence`。
 - 新增测试；全量 337 collected / 336 passed + 1 skipped。
+
+### M6.27 尾奏调式与踏板修正（2026-11-29）
+
+- 歌曲自身尾奏按 `key_mode` 结束：小调歌曲最后一小节为小三和弦，不再强制大三。
+- CC64 踏板改为在新和弦前释放、再踩下，避免同一拍同时 off/on；新增踏板事件断言。
+- 全量 337 collected / 336 passed + 1 skipped。

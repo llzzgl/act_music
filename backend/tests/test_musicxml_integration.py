@@ -75,6 +75,8 @@ def test_minor_key_is_arranged_in_minor_mode() -> None:
     assert built.metadata["analysis_mode"] == "natural_minor"
     body = [chord.symbol for chord in built.chords[4:6]]
     assert body == ["Am", "Em"]
+    # A minor song must resolve its song-derived outro to A minor, not A major.
+    assert built.chords[-1].symbol == "Am"
 
 
 def test_pickup_measures_are_preserved() -> None:
