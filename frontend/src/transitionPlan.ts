@@ -258,12 +258,24 @@ export function detectSourcePhraseEnd(input: {
       (p) => bar.bar >= p.start_bar && bar.bar <= p.end_bar,
     );
     if (match) {
+      const startBarInfo = barInfo(timeline, match.start_bar);
       const endBarInfo = barInfo(timeline, match.end_bar);
+      let lastNoteEnd = 0;
+      for (const note of melody) {
+        if (note.start_beat >= startBarInfo.start_beat - EPS && note.start_beat < endBarInfo.end_beat - EPS) {
+          lastNoteEnd = Math.max(lastNoteEnd, Math.min(note.end_beat, endBarInfo.end_beat));
+        }
+      }
+      const phraseRelease = lastNoteEnd > fromBeat + EPS
+        ? lastNoteEnd
+        : lastNoteEnd > startBarInfo.start_beat + EPS
+          ? Math.max(fromBeat, lastNoteEnd)
+          : endBarInfo.end_beat;
       return {
         phrase_id: `plan-${match.start_bar}-${match.end_bar}`,
-        end_beat: endBarInfo.end_beat,
+        end_beat: phraseRelease,
         last_melody_note_id: null,
-        note_release_beat: endBarInfo.end_beat,
+        note_release_beat: phraseRelease,
         pedal_release_beat: null,
         cadence_type: match.cadence ?? "PAC",
         confidence: 0.78,
@@ -297,12 +309,21 @@ export function detectSourcePhraseEnd(input: {
     };
   }
 
-  // 5. Measure end fallback
+  // 5. Measure end fallback (prefer actual last melody note release in bar if before bar end)
+  let barLastNote = 0;
+  for (const note of melody) {
+    if (note.start_beat >= info.start_beat - EPS && note.start_beat < info.end_beat - EPS) {
+      barLastNote = Math.max(barLastNote, Math.min(note.end_beat, info.end_beat));
+    }
+  }
+  const fallbackEnd = barLastNote > info.start_beat + EPS
+    ? Math.max(fromBeat, barLastNote)
+    : info.end_beat;
   return {
     phrase_id: `measure-${bar.bar}`,
-    end_beat: info.end_beat,
+    end_beat: fallbackEnd,
     last_melody_note_id: null,
-    note_release_beat: info.end_beat,
+    note_release_beat: fallbackEnd,
     pedal_release_beat: null,
     cadence_type: "bar_end",
     confidence: 0.5,
@@ -424,6 +445,7 @@ export function planTransition(input: TransitionInput): TransitionPlan {
       melody,
       lyricAlignments: input.lyricAlignments,
       phraseBoundaries: input.phraseBoundaries,
+      arrangementPhrases: input.arrangementPhrases,
       lyricPhraseEndBeat: input.lyricPhraseEndBeat,
     });
     releaseBeat = Math.max(fromBeat, sourceEnd.note_release_beat);
@@ -463,17 +485,41 @@ export function planTransition(input: TransitionInput): TransitionPlan {
         : releaseBarInfo.end_beat;
     reason = `等待当前释放后插入 ${bridgeBars} 小节钢琴间奏，再进入目标段落`;
   } else {
-    // Try fitting target pickup/entry in the current bar of releaseBeat
-    const candidate = releaseBar.startBeat + pickup;
+    // Try fitting target pickup/entry in the phrase's final bar (before advancing to next bar)
+    let effectiveReleaseBar = releaseBar;
+    let effectiveReleaseBarInfo = releaseBarInfo;
+    if (
+      pickup > EPS &&
+      releaseBeat > EPS &&
+      Math.abs(releaseBeat - releaseBar.startBeat) <= EPS
+    ) {
+      const prevBar = barAtBeat(timeline, Math.max(0, releaseBeat - 0.01));
+      const prevBarCandidate = prevBar.startBeat + pickup;
+      const hasMelodyPastCandidate = melody.some(
+        (note) =>
+          note.start_beat < releaseBeat - EPS &&
+          note.end_beat > prevBarCandidate + EPS,
+      );
+      const prevBarInfo = barInfo(timeline, prevBar.bar);
+      if (
+        !hasMelodyPastCandidate &&
+        fromBeat <= prevBarCandidate - minLead + EPS &&
+        prevBarCandidate < prevBarInfo.end_beat - EPS
+      ) {
+        effectiveReleaseBar = prevBar;
+        effectiveReleaseBarInfo = prevBarInfo;
+      }
+    }
+    const candidate = effectiveReleaseBar.startBeat + pickup;
     const fitsCurrentBar =
-      candidate >= releaseBeat - EPS &&
+      (effectiveReleaseBar.bar < releaseBar.bar || candidate >= releaseBeat - EPS) &&
       candidate - fromBeat >= (pickup > EPS ? minLead : 0) - EPS &&
-      candidate < releaseBarInfo.end_beat - EPS;
+      candidate < effectiveReleaseBarInfo.end_beat - EPS;
     if (fitsCurrentBar) {
       sourceStopBeat = candidate;
       reason =
         pickup > EPS
-          ? "当前小节余量充足，在同小节对应拍位接目标弱起"
+          ? "句尾末尾小节余量充足，在对应弱起拍位前衔接目标弱起"
           : "在当前可执行边界切入目标正拍";
     } else {
       sourceStopBeat = releaseBarInfo.end_beat + pickup;

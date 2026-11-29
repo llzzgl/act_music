@@ -83,6 +83,8 @@ class PhrasePlan:
     suggested_vd: int
     suggested_texture: str
     notes: tuple[str, ...] = ()
+    pickup_beats: float = 0.0
+    start_offset_beats: float = 0.0
 
     def __post_init__(self) -> None:
         if self.index < 1:

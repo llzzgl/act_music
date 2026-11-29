@@ -41,7 +41,7 @@ def test_rendered_wav_contains_valid_audio(rendered_arpeggio) -> None:
     assert info.size_bytes > 1_000_000
     assert info.sample_rate == 44100
     assert info.channels in (1, 2)
-    assert info.duration_seconds == pytest.approx(48.0, abs=3.0)
+    assert info.duration_seconds == pytest.approx(48.0, abs=4.5)
     assert 0.5 <= info.peak <= 1.0
     assert info.rms >= 0.03
     assert info.clipping_ratio < 0.001

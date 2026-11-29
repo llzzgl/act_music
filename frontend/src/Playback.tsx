@@ -105,6 +105,7 @@ export default function Playback({
   const [loaded, setLoaded] = useState(false);
   const [audioReady, setAudioReady] = useState(false);
   const [source, setSource] = useState<"wav" | "synth">(arrangement.wav_asset_id ? "wav" : "synth");
+  const [synthPreset, setSynthPreset] = useState<"warm" | "bright" | "epiano">("warm");
   const [loadError, setLoadError] = useState<string | null>(null);
   const [positionBeat, setPositionBeat] = useState(0);
 
@@ -389,17 +390,15 @@ export default function Playback({
           }
         }
       }
-      if (buffer.trim()) {
-        const endBar = lyrics[lyrics.length - 1].bar + introBars;
-        endBeats.push({
-          startBeat: barToBeat(startBar + introBars),
-          endBeat: barToBeat(endBar) + barBeats,
-        });
-      }
+      // Do not emit an unpunctuated catch-all to the very end of the song;
+      // fall back to arrangementPhrases / melody_rest / measure_end instead.
       const current = endBeats
         .filter((item) => fromBeat >= item.startBeat - 1e-6 && fromBeat <= item.endBeat + 1e-6)
-        .sort((a, b) => b.endBeat - a.endBeat)[0];
-      return current ? current.endBeat : null;
+        .sort((a, b) => a.endBeat - b.endBeat)[0];
+      if (!current) return null;
+      const maxHorizonBeats = Math.max(4, barBeats * 4);
+      if (current.endBeat - fromBeat > maxHorizonBeats) return null;
+      return current.endBeat;
     },
     [arrangement.score.melody_spans, barBeats, barToBeat, baseTimeline.bars, introBars, lyrics],
   );
@@ -605,13 +604,16 @@ export default function Playback({
   const scheduleSynthFrom = useCallback(
     (startBeat: number, onStarted?: () => void) => {
       stopScheduler();
+      const presetOpts =
+        synthPreset === "bright"
+          ? { harmonicity: 1.0, modulationIndex: 2.2, oscillator: { type: "triangle" as const }, envelope: { attack: 0.002, decay: 0.75, sustain: 0.06, release: 0.9 } }
+          : synthPreset === "epiano"
+            ? { harmonicity: 3.0, modulationIndex: 1.2, oscillator: { type: "sine" as const }, envelope: { attack: 0.005, decay: 1.1, sustain: 0.14, release: 1.2 } }
+            : { harmonicity: 1.0, modulationIndex: 0.9, oscillator: { type: "sine" as const }, envelope: { attack: 0.004, decay: 1.0, sustain: 0.1, release: 1.15 } };
       const synth = new Tone.PolySynth(Tone.FMSynth, {
-        harmonicity: 2.01,
-        modulationIndex: 1.6,
-        oscillator: { type: "sine" },
-        envelope: { attack: 0.002, decay: 0.85, sustain: 0.08, release: 1.0 },
+        ...presetOpts,
         modulation: { type: "sine" },
-        modulationEnvelope: { attack: 0.002, decay: 0.28, sustain: 0.03, release: 0.5 },
+        modulationEnvelope: { attack: 0.003, decay: 0.24, sustain: 0.02, release: 0.45 },
       }).toDestination();
       synth.volume.value = -12;
       synthRef.current = synth;
@@ -992,6 +994,22 @@ export default function Playback({
         >
           MIDI 合成（可变速）
         </button>
+        {source === "synth" && (
+          <label style={{ marginLeft: 8 }}>
+            合成音色
+            <select
+              value={synthPreset}
+              onChange={(event) => {
+                const next = event.target.value as "warm" | "bright" | "epiano";
+                setSynthPreset(next);
+              }}
+            >
+              <option value="warm">温暖钢琴</option>
+              <option value="bright">明亮钢琴</option>
+              <option value="epiano">柔和电钢</option>
+            </select>
+          </label>
+        )}
       </div>
       <div className="playback-bar">
         <button
@@ -1107,25 +1125,31 @@ export default function Playback({
         {playback.activeSegmentName && (
           <span>当前段落：{playback.activeSegmentName}</span>
         )}
-        {cue && (
-          <>
-            <span>
-              待接目标：<b>{cue.segment.name}</b>
-            </span>
-            <span>
-              {cue.segment.start_offset_beats > 0
-                ? `弱起 +${cue.segment.start_offset_beats} 拍`
-                : "正拍进入"}
-            </span>
-            <span>间奏：{BRIDGE_STATUS_LABEL[cue.bridgeStatus]}</span>
-            {cue.plan?.degraded_reason && (
-              <span className="muted">（{cue.plan.degraded_reason}）</span>
-            )}
-            <button className="link" onClick={() => controller.cancelCue()}>
-              取消待接段
-            </button>
-          </>
-        )}
+        {cue && (() => {
+          const cuePos = beatToBar(baseTimeline, Math.min(cue.atBeat, baseTimeline.total_beats));
+          return (
+            <>
+              <span>
+                待接目标：<b>{cue.segment.name}</b>
+              </span>
+              <span>
+                预计第 {cuePos.bar} 小节第 {(cuePos.beatInBar + 1).toFixed(1)} 拍切换（再点一次立即切换）
+              </span>
+              <span>
+                {cue.segment.start_offset_beats > 0
+                  ? `弱起 +${cue.segment.start_offset_beats} 拍`
+                  : "正拍进入"}
+              </span>
+              <span>间奏：{BRIDGE_STATUS_LABEL[cue.bridgeStatus]}</span>
+              {cue.plan?.degraded_reason && (
+                <span className="muted">（{cue.plan.degraded_reason}）</span>
+              )}
+              <button className="link" onClick={() => controller.cancelCue()}>
+                取消待接段
+              </button>
+            </>
+          );
+        })()}
         {playback.error && <span className="error-text">{playback.error}</span>}
       </div>
 

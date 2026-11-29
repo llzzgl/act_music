@@ -215,7 +215,7 @@ export class PlaybackController {
   }
 
   completeTransition(targetName?: string): void {
-    if (this.state.phase !== "transitioning" && this.state.state !== "entering_target") {
+    if (this.state.phase === "idle" || this.state.phase === "error") {
       return;
     }
     this.update({

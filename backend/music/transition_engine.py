@@ -216,7 +216,11 @@ def detect_source_phrase_end(
                 note_id, note_rel = _last_melody_note_before(
                     melody, phrase.end_beat + EPS, start_beat=phrase.start_beat
                 )
-                release = max(phrase.end_beat, note_rel) if note_rel > beat else phrase.end_beat
+                release = (
+                    note_rel
+                    if note_rel > beat + EPS
+                    else max(beat, note_rel) if note_rel > phrase.start_beat + EPS else phrase.end_beat
+                )
                 return SourcePhraseEnd(
                     phrase_id=f"plan-p{phrase.index}",
                     end_beat=release,
@@ -260,14 +264,18 @@ def detect_source_phrase_end(
                 degraded_reason=f"{degrade_prefix}已回退至旋律休止与长音结束检测",
             )
 
-    # 5. Current measure end fallback
+    # 5. Current measure end fallback (prefer actual melody release in bar)
     bar_pos = tl.bar_at_beat(beat)
+    note_id, bar_rel = _last_melody_note_before(
+        melody, bar_pos.end_beat + EPS, start_beat=bar_pos.start_beat
+    )
+    fallback_end = max(beat, bar_rel) if bar_rel > bar_pos.start_beat + EPS else bar_pos.end_beat
     return SourcePhraseEnd(
         phrase_id=f"measure-{bar_pos.bar}",
-        end_beat=bar_pos.end_beat,
-        last_melody_note_id=None,
-        note_release_beat=bar_pos.end_beat,
-        pedal_release_beat=_pedal_release_after(score, bar_pos.end_beat),
+        end_beat=fallback_end,
+        last_melody_note_id=note_id,
+        note_release_beat=fallback_end,
+        pedal_release_beat=_pedal_release_after(score, fallback_end),
         cadence_type="bar_end",
         confidence=0.5,
         source_priority="measure_end",
@@ -452,16 +460,34 @@ def plan_transition(
             f"{'弱起' if pickup > 0 else '正拍'}"
         )
     else:
-        # Direct segue: try current bar if pickup fits after release_beat + lead
-        candidate_entry = candidate_bar.start_beat + pickup
+        # Direct segue: try phrase's final bar if pickup fits without overlapping melody
+        effective_bar = candidate_bar
         if (
-            candidate_entry >= release_beat - EPS
+            pickup > EPS
+            and release_beat > EPS
+            and abs(release_beat - candidate_bar.start_beat) <= EPS
+        ):
+            prev_bar = tl.bar_at_beat(max(0.0, release_beat - 0.01))
+            prev_entry = prev_bar.start_beat + pickup
+            has_melody_past = any(
+                n.start_beat < release_beat - EPS and n.end_beat > prev_entry + EPS
+                for n in melody
+            )
+            if (
+                not has_melody_past
+                and from_beat <= prev_entry - min_lead_beats + EPS
+                and prev_entry < prev_bar.end_beat - EPS
+            ):
+                effective_bar = prev_bar
+        candidate_entry = effective_bar.start_beat + pickup
+        if (
+            (effective_bar.bar < candidate_bar.bar or candidate_entry >= release_beat - EPS)
             and candidate_entry - from_beat >= min_lead_beats - EPS
-            and candidate_entry < candidate_bar.end_beat - EPS
+            and candidate_entry < effective_bar.end_beat - EPS
         ):
             source_stop_beat = candidate_entry
             reason = (
-                "当前小节余量充足，在同小节对应拍位接目标弱起"
+                "句尾末尾小节余量充足，在对应弱起拍位前衔接目标弱起"
                 if pickup > 0
                 else "在当前边界自然接入目标正拍"
             )

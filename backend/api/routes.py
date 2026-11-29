@@ -33,7 +33,9 @@ from backend.api.schemas import (
     TransitionPlanOut,
     TransitionPlanRequest,
 )
+from backend.audio.audio_renderer import AudioRenderError, list_soundfonts, resolve_soundfont
 from backend.music.musicxml_export import MUSICXML_MEDIA_TYPE, export_musicxml
+from backend.music.phrase_analysis import analyze_bar_pickup
 from backend.services import chord_service, segment_service
 from backend.services.assets import save_original
 from backend.services.recognition_service import start_recognition
@@ -81,6 +83,28 @@ def _detail(store: Store, song: dict[str, Any]) -> SongDetail:
 @router.get("/health", response_model=HealthResponse)
 def health() -> HealthResponse:
     return HealthResponse(status="ok", schema_version=SCHEMA_VERSION)
+
+
+@router.get("/soundfonts")
+def get_soundfonts() -> list[dict[str, Any]]:
+    return list_soundfonts()
+
+
+@router.get("/songs/{song_id}/pickup")
+def get_bar_pickup(song_id: str, start_bar: int, store: StoreDep) -> dict[str, Any]:
+    if store.get_song(song_id) is None:
+        raise HTTPException(status_code=404, detail=f"song not found: {song_id}")
+    current = store.current_score(song_id)
+    if current is None:
+        raise HTTPException(status_code=404, detail="song has no confirmed score revision")
+    _revision, score = current
+    pickup_beats, start_offset_beats = analyze_bar_pickup(score, start_bar)
+    return {
+        "song_id": song_id,
+        "start_bar": start_bar,
+        "pickup_beats": pickup_beats,
+        "start_offset_beats": start_offset_beats,
+    }
 
 
 @router.post("/songs", response_model=SongOut, status_code=201)
@@ -453,6 +477,7 @@ def create_arrangement(
     song_id: str, payload: ArrangeRequest, store: StoreDep
 ) -> ArrangementOut:
     try:
+        sf_path = resolve_soundfont(payload.soundfont)
         out = chord_service.render_arrangement(
             store,
             song_id,
@@ -469,10 +494,11 @@ def create_arrangement(
             global_density=payload.global_density,
             interlude_bars=payload.interlude_bars,
             interlude_development=payload.interlude_development,
+            soundfont=sf_path,
             trim_tail=payload.trim_tail,
             render_audio=payload.render_audio,
         )
-    except (chord_service.ChordEditError, ValueError) as exc:
+    except (chord_service.ChordEditError, AudioRenderError, ValueError) as exc:
         raise _chord_error(exc) from exc
     return ArrangementOut(**out)
 

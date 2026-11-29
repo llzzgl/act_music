@@ -55,7 +55,7 @@ export default function App() {
   const [chords, setChords] = useState<api.ChordDoc | null>(null);
   const [chordBusy, setChordBusy] = useState(false);
   const [splitBeats, setSplitBeats] = useState<Record<number, string>>({});
-  const [pattern, setPattern] = useState("arpeggio");
+  const [pattern, setPattern] = useState("texture");
   const [emotion, setEmotion] = useState("neutral");
   const [tempo, setTempo] = useState("");
   const [introBars, setIntroBars] = useState(4);
@@ -63,7 +63,9 @@ export default function App() {
   const [bodyRepeats, setBodyRepeats] = useState(1);
   const [songSections, setSongSections] = useState(false);
   const [expressionOn, setExpressionOn] = useState(true);
-  const [melodyMode, setMelodyMode] = useState<"throughout" | "guide">("throughout");
+  const [melodyMode, setMelodyMode] = useState<"throughout" | "guide">("guide");
+  const [soundfonts, setSoundfonts] = useState<api.SoundfontInfo[]>([]);
+  const [soundfont, setSoundfont] = useState<string>("");
   const [motifSections, setMotifSections] = useState(false);
   const [globalDensity, setGlobalDensity] = useState(false);
   const [interludeBars, setInterludeBars] = useState(0);
@@ -89,6 +91,46 @@ export default function App() {
   const [kind, setKind] = useState<"staff" | "jianpu" | "auto">("auto");
   const isJianpu = run?.engine === "rule_based_jianpu";
   const emotionProfile = EMOTIONS.find((item) => item.value === emotion) ?? EMOTIONS[0];
+
+  useEffect(() => {
+    api
+      .getSoundfonts()
+      .then((items) => {
+        setSoundfonts(items);
+        const def = items.find((item) => item.is_default) ?? items[0];
+        if (def) setSoundfont((prev) => prev || def.id);
+      })
+      .catch(() => {
+        /* ignore soundfont list error */
+      });
+  }, []);
+
+  const detectStartBarOffset = useCallback(
+    (barNumber: number): string => {
+      if (!scoreDoc || !scoreDoc.measures.length) return "0";
+      const idx = Math.min(Math.max(1, Math.round(barNumber)), scoreDoc.measures.length) - 1;
+      const m = scoreDoc.measures[idx];
+      if (!m) return "0";
+      const barStart = m.start_beat;
+      const barEnd = barStart + m.duration;
+      const rhNotes = scoreDoc.notes.filter(
+        (n) => n.start_beat >= barStart - 1e-6 && n.start_beat < barEnd - 1e-6 && n.voice === 0,
+      );
+      const candidates = rhNotes.length
+        ? rhNotes
+        : scoreDoc.notes.filter(
+            (n) => n.start_beat >= barStart - 1e-6 && n.start_beat < barEnd - 1e-6,
+          );
+      if (!candidates.length) return "0";
+      const firstBeat = Math.min(...candidates.map((n) => n.start_beat));
+      const offset = Math.max(0, firstBeat - barStart);
+      if (offset > 1e-4 && offset < m.duration - 1e-4) {
+        return String(Number(offset.toFixed(2)));
+      }
+      return "0";
+    },
+    [scoreDoc],
+  );
 
   useEffect(() => {
     setBodyRepeats(isJianpu ? 2 : 1);
@@ -373,6 +415,7 @@ export default function App() {
         global_density: globalDensity,
         interlude_bars: interludeBars,
         interlude_development: interludeDevelopment,
+        soundfont: soundfont || null,
         trim_tail: trimTail,
         render_audio: true,
       });
@@ -920,6 +963,17 @@ export default function App() {
                   </select>
                 </label>
                 <label>
+                  钢琴音色
+                  <select value={soundfont} onChange={(event) => setSoundfont(event.target.value)}>
+                    {soundfonts.length === 0 && <option value="">默认音色</option>}
+                    {soundfonts.map((sf) => (
+                      <option key={sf.id} value={sf.id}>
+                        {sf.name}（{sf.size_mb} MB）
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
                   旋律
                   <select
                     value={melodyMode}
@@ -1095,6 +1149,9 @@ export default function App() {
                         >
                           P{phrase.index} · {phrase.start_bar}–{phrase.end_bar} ·{" "}
                           {phrase.cadence} · {(phrase.tension ?? 0).toFixed(2)}
+                          {(phrase.pickup_beats ?? 0) > 0
+                            ? ` · 弱起 ${phrase.pickup_beats} 拍`
+                            : ""}
                         </span>
                       ))}
                     </div>
@@ -1125,7 +1182,11 @@ export default function App() {
                       <button
                         className="link"
                         onClick={() =>
-                          setSegmentDraft({ ...segmentDraft, start_bar: String(item.bar) })
+                          setSegmentDraft({
+                            ...segmentDraft,
+                            start_bar: String(item.bar),
+                            start_offset_beats: detectStartBarOffset(item.bar),
+                          })
                         }
                       >
                         设为起点
@@ -1159,7 +1220,15 @@ export default function App() {
                   min={1}
                   max={scoreDoc.measures.length}
                   value={segmentDraft.start_bar}
-                  onChange={(event) => setSegmentDraft({ ...segmentDraft, start_bar: event.target.value })}
+                  onChange={(event) => {
+                    const barVal = event.target.value;
+                    const num = Number(barVal);
+                    setSegmentDraft({
+                      ...segmentDraft,
+                      start_bar: barVal,
+                      start_offset_beats: Number.isFinite(num) && num >= 1 ? detectStartBarOffset(num) : segmentDraft.start_offset_beats,
+                    });
+                  }}
                 />
               </label>
               <label>

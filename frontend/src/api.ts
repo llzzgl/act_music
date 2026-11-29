@@ -253,7 +253,28 @@ export interface GlobalPlan {
     density: number;
     cadence: string;
     tension: number;
+    pickup_beats?: number;
+    start_offset_beats?: number;
   }[];
+}
+
+export type SoundfontInfo = {
+  id: string;
+  name: string;
+  format: string;
+  size_mb: number;
+  is_default: boolean;
+};
+
+export async function getSoundfonts(): Promise<SoundfontInfo[]> {
+  return request<SoundfontInfo[]>("/soundfonts");
+}
+
+export async function getBarPickup(
+  songId: string,
+  startBar: number,
+): Promise<{ song_id: string; start_bar: number; pickup_beats: number; start_offset_beats: number }> {
+  return request(`/songs/${songId}/pickup?start_bar=${startBar}`);
 }
 
 export async function getChords(songId: string): Promise<ChordDoc> {
@@ -334,6 +355,7 @@ export async function createArrangement(
     global_density?: boolean;
     interlude_bars?: number;
     interlude_development?: "quote" | "sequence";
+    soundfont?: string | null;
     trim_tail?: boolean;
     render_audio: boolean;
   },

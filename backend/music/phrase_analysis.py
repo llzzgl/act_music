@@ -94,6 +94,7 @@ def build_arrangement_plan(
             for chord in phrase_chords
         )
         melody = _melody_notes(score, start_beat, end_beat)
+        pickup_beats, start_offset_beats = analyze_bar_pickup(score, start_bar)
         phrase = _build_phrase(
             index=index,
             start_bar=start_bar,
@@ -106,6 +107,8 @@ def build_arrangement_plan(
             total_phrases=max(1, (total_bars + phrase_bars - 1) // phrase_bars),
             bar_beats=score.bar_beats,
             tonic_pc=tonic_pc,
+            pickup_beats=pickup_beats,
+            start_offset_beats=start_offset_beats,
         )
         phrases.append(phrase)
         if phrase.cadence == "none":
@@ -335,6 +338,45 @@ def _non_chord_ratio(notes: Sequence[MusicNote], chords: Sequence[AnalyzedChord]
     return hits / len(notes)
 
 
+def analyze_bar_pickup(score: SongScore, start_bar: int) -> tuple[float, float]:
+    """Analyze pickup/anacrusis beats for a phrase or segment starting at ``start_bar``."""
+    if not score.measures:
+        return 0.0, 0.0
+    bar_idx = min(max(1, int(start_bar)), len(score.measures))
+    measure = score.measures[bar_idx - 1]
+    bar_start = float(measure.start_beat)
+    bar_dur = float(measure.duration)
+    bar_end = float(measure.end_beat)
+
+    melody = [
+        note
+        for note in score.all_notes
+        if note.start_beat >= bar_start - EPS and note.start_beat < bar_end - EPS and note.voice == 0
+    ]
+    if not melody:
+        melody = [
+            note
+            for note in score.all_notes
+            if note.start_beat >= bar_start - EPS and note.start_beat < bar_end - EPS
+        ]
+
+    start_offset = 0.0
+    if melody:
+        first_beat = min(note.start_beat for note in melody)
+        offset = max(0.0, first_beat - bar_start)
+        if offset > EPS and offset < bar_dur - EPS:
+            start_offset = round(offset, 4)
+
+    is_incomplete_bar = getattr(measure, "is_pickup", False) or bar_dur < score.bar_beats - EPS
+    if is_incomplete_bar:
+        pickup_beats = round(max(0.0, bar_dur - start_offset), 4)
+    elif start_offset > EPS:
+        pickup_beats = round(max(0.0, bar_dur - start_offset), 4)
+    else:
+        pickup_beats = 0.0
+    return pickup_beats, start_offset
+
+
 # -------------------------------------------------------------------- phrase
 def _build_phrase(
     *,
@@ -349,6 +391,8 @@ def _build_phrase(
     total_phrases: int,
     bar_beats: float,
     tonic_pc: int,
+    pickup_beats: float = 0.0,
+    start_offset_beats: float = 0.0,
 ) -> PhrasePlan:
     cadence = _cadence(chords, melody, tonic_pc)
     tension = _phrase_tension(chords, melody, end_beat - start_beat)
@@ -390,6 +434,8 @@ def _build_phrase(
         suggested_vd=vd,
         suggested_texture=texture,
         notes=tuple(notes),
+        pickup_beats=round(pickup_beats, 4),
+        start_offset_beats=round(start_offset_beats, 4),
     )
 
 

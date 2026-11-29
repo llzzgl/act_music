@@ -37,7 +37,7 @@ from backend.music.motif import (
     select_interlude_phrase,
     sequence_interval,
 )
-from backend.music.phrase_analysis import build_arrangement_plan
+from backend.music.phrase_analysis import analyze_bar_pickup, build_arrangement_plan
 from backend.music.theory import CHORD_INTERVALS, midi_pitch, parse_key_name
 from backend.music.timeline import BarPosition
 
@@ -348,6 +348,104 @@ def _guide_bars(
     return tuple(sorted(bars))
 
 
+def _guide_windows(
+    parsed: SongScore,
+    plan: ArrangementPlan,
+    *,
+    body_bars: int,
+    segments: Sequence[dict[str, object]],
+    bar_beats: float,
+    source_windows: Sequence[BarPosition] | None = None,
+) -> tuple[tuple[float, float], ...]:
+    """Beat windows ``(start_beat, end_beat)`` anchored at each true phrase/segment head.
+
+    Unlike bar-level filtering, this aligns the guide melody directly to each
+    segment/phrase entry beat (including pickups / ``start_offset_beats``) and
+    never leaks the previous phrase's ending notes in a pickup bar.
+    """
+    total_beats = parsed.total_beats
+    windows: list[tuple[float, float]] = []
+
+    def _bar_start(bar_num: int) -> tuple[float, float]:
+        idx = max(1, min(body_bars, int(bar_num))) - 1
+        if source_windows is not None and idx < len(source_windows):
+            return float(source_windows[idx].start_beat), float(source_windows[idx].duration)
+        return float(idx * bar_beats), float(bar_beats)
+
+    # 1. Explicit phrase openings from lyrics / phrase_boundaries / melody rests
+    phrase_starts: list[float] = []
+    for marker in (parsed.metadata.get("phrase_boundaries") or ()):
+        if isinstance(marker, dict) and "start_beat" in marker:
+            try:
+                phrase_starts.append(max(0.0, float(marker["start_beat"])))
+            except (TypeError, ValueError):
+                pass
+
+    if not phrase_starts:
+        lyrics = parsed.metadata.get("lyrics") or ()
+        if isinstance(lyrics, list) and lyrics:
+            expect_new = True
+            for line in lyrics:
+                if not isinstance(line, dict):
+                    continue
+                try:
+                    bar_num = int(line.get("bar", 0))
+                except (TypeError, ValueError):
+                    continue
+                if expect_new and 1 <= bar_num <= body_bars:
+                    b_start, _ = _bar_start(bar_num)
+                    _pk, offset = analyze_bar_pickup(parsed, bar_num)
+                    phrase_starts.append(b_start + offset)
+                    expect_new = False
+                text = str(line.get("text", ""))
+                if any(ch in text for ch in ("，", ",", "。", ".", "！", "!", "？", "?", "；", ";")):
+                    expect_new = True
+
+    if not phrase_starts:
+        for phrase in plan.phrases:
+            b_start, _ = _bar_start(phrase.start_bar)
+            phrase_starts.append(b_start + float(getattr(phrase, "start_offset_beats", 0.0) or 0.0))
+
+    for entry in phrase_starts:
+        w_start = max(0.0, entry)
+        w_end = min(total_beats, w_start + bar_beats)
+        if w_end > w_start + EPS:
+            windows.append((w_start, w_end))
+
+    # 2. User-annotated segment heads (respecting start_offset_beats / auto pickup)
+    for segment in segments:
+        try:
+            start_bar = int(segment.get("start_bar", 0))  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            continue
+        if start_bar <= 0:
+            continue
+        b_start, b_dur = _bar_start(start_bar)
+        try:
+            offset = float(segment.get("start_offset_beats", 0.0) or 0.0)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            offset = 0.0
+        if offset <= EPS:
+            _pk, offset = analyze_bar_pickup(parsed, start_bar)
+        entry = b_start + max(0.0, min(offset, max(0.0, b_dur - 0.05)))
+        w_end = min(total_beats, entry + bar_beats)
+        if w_end > entry + EPS:
+            windows.append((entry, w_end))
+
+    # Merge overlapping guide windows
+    if not windows:
+        return ()
+    windows.sort()
+    merged: list[tuple[float, float]] = [windows[0]]
+    for ws, we in windows[1:]:
+        ps, pe = merged[-1]
+        if ws <= pe + EPS:
+            merged[-1] = (ps, max(pe, we))
+        else:
+            merged.append((ws, we))
+    return tuple(merged)
+
+
 def _melody_notes(
     parsed: SongScore,
     plan: ArrangementPlan,
@@ -359,6 +457,7 @@ def _melody_notes(
     bar_beats: float,
     melody_mode: str,
     guide_bars: Sequence[int],
+    guide_windows: Sequence[tuple[float, float]] = (),
     source_windows: Sequence[BarPosition] | None = None,
 ) -> tuple[list[MusicNote], int]:
     melody: list[MusicNote] = []
@@ -380,34 +479,43 @@ def _melody_notes(
             else:
                 body_bar = int(note_start // bar_beats) + 1
             body_bar = max(1, min(body_bars, body_bar))
-            if melody_mode == "guide" and body_bar not in selected_bars:
-                # A long note may begin in the previous bar and still sound at
-                # the guide bar.  Keep its remaining part so a segment that
-                # starts on a tie does not begin with silence.
-                first_bar = body_bar
-                if source_windows is not None:
-                    last_bar = next(
-                        (i + 1 for i, bar in enumerate(source_windows)
-                         if bar.start_beat - 1e-9 <= note_end - 1e-9 < bar.end_beat),
-                        body_bars,
+            if melody_mode == "guide":
+                if guide_windows:
+                    hit = next(
+                        ((gs, ge) for gs, ge in guide_windows
+                         if note_end > gs + EPS and note_start < ge - EPS),
+                        None,
                     )
-                else:
-                    last_bar = int((note_end - 1e-9) // bar_beats) + 1
-                last_bar = max(first_bar, min(body_bars, last_bar))
-                overlap = next(
-                    (bar for bar in range(first_bar, last_bar + 1) if bar in selected_bars),
-                    None,
-                )
-                if overlap is None:
-                    continue
-                if source_windows is not None:
-                    bar = source_windows[overlap - 1]
-                    note_start = bar.start_beat
-                    note_end = max(note_end, bar.end_beat)
-                else:
-                    note_start = (overlap - 1) * bar_beats
-                    note_end = max(note_end, note_start + 0.01)
-                body_bar = overlap
+                    if hit is None:
+                        continue
+                    gs, _ge = hit
+                    if note_start < gs - EPS:
+                        note_start = gs
+                elif body_bar not in selected_bars:
+                    first_bar = body_bar
+                    if source_windows is not None:
+                        last_bar = next(
+                            (i + 1 for i, bar in enumerate(source_windows)
+                             if bar.start_beat - 1e-9 <= note_end - 1e-9 < bar.end_beat),
+                            body_bars,
+                        )
+                    else:
+                        last_bar = int((note_end - 1e-9) // bar_beats) + 1
+                    last_bar = max(first_bar, min(body_bars, last_bar))
+                    overlap = next(
+                        (bar for bar in range(first_bar, last_bar + 1) if bar in selected_bars),
+                        None,
+                    )
+                    if overlap is None:
+                        continue
+                    if source_windows is not None:
+                        bar = source_windows[overlap - 1]
+                        note_start = bar.start_beat
+                        note_end = max(note_end, bar.end_beat)
+                    else:
+                        note_start = (overlap - 1) * bar_beats
+                        note_end = max(note_end, note_start + 0.01)
+                    body_bar = overlap
             phrase_expression = expression.at_beat(note_start) if expression else None
             dynamic = phrase_expression.dynamic if phrase_expression else 0.62
             phase = note_start % bar_beats
@@ -609,6 +717,19 @@ def arrange_texture(
         else None
     )
     guide_bars = _guide_bars(plan, body_bars=body_bars, segments=segments) if melody_mode == "guide" else ()
+    source_windows = parsed.timeline().bars
+    guide_windows = (
+        _guide_windows(
+            parsed,
+            plan,
+            body_bars=body_bars,
+            segments=segments,
+            bar_beats=bar_beats,
+            source_windows=source_windows,
+        )
+        if melody_mode == "guide"
+        else ()
+    )
     repeated_body_bars = body_bars * body_repeats
     if bar_windows is None:
         total_windows = intro_bars + repeated_body_bars + int(interlude_bars) + outro_bars
@@ -621,7 +742,6 @@ def arrange_texture(
     outro_start = windows[intro_bars + repeated_body_bars + int(interlude_bars) - 1][1] if interlude_bars else body_end
     total_end = windows[-1][1]
 
-    source_windows = parsed.timeline().bars
     melody, legato_notes = _melody_notes(
         parsed,
         plan,
@@ -632,6 +752,7 @@ def arrange_texture(
         bar_beats=bar_beats,
         melody_mode=melody_mode,
         guide_bars=guide_bars,
+        guide_windows=guide_windows,
         source_windows=source_windows,
     )
 

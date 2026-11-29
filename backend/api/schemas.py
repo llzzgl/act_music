@@ -177,19 +177,20 @@ class ChordSplitRequest(BaseModel):
 
 
 class ArrangeRequest(BaseModel):
-    pattern: str = "arpeggio"
+    pattern: str = "texture"
     tempo: float | None = Field(default=None, gt=0, le=300)
     intro_bars: int = Field(default=4, ge=0, le=16)
     outro_bars: int = Field(default=4, ge=0, le=16)
     body_repeats: int = Field(default=1, ge=1, le=8)
     song_sections: bool = False
     expression: bool = True
-    melody_mode: Literal["throughout", "guide"] = "throughout"
+    melody_mode: Literal["throughout", "guide"] = "guide"
     emotion: Literal["neutral", "passionate", "solemn", "reverent", "joyful"] = "neutral"
     motif_sections: bool = False
     global_density: bool = False
     interlude_bars: int = 0
     interlude_development: Literal["quote", "sequence"] = "quote"
+    soundfont: str | None = Field(default=None, max_length=120)
     trim_tail: bool = False
     render_audio: bool = True
 

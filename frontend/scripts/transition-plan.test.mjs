@@ -101,4 +101,16 @@ plan = planTransition({
 assert.equal(plan.target_entry.time_signature, "4/4");
 assert.equal(plan.atBeat, 7 + 1); // bar 2 ends at 7, so next bar + 1 = 8
 
+// 9. 3-beat pickup in phrase_end: switch after beat 3 of phrase's final bar (bar 2 beat 3 -> beat 7), NOT counting 3 beats into bar 3!
+plan = planTransition({
+  ...base,
+  strategy: "phrase_end",
+  fromBeat: 4.5,
+  targetBeat: 11, // bar 3 + 3 beats
+  targetOffsetBeats: 3,
+  arrangementPhrases: [{ start_bar: 1, end_bar: 2, cadence: "PAC" }],
+  melodySpans: [{ pitch: 67, start_beat: 4, end_beat: 6.5 }],
+});
+assert.equal(plan.atBeat, 7);
+
 console.log("transition plan checks passed");

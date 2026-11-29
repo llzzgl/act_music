@@ -148,6 +148,67 @@ def find_soundfont(explicit: str | Path | None = None) -> Path:
     )
 
 
+def _friendly_soundfont_name(filename: str) -> str:
+    lower = filename.lower()
+    if "salamander" in lower:
+        return "Salamander C5 三角钢琴 (开源高品质)"
+    if "ydp" in lower:
+        return "YDP Yamaha 三角钢琴 (开源立体声)"
+    if "upright" in lower:
+        return "Upright KW 立式钢琴 (开源立体声)"
+    if "fluidr3mono" in lower:
+        return "FluidR3 Mono 标准音色 (轻量)"
+    return filename
+
+
+def list_soundfonts() -> list[dict[str, object]]:
+    """Return available SoundFont files under assets/soundfonts (and SOUNDFONT_PATH)."""
+    assets = PROJECT_ROOT / "assets" / "soundfonts"
+    files: list[Path] = []
+    if assets.is_dir():
+        for pattern in ("*.sf2", "*.sf3"):
+            files.extend(sorted(assets.glob(pattern)))
+    env_value = os.environ.get("SOUNDFONT_PATH")
+    if env_value:
+        env_path = Path(env_value)
+        if env_path.is_file() and env_path.stat().st_size > 0:
+            files.append(env_path)
+    unique_files = [p for p in _unique(files) if p.is_file() and p.stat().st_size > 0]
+    default_path: Path | None = None
+    try:
+        default_path = find_soundfont()
+    except AudioRenderError:
+        default_path = None
+    return [
+        {
+            "id": path.name,
+            "name": _friendly_soundfont_name(path.name),
+            "format": path.suffix.lstrip(".").lower(),
+            "size_mb": round(path.stat().st_size / (1024 * 1024), 1),
+            "is_default": default_path is not None and path.resolve() == default_path.resolve(),
+        }
+        for path in unique_files
+    ]
+
+
+def resolve_soundfont(soundfont_id: str | None) -> Path | None:
+    """Safely resolve a SoundFont filename from assets/soundfonts or SOUNDFONT_PATH."""
+    if not soundfont_id:
+        return None
+    name = Path(soundfont_id).name
+    if name != soundfont_id or name in ("", ".", ".."):
+        raise AudioRenderError(f"invalid soundfont identifier: {soundfont_id!r}")
+    candidate = PROJECT_ROOT / "assets" / "soundfonts" / name
+    if candidate.is_file() and candidate.stat().st_size > 0:
+        return candidate
+    env_value = os.environ.get("SOUNDFONT_PATH")
+    if env_value:
+        env_path = Path(env_value)
+        if env_path.name == name and env_path.is_file():
+            return env_path
+    raise AudioRenderError(f"soundfont not found: {soundfont_id}")
+
+
 def inspect_wav(path: str | Path) -> WavInfo:
     """Measure a WAV file and reject files that cannot be played."""
     wav_path = Path(path)
