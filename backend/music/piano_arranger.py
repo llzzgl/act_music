@@ -64,14 +64,22 @@ def _block(
     half = bar / 2.0
     notes: list[MusicNote] = []
 
-    offsets = (0.0, half) if density >= 1.05 else (0.0,)
+    if density >= 2.2:
+        offsets = tuple(bar * index / 4.0 for index in range(4))
+        slot = bar / 4.0
+    elif density >= 1.05:
+        offsets = (0.0, half)
+        slot = half
+    else:
+        offsets = (0.0,)
+        slot = bar
     for offset in offsets:
         for pitch in chord_pitches(chord.root_pc, chord.quality, config.right_hand_octave):
             notes.append(
                 MusicNote(
                     pitch=pitch,
                     start_beat=chord.start_beat + offset,
-                    duration=(half if density >= 1.05 else bar) * _ARTICULATION,
+                    duration=slot * _ARTICULATION,
                     velocity=_rh_velocity(config, scale),
                     voice=VOICE_RIGHT,
                 )
@@ -93,7 +101,7 @@ def _arpeggio(
     chord: Chord, config: ArrangementConfig, scale: float, density: float = 1.0
 ) -> list[MusicNote]:
     bar = chord.duration
-    count = 8 if density >= 1.35 else 4
+    count = 16 if density >= 2.2 else (8 if density >= 1.35 else 4)
     slot = bar / count
     root = chord_pitches(chord.root_pc, chord.quality, config.right_hand_octave)[0]
     # Root, third, fifth, octave —the classic one-octave broken chord.
@@ -151,7 +159,12 @@ def _bass_chord(
             )
         )
 
-    for offset in (quarter, 3 * quarter):
+    offsets = (
+        (0.0, quarter, quarter * 2.0, quarter * 3.0)
+        if density >= 2.2
+        else (quarter, 3 * quarter)
+    )
+    for offset in offsets:
         for pitch in chord_pitches(chord.root_pc, chord.quality, config.right_hand_octave):
             notes.append(
                 MusicNote(

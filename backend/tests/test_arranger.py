@@ -143,3 +143,12 @@ def test_unsupported_pattern_is_rejected() -> None:
 def test_unsupported_quality_is_rejected() -> None:
     with pytest.raises(ValueError):
         Chord(symbol="Cmin7b5", root_pc=0, quality="min7b5", start_beat=0.0, duration=4.0)
+
+
+@pytest.mark.parametrize("pattern", PATTERNS)
+def test_high_density_expands_the_pattern(pattern: str) -> None:
+    full = arrange_chord(C_MAJOR, config(pattern))
+    dense = arrange_chord(C_MAJOR, config(pattern), density=2.5)
+
+    assert len(dense) > len(full)
+    assert_no_overlap(dense)

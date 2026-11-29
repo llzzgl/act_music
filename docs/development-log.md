@@ -941,4 +941,5 @@ RMS 0.0970；45 秒处的前一音从 44.625 s 持续到 47.25 s，不再在 45.
 
 - 基础 `block`/`arpeggio` 新增 `global_density`，按 GlobalSection 密度减少音型。
 - API/CLI/UI 接入；默认关闭；texture 忽略。
-- 测试 326 collected / 325 passed + 1 skipped。
+- 高密度段扩展：arpeggio 16 分、block 四次、bass_chord 每拍；新增三种 pattern 测试。
+- 测试 329 collected / 328 passed + 1 skipped。

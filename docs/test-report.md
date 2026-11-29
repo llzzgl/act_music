@@ -1131,4 +1131,4 @@ python tools/check.py --render
 ## M6.18 全局密度伴奏
 
 - 新增 `test_global_density_thins_low_density_accompaniment`：开启后音符数减少且 validate 通过。
-- 全量 326 collected / 325 passed + 1 skipped。
+- 全量 329 collected / 328 passed + 1 skipped；新增 `test_high_density_expands_the_pattern`（三种 pattern）。
