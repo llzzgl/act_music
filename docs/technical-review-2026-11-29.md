@@ -530,4 +530,5 @@
 - 已补：块状双和弦在服务层输出两个 ChordEvent（`split_two_chord_bars=True`）。未完成：琶音/切分型双和弦检测；低音还未按声部过滤。
 - 已补：song-section 尾奏按调式结尾（小调 `Am`，不再强制大三）；CC64 不再同拍 off/on。
 - 已补：有左手声部时低音优先取 `voice=1`，不再让右手高音决定转位。
+- 已补：基础 pattern 也写 CC64 踏板（expression 开关控制）。
 - P1 智能编曲第一步：新增 `GlobalArrangementPlan`（成品坐标 section/phrase），基础 pattern 接入全局力度弧线；motif 前奏/间奏/尾奏、基础 pattern 的密度/声部协调仍未完成。

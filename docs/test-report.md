@@ -1183,3 +1183,8 @@ python tools/check.py --render
 
 - 前端 `npm run build` 通过；后端 338 collected / 337 passed + 1 skipped。
 - 计划面板为纯展示，旧伴奏缺少 `global_plan` 时自动隐藏。
+
+## M6.30 基础 pattern 踏板
+
+- 新增 `test_basic_pattern_expression_writes_pedal_too`：block 有 CC64，关闭 expression 后为空。
+- 全量 339 collected / 338 passed + 1 skipped。

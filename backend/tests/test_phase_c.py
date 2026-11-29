@@ -76,6 +76,17 @@ def test_texture_expression_writes_sustain_pedal_to_left_track(tmp_path: Path) -
     assert any(item["controller"] == 64 for item in report["control_changes"])
 
 
+def test_basic_pattern_expression_writes_pedal_too() -> None:
+    score = build_score_from_musicxml(parsed_score(), pattern="block")
+    left = score.tracks[1]
+    assert left.control_changes
+    assert all(change.controller == 64 for change in left.control_changes)
+    silent = build_score_from_musicxml(
+        parsed_score(), pattern="block", expression=False
+    )
+    assert silent.tracks[1].control_changes == ()
+
+
 def test_texture_without_expression_has_no_cc() -> None:
     score = build_score_from_musicxml(
         parsed_score(), pattern="texture", expression=False

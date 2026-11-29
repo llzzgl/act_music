@@ -50,7 +50,11 @@ from backend.music.midi_generator import write_midi
 from backend.music.phrase_analysis import build_arrangement_plan
 from backend.music.piano_arranger import arrange_progression, split_by_hand
 from backend.music.section_generator import build_intro, build_outro
-from backend.music.texture_arranger import TEXTURE_PATTERN, arrange_texture
+from backend.music.texture_arranger import (
+    TEXTURE_PATTERN,
+    _pedal_events,
+    arrange_texture,
+)
 from backend.music.theory import (
     chord_symbol,
     key_fifths,
@@ -798,7 +802,15 @@ def build_score_from_analysis(
             Hand.LEFT,
             arrangement.program,
             by_hand[Hand.LEFT],
-            texture.pedal_events if texture is not None else (),
+            (
+                texture.pedal_events
+                if texture is not None
+                else (
+                    _pedal_events(chords, all_bars[-1].end_beat)
+                    if expression
+                    else ()
+                )
+            ),
         ),
     )
 

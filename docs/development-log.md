@@ -1002,3 +1002,8 @@ RMS 0.0970；45 秒处的前一音从 44.625 s 持续到 47.25 s，不再在 45.
 
 - 工作台展示全局编曲计划的段落/小节/密度/织体，类型定义与 CSS 同步。
 - 全量 338 collected / 337 passed + 1 skipped；前端 build 通过。
+
+## M6.30 基础 pattern 踏板
+
+- 基础伴奏型共享 CC64 踏板事件；关闭 expression 时不写 CC。
+- 测试 339 collected / 338 passed + 1 skipped。
