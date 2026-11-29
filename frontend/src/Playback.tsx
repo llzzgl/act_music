@@ -1,10 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { SyntheticEvent } from "react";
 import { Midi } from "@tonejs/midi";
 import * as Tone from "tone";
-import type { Arrangement, PlaybackSegment } from "./api";
-import { PlaybackController } from "./playbackController";
-import { planTransition, type TransitionRequestedStrategy } from "./transitionPlan";
+import { createTransitionPlan, type Arrangement, type PlaybackSegment } from "./api";
+import {
+  PlaybackController,
+  type BridgeNotePayload,
+  type PlaybackState,
+  type SegueCue,
+} from "./playbackController";
+import {
+  planTransition,
+  type BridgeLengthChoice,
+  type TrackNoteEvent,
+  type TransitionStrategy,
+} from "./transitionPlan";
 import {
   barToBeat as timelineBarToBeat,
   beatToBar,
@@ -14,13 +23,6 @@ import {
   timelineFromPayload,
   type Timeline,
 } from "./timeline";
-
-type NoteEvent = {
-  midi: number;
-  beat: number;
-  beats: number;
-  velocity: number;
-};
 
 type LyricLine = { bar: number; text: string; confidence?: number; line?: number };
 
@@ -42,6 +44,30 @@ const SECTION_TEXT: Record<string, string> = {
   song: "整首",
 };
 
+const STATE_LABEL: Record<PlaybackState, string> = {
+  sequential: "顺序播放",
+  request_pending: "待处理请求",
+  planning: "规划接段中",
+  preparing_bridge: "准备间奏中",
+  waiting_source_end: "等待当前尾句结束",
+  playing_bridge: "播放钢琴间奏",
+  entering_target: "进入目标段落",
+  playing_target: "目标段落播放中",
+  completed: "播放完成",
+  cancelled: "已取消接段",
+  failed: "接段失败",
+};
+
+const BRIDGE_STATUS_LABEL = {
+  none: "直接衔接（无间奏）",
+  preparing: "正在生成/预缓冲间奏…",
+  ready: "间奏已预缓冲就绪",
+  fallback: "间奏降级为安全直连",
+  failed: "间奏加载失败",
+} as const;
+
+const MICRO_FADE_SEC = 0.015; // 15ms anti-click fade only; zero 350ms content overlap
+
 export default function Playback({
   arrangement,
   barBeats,
@@ -52,15 +78,19 @@ export default function Playback({
   segments = [],
   lyrics = [],
 }: Props) {
-  const timeline = useMemo(
-    () =>
-      timelineFromPayload(timelineProp, {
-        totalBars,
-        barBeats,
-        bpm: arrangement.tempo || 100,
-      }),
-    [timelineProp, totalBars, barBeats, arrangement.tempo],
-  );
+  const [midiTempoMap, setMidiTempoMap] = useState<{ beat: number; bpm: number }[]>([]);
+  const baseTimeline = useMemo(() => {
+    const tl = timelineFromPayload(timelineProp, {
+      totalBars,
+      barBeats,
+      bpm: arrangement.tempo || 100,
+    });
+    if (!timelineProp && midiTempoMap.length > 0) {
+      return { ...tl, tempo_map: midiTempoMap };
+    }
+    return tl;
+  }, [timelineProp, totalBars, barBeats, arrangement.tempo, midiTempoMap]);
+
   const controllerRef = useRef<PlaybackController | null>(null);
   if (controllerRef.current === null) controllerRef.current = new PlaybackController();
   const controller = controllerRef.current;
@@ -69,52 +99,135 @@ export default function Playback({
     controller.getSnapshot,
     controller.getSnapshot,
   );
+
   const playing = playback.phase === "playing" || playback.phase === "transitioning";
-  const transitioning = playback.phase === "transitioning";
   const [bpm, setBpm] = useState(arrangement.tempo || 100);
   const [loaded, setLoaded] = useState(false);
   const [audioReady, setAudioReady] = useState(false);
   const [source, setSource] = useState<"wav" | "synth">(arrangement.wav_asset_id ? "wav" : "synth");
   const [loadError, setLoadError] = useState<string | null>(null);
   const [positionBeat, setPositionBeat] = useState(0);
-  const [transitionMode, setTransitionMode] = useState<TransitionRequestedStrategy>("auto");
+
+  // User transition controls (Section 11)
+  const [segueTiming, setSegueTiming] = useState<TransitionStrategy>("phrase_end");
+  const [bridgeMode, setBridgeMode] = useState<"direct" | "bridge">("direct");
+  const [bridgeLength, setBridgeLength] = useState<Exclude<BridgeLengthChoice, "direct">>("auto");
+  const effectiveBridgeChoice: BridgeLengthChoice =
+    bridgeMode === "direct" ? "direct" : bridgeLength;
+
   const [loopEnabled, setLoopEnabled] = useState(false);
   const [loopStartBar, setLoopStartBar] = useState(1);
   const [loopEndBar, setLoopEndBar] = useState(Math.max(1, totalBars));
   const [jumpBar, setJumpBar] = useState("1");
   const [nextSegmentId, setNextSegmentId] = useState("");
-  const [lyricSegue, setLyricSegue] = useState(true);
+
   const secondsTimeline = useMemo(
     () =>
       source === "wav"
-        ? timeline
-        : scaleTimeline(timeline, bpm / Math.max(1, arrangement.tempo || 100)),
-    [source, timeline, bpm, arrangement.tempo],
+        ? baseTimeline
+        : scaleTimeline(baseTimeline, bpm / Math.max(1, arrangement.tempo || 100)),
+    [source, baseTimeline, bpm, arrangement.tempo],
   );
 
-  const notesRef = useRef<NoteEvent[]>([]);
+  const notesRef = useRef<TrackNoteEvent[]>([]);
   const synthRef = useRef<Tone.PolySynth | null>(null);
-  const audioARef = useRef<HTMLAudioElement | null>(null);
-  const audioBRef = useRef<HTMLAudioElement | null>(null);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const fadeRef = useRef<number | null>(null);
-  const fadePairRef = useRef<{ current: HTMLAudioElement; spare: HTMLAudioElement } | null>(null);
-  const fadeTokenRef = useRef(0);
+  const bridgeSynthRef = useRef<Tone.PolySynth | null>(null);
+
+  // Web Audio API refs for glitch-free, zero-350ms-overlap WAV & bridge playback
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const wavBufferRef = useRef<AudioBuffer | null>(null);
+  const wavSourceRef = useRef<AudioBufferSourceNode | null>(null);
+  const wavGainRef = useRef<GainNode | null>(null);
+  const bridgeSourceRef = useRef<AudioBufferSourceNode | null>(null);
+  const bridgeGainRef = useRef<GainNode | null>(null);
+  const wavCtxStartRef = useRef(0);
+  const wavOffsetSecRef = useRef(0);
+
   const audioStartRef = useRef(0);
   const baseBeatRef = useRef(0);
   const endBeatRef = useRef(0);
   const frameRef = useRef<number | null>(null);
+  const bridgeTimerRef = useRef<number | null>(null);
   const loopRef = useRef({ enabled: loopEnabled, startBar: loopStartBar, endBar: loopEndBar });
-  const lyricSegueRef = useRef(true);
+  const sourceRef = useRef(source);
+  const playingRef = useRef(playing);
 
   useEffect(() => {
-    lyricSegueRef.current = lyricSegue;
-  }, [lyricSegue]);
+    sourceRef.current = source;
+  }, [source]);
+
+  useEffect(() => {
+    playingRef.current = playing;
+  }, [playing]);
 
   useEffect(() => {
     loopRef.current = { enabled: loopEnabled, startBar: loopStartBar, endBar: loopEndBar };
   }, [loopEnabled, loopStartBar, loopEndBar]);
 
+  const ensureAudioContext = useCallback(async () => {
+    if (audioCtxRef.current === null) {
+      const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      audioCtxRef.current = new Ctx();
+    }
+    if (audioCtxRef.current.state === "suspended") {
+      await audioCtxRef.current.resume();
+    }
+    return audioCtxRef.current;
+  }, []);
+
+  const stopWebAudioNodes = useCallback((fadeSec = MICRO_FADE_SEC) => {
+    const ctx = audioCtxRef.current;
+    const stopNode = (
+      nodeRef: { current: AudioBufferSourceNode | null },
+      gainRef: { current: GainNode | null },
+    ) => {
+      const node = nodeRef.current;
+      const gain = gainRef.current;
+      nodeRef.current = null;
+      gainRef.current = null;
+      if (!node) return;
+      try {
+        if (ctx && gain && fadeSec > 0) {
+          const now = ctx.currentTime;
+          gain.gain.cancelScheduledValues(now);
+          gain.gain.setValueAtTime(gain.gain.value, now);
+          gain.gain.linearRampToValueAtTime(0, now + fadeSec);
+          node.stop(now + fadeSec + 0.005);
+        } else {
+          node.stop();
+        }
+      } catch {
+        /* node already stopped */
+      }
+    };
+    stopNode(wavSourceRef, wavGainRef);
+    stopNode(bridgeSourceRef, bridgeGainRef);
+    if (bridgeTimerRef.current !== null) {
+      window.clearTimeout(bridgeTimerRef.current);
+      bridgeTimerRef.current = null;
+    }
+  }, []);
+
+  const stopScheduler = useCallback(() => {
+    if (frameRef.current !== null) {
+      cancelAnimationFrame(frameRef.current);
+      frameRef.current = null;
+    }
+    const synth = synthRef.current;
+    synthRef.current = null;
+    if (synth) {
+      synth.releaseAll();
+      synth.dispose();
+    }
+    const bSynth = bridgeSynthRef.current;
+    bridgeSynthRef.current = null;
+    if (bSynth) {
+      bSynth.releaseAll();
+      bSynth.dispose();
+    }
+  }, []);
+
+  // Reset on arrangement change
   useEffect(() => {
     setBpm(arrangement.tempo || 100);
     setLoopEndBar(Math.max(1, totalBars));
@@ -124,25 +237,13 @@ export default function Playback({
     setSource(arrangement.wav_asset_id ? "wav" : "synth");
     setAudioReady(false);
     setNextSegmentId("");
+    wavBufferRef.current = null;
+    stopWebAudioNodes(0);
+    stopScheduler();
     controller.reset();
-    const audioA = audioARef.current;
-    const audioB = audioBRef.current;
-    for (const audio of [audioA, audioB]) {
-      if (!audio) continue;
-      audio.pause();
-      audio.currentTime = 0;
-      audio.volume = 1;
-    }
-    audioRef.current = audioA;
-    if (audioB) audioB.volume = 0;
-    fadeTokenRef.current += 1;
-    if (fadeRef.current !== null) {
-      cancelAnimationFrame(fadeRef.current);
-      fadeRef.current = null;
-    }
-    fadePairRef.current = null;
-  }, [arrangement.id, arrangement.tempo, arrangement.wav_asset_id, totalBars]);
+  }, [arrangement.id, arrangement.tempo, arrangement.wav_asset_id, totalBars, controller, stopScheduler, stopWebAudioNodes]);
 
+  // Load MIDI with full track/hand/role metadata and full TempoMap
   useEffect(() => {
     let cancelled = false;
     setLoaded(false);
@@ -157,22 +258,39 @@ export default function Playback({
         if (cancelled) return;
         const midi = new Midi(buffer);
         const ppq = midi.header.ppq || 480;
-        const events: NoteEvent[] = [];
-        midi.tracks.forEach((track) => {
+        const events: TrackNoteEvent[] = [];
+        midi.tracks.forEach((track, trackIndex) => {
+          const trackName = track.name || "";
+          const isLeft =
+            trackName.toLowerCase().includes("left") ||
+            track.channel === 1 ||
+            trackIndex === 1;
+          const hand: "right" | "left" = isLeft ? "left" : "right";
           track.notes.forEach((note) => {
             events.push({
               midi: note.midi,
               beat: note.ticks / ppq,
               beats: Math.max(note.durationTicks / ppq, 0.05),
               velocity: note.velocity,
+              trackIndex,
+              trackName,
+              channel: track.channel,
+              hand,
+              role: isLeft ? "accompaniment" : "unknown",
+              source: "midi",
             });
           });
         });
         events.sort((a, b) => a.beat - b.beat);
         notesRef.current = events;
-        const headerTempo = midi.header.tempos[0]?.bpm;
-        if (headerTempo) {
-          setBpm(Math.round(headerTempo));
+
+        const tempos = midi.header.tempos
+          .map((t) => ({ beat: t.ticks / ppq, bpm: t.bpm }))
+          .filter((t) => t.bpm > 0);
+        if (tempos.length > 0) {
+          setMidiTempoMap(tempos);
+          // Preserve exact float tempo rather than rounding
+          setBpm(Number(tempos[0].bpm.toFixed(2)));
         }
         setLoaded(true);
       })
@@ -184,43 +302,54 @@ export default function Playback({
     };
   }, [arrangement.id]);
 
+  // Load & decode WAV into Web Audio AudioBuffer for sample-accurate scheduling
+  useEffect(() => {
+    if (!arrangement.wav_asset_id) {
+      wavBufferRef.current = null;
+      setAudioReady(false);
+      return;
+    }
+    let cancelled = false;
+    setAudioReady(false);
+    fetch(`/api/v1/arrangements/${arrangement.id}/audio`)
+      .then((res) => {
+        if (!res.ok) throw new Error(`WAV 下载失败（${res.status}）`);
+        return res.arrayBuffer();
+      })
+      .then(async (arr) => {
+        const ctx = await ensureAudioContext();
+        const decoded = await ctx.decodeAudioData(arr);
+        if (cancelled) return;
+        wavBufferRef.current = decoded;
+        setAudioReady(true);
+      })
+      .catch((cause: unknown) => {
+        if (!cancelled) {
+          setLoadError(cause instanceof Error ? cause.message : "WAV 解码失败");
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [arrangement.id, arrangement.wav_asset_id, ensureAudioContext]);
+
   const barToBeat = useCallback(
-    (bar: number) => timelineBarToBeat(timeline, bar),
-    [timeline],
+    (bar: number) => timelineBarToBeat(baseTimeline, bar),
+    [baseTimeline],
   );
-  // Segment annotations are stored in source-score bars. The rendered
-  // arrangement prepends an intro, so playback coordinates add that offset.
+
   const segmentOffsetBeats =
-    introBars > 0 && introBars < timeline.bars.length
-      ? timeline.bars[introBars].start_beat
+    introBars > 0 && introBars < baseTimeline.bars.length
+      ? baseTimeline.bars[introBars].start_beat
       : introBars > 0
-        ? timeline.total_beats
+        ? baseTimeline.total_beats
         : 0;
 
-  const melodyEndForBar = useCallback(
-    (bar: number) => {
-      const start = barToBeat(bar);
-      const end =
-        bar < timeline.bars.length
-          ? timeline.bars[bar].start_beat
-          : start + (timeline.bars[bar - 1]?.duration ?? barBeats);
-      let latest = 0;
-      for (const note of notesRef.current) {
-        if (note.velocity < 0.58) continue;
-        if (note.beat >= end - 1e-6) continue;
-        if (note.beat + note.beats <= start + 1e-6) continue;
-        latest = Math.max(latest, note.beat + note.beats);
-      }
-      return latest > start + 1e-6 ? latest : end;
-    },
-    [barBeats, barToBeat, timeline],
-  );
-
-  // A lyric sentence ends at punctuation.  OCR often splits one line across
-  // several systems, so punctuation, not the OCR box, defines the sentence.
-  const lyricPhraseEnd = useCallback(
+  // Fallback OCR lyric sentence end when backend LyricAlignment is absent
+  const ocrLyricEnd = useCallback(
     (fromBeat: number): number | null => {
-      if (!lyricSegueRef.current || lyrics.length === 0) return null;
+      if (lyrics.length === 0) return null;
+      const spans = arrangement.score.melody_spans ?? [];
       const endBeats: { startBeat: number; endBeat: number }[] = [];
       let buffer = "";
       let startBar = lyrics[0].bar;
@@ -232,9 +361,29 @@ export default function Playback({
           buffer += part;
           if (/[，,。.！!？?；;：:]\s*$/.test(part)) {
             const endBar = line.bar + introBars;
+            const barStart = barToBeat(endBar);
+            const barEnd =
+              endBar < baseTimeline.bars.length
+                ? baseTimeline.bars[endBar].start_beat
+                : barStart + barBeats;
+            // Only use right-hand melody spans/notes, never left-hand accompaniment
+            let latest = 0;
+            for (const s of spans) {
+              if (s.start_beat < barEnd - 1e-6 && s.end_beat > barStart + 1e-6) {
+                latest = Math.max(latest, s.end_beat);
+              }
+            }
+            if (latest <= barStart + 1e-6) {
+              for (const n of notesRef.current) {
+                if (n.hand === "left") continue;
+                if (n.beat < barEnd - 1e-6 && n.beat + n.beats > barStart + 1e-6) {
+                  latest = Math.max(latest, n.beat + n.beats);
+                }
+              }
+            }
             endBeats.push({
               startBeat: barToBeat(startBar + introBars),
-              endBeat: melodyEndForBar(endBar),
+              endBeat: latest > barStart + 1e-6 ? latest : barEnd,
             });
             buffer = "";
           }
@@ -244,7 +393,7 @@ export default function Playback({
         const endBar = lyrics[lyrics.length - 1].bar + introBars;
         endBeats.push({
           startBeat: barToBeat(startBar + introBars),
-          endBeat: melodyEndForBar(endBar),
+          endBeat: barToBeat(endBar) + barBeats,
         });
       }
       const current = endBeats
@@ -252,131 +401,207 @@ export default function Playback({
         .sort((a, b) => b.endBeat - a.endBeat)[0];
       return current ? current.endBeat : null;
     },
-    [barToBeat, introBars, lyrics, melodyEndForBar],
+    [arrangement.score.melody_spans, barBeats, barToBeat, baseTimeline.bars, introBars, lyrics],
   );
-
-  const segueSlot = useCallback(
-    (segment: PlaybackSegment, fromBeat: number) => {
-      const offset = Math.max(0, segment.start_offset_beats);
-      const sentenceEnd = lyricPhraseEnd(fromBeat);
-      const currentBar = beatToBar(timeline, fromBeat);
-      const currentDuration = timeline.bars[currentBar.bar - 1]?.duration ?? barBeats;
-      let protectUntil: number | null = null;
-      if (transitionMode === "bar" || (transitionMode === "auto" && sentenceEnd === null)) {
-        const tentative = currentBar.startBeat + offset;
-        const barEnd = currentBar.startBeat + currentDuration;
-        let latest = tentative;
-        for (const note of notesRef.current) {
-          if (note.velocity < 0.58) continue;
-          if (note.beat >= barEnd - 1e-6) continue;
-          if (note.beat + note.beats > tentative + 0.05) {
-            latest = Math.max(latest, note.beat + note.beats);
-          }
-        }
-        if (latest > tentative + 0.05) protectUntil = latest;
-      }
-      const strategy: TransitionRequestedStrategy =
-        transitionMode === "auto" && !lyricSegue ? "bar" : transitionMode;
-      const plan = planTransition({
-        strategy,
-        fromBeat,
-        targetBeat: segment.start_beat + segmentOffsetBeats,
-        targetOffsetBeats: offset,
-        timeline,
-        lyricPhraseEndBeat: sentenceEnd,
-        protectUntilBeat: protectUntil,
-      });
-      return { atBeat: plan.atBeat, targetBeat: plan.targetBeat };
-    },
-    [barBeats, lyricPhraseEnd, segmentOffsetBeats, timeline, transitionMode, lyricSegue],
-  );
-
-  const toggleLyricSegue = (checked: boolean) => {
-    lyricSegueRef.current = checked;
-    setLyricSegue(checked);
-    const queued = controller.peekCue();
-    if (!queued || !playing) return;
-    const now = currentBeat();
-    const { atBeat, targetBeat } = segueSlot(queued.segment, now);
-    if (atBeat > now + 0.05) {
-      controller.setCue({ segment: queued.segment, atBeat, targetBeat });
-    }
-  };
 
   const currentBeat = useCallback(() => {
-    if (!playing) return positionBeat;
-    if (source === "wav") {
-      const audio = audioRef.current;
-      return audio ? secondsToBeat(timeline, audio.currentTime) : positionBeat;
+    if (!playingRef.current) return positionBeat;
+    if (sourceRef.current === "wav") {
+      const ctx = audioCtxRef.current;
+      if (!ctx || !wavSourceRef.current) return positionBeat;
+      const elapsedSec = Math.max(0, ctx.currentTime - wavCtxStartRef.current);
+      return secondsToBeat(baseTimeline, wavOffsetSecRef.current + elapsedSec);
     }
     const seconds = Math.max(0, Tone.now() - audioStartRef.current);
     const startSeconds = beatToSeconds(secondsTimeline, baseBeatRef.current);
     return secondsToBeat(secondsTimeline, startSeconds + seconds);
-  }, [playing, positionBeat, source, secondsTimeline, timeline]);
+  }, [positionBeat, secondsTimeline, baseTimeline]);
 
-  const stopScheduler = useCallback(() => {
-    if (frameRef.current !== null) {
-      cancelAnimationFrame(frameRef.current);
-      frameRef.current = null;
-    }
-    const synth = synthRef.current;
-    synthRef.current = null;
-    if (synth) {
-      synth.releaseAll();
-      synth.dispose();
-    }
-  }, []);
+  const enterTargetNow = useCallback(
+    (cue: SegueCue) => {
+      if (!controller.isCurrentGeneration(cue.generationId)) return;
+      const targetBeat = cue.targetBeat;
+      const startBar = cue.segment.start_bar + introBars;
+      const endBar = cue.segment.end_bar + introBars;
+      // Update loop range ONLY after actually entering the target segment
+      setLoopStartBar(startBar);
+      setLoopEndBar(endBar);
+      loopRef.current = { enabled: loopRef.current.enabled, startBar, endBar };
 
-  const cancelFade = useCallback(() => {
-    fadeTokenRef.current += 1;
-    if (fadeRef.current !== null) {
-      cancelAnimationFrame(fadeRef.current);
-      fadeRef.current = null;
-    }
-    const pair = fadePairRef.current;
-    if (pair) {
-      pair.current.volume = 1;
-      pair.spare.volume = 0;
-      fadePairRef.current = null;
-    }
-  }, []);
-
-  const stopAudio = useCallback((reset = true) => {
-    cancelFade();
-    for (const audio of [audioARef.current, audioBRef.current]) {
-      if (!audio) continue;
-      audio.pause();
-      if (reset) audio.currentTime = 0;
-      audio.volume = 1;
-    }
-    if (reset) {
-      audioRef.current = audioARef.current;
-      if (audioBRef.current) audioBRef.current.volume = 0;
-    }
-    if (reset) setPositionBeat(0);
-  }, []);
-
-  const clearQueuedSegue = useCallback(() => {
-    controller.clearCue();
-  }, [controller]);
-
-  const stop = useCallback(
-    (reset = true) => {
-      clearQueuedSegue();
-      controller.stop();
-      if (source === "wav") {
-        stopAudio(reset);
-        return;
+      controller.beginTransition(cue);
+      if (sourceRef.current === "wav") {
+        startWavFrom(targetBeat, () => controller.completeTransition(cue.segment.name));
+      } else {
+        scheduleSynthFrom(targetBeat, () => controller.completeTransition(cue.segment.name));
       }
-      stopScheduler();
-      controller.stop();
-      if (reset) setPositionBeat(0);
     },
-    [clearQueuedSegue, controller, source, stopAudio, stopScheduler],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [controller, introBars],
   );
 
-  const scheduleFrom = useCallback(
-    (startBeat: number) => {
+  const executeBridgeThenTarget = useCallback(
+    (cue: SegueCue) => {
+      if (!controller.isCurrentGeneration(cue.generationId)) return;
+      controller.beginBridge();
+
+      if (sourceRef.current === "wav") {
+        // Stop old WAV cleanly with 15ms micro-fade (no 350ms content overlap)
+        stopWebAudioNodes(MICRO_FADE_SEC);
+        const ctx = audioCtxRef.current;
+        if (ctx && cue.bridgeAudioBuffer) {
+          const src = ctx.createBufferSource();
+          const gain = ctx.createGain();
+          src.buffer = cue.bridgeAudioBuffer;
+          gain.gain.setValueAtTime(0, ctx.currentTime);
+          gain.gain.linearRampToValueAtTime(1, ctx.currentTime + MICRO_FADE_SEC);
+          src.connect(gain);
+          gain.connect(ctx.destination);
+          bridgeSourceRef.current = src;
+          bridgeGainRef.current = gain;
+          src.onended = () => {
+            if (bridgeSourceRef.current === src) {
+              bridgeSourceRef.current = null;
+              bridgeGainRef.current = null;
+            }
+            if (controller.isCurrentGeneration(cue.generationId)) {
+              enterTargetNow(cue);
+            }
+          };
+          src.start(ctx.currentTime + MICRO_FADE_SEC);
+          return;
+        }
+      }
+
+      // MIDI synth bridge (or WAV fallback if bridge WAV failed to render)
+      const bridgeNotes: BridgeNotePayload[] = cue.bridgeNotes ?? [];
+      if (bridgeNotes.length > 0 && cue.bridgeDurationBeats && cue.bridgeDurationBeats > 0) {
+        stopScheduler();
+        const bSynth = new Tone.PolySynth(Tone.FMSynth).toDestination();
+        bSynth.volume.value = -12;
+        bridgeSynthRef.current = bSynth;
+        const start = Tone.now() + 0.02;
+        const durSec = beatToSeconds(secondsTimeline, cue.bridgeDurationBeats);
+        bridgeNotes.forEach((note) => {
+          const nStart = beatToSeconds(secondsTimeline, note.beat);
+          const nEnd = beatToSeconds(secondsTimeline, note.beat + note.beats);
+          bSynth.triggerAttackRelease(
+            Tone.Frequency(note.midi, "midi").toFrequency(),
+            Math.max(0.06, nEnd - nStart),
+            start + nStart,
+            Math.min(1, Math.max(0.08, note.velocity)),
+          );
+        });
+        bridgeTimerRef.current = window.setTimeout(() => {
+          bridgeTimerRef.current = null;
+          if (controller.isCurrentGeneration(cue.generationId)) {
+            enterTargetNow(cue);
+          }
+        }, Math.max(50, durSec * 1000));
+        return;
+      }
+
+      // Safe fallback: direct entry
+      enterTargetNow(cue);
+    },
+    [controller, enterTargetNow, secondsTimeline, stopScheduler, stopWebAudioNodes],
+  );
+
+  const launchCue = useCallback(
+    (cue: SegueCue) => {
+      if (!controller.isCurrentGeneration(cue.generationId)) return;
+      if (cue.plan?.bridge_enabled && (cue.bridgeAudioBuffer || (cue.bridgeNotes?.length ?? 0) > 0)) {
+        executeBridgeThenTarget(cue);
+      } else {
+        enterTargetNow(cue);
+      }
+    },
+    [controller, enterTargetNow, executeBridgeThenTarget],
+  );
+
+  const startWavFrom = useCallback(
+    (startBeat: number, onStarted?: () => void) => {
+      const ctx = audioCtxRef.current;
+      const buffer = wavBufferRef.current;
+      if (!ctx || !buffer) {
+        controller.fail("WAV 音频尚未解码就绪");
+        return;
+      }
+      if (frameRef.current !== null) {
+        cancelAnimationFrame(frameRef.current);
+        frameRef.current = null;
+      }
+      stopWebAudioNodes(MICRO_FADE_SEC);
+
+      const fromBeat = Math.max(0, Math.min(startBeat, baseTimeline.total_beats));
+      const offsetSec = Math.max(0, Math.min(beatToSeconds(baseTimeline, fromBeat), buffer.duration));
+      const src = ctx.createBufferSource();
+      const gain = ctx.createGain();
+      src.buffer = buffer;
+      const now = ctx.currentTime;
+      gain.gain.setValueAtTime(0, now);
+      gain.gain.linearRampToValueAtTime(1, now + MICRO_FADE_SEC);
+      src.connect(gain);
+      gain.connect(ctx.destination);
+      src.start(now, offsetSec);
+
+      wavSourceRef.current = src;
+      wavGainRef.current = gain;
+      wavCtxStartRef.current = now;
+      wavOffsetSecRef.current = offsetSec;
+      setPositionBeat(fromBeat);
+      controller.play();
+      onStarted?.();
+
+      const tick = () => {
+        if (wavSourceRef.current !== src) return;
+        const elapsed = Math.max(0, ctx.currentTime - wavCtxStartRef.current);
+        const beat = secondsToBeat(baseTimeline, wavOffsetSecRef.current + elapsed);
+        setPositionBeat(Math.min(beat, baseTimeline.total_beats));
+
+        const queued = controller.peekCue();
+        if (queued && beat >= queued.atBeat - 1e-4) {
+          controller.takeCue();
+          launchCue(queued);
+          return;
+        }
+
+        const loop = loopRef.current;
+        if (loop.enabled) {
+          const startLoopBeat = barToBeat(loop.startBar);
+          const endLoopBeat = barToBeat(loop.endBar + 1);
+          if (beat >= endLoopBeat - 1e-4) {
+            if (queued) {
+              controller.takeCue();
+              launchCue(queued);
+            } else {
+              startWavFrom(startLoopBeat);
+            }
+            return;
+          }
+        }
+
+        if (wavOffsetSecRef.current + elapsed >= buffer.duration - 0.02 || beat >= baseTimeline.total_beats - 1e-4) {
+          if (queued) {
+            controller.takeCue();
+            launchCue(queued);
+          } else if (loop.enabled) {
+            startWavFrom(barToBeat(loop.startBar));
+          } else {
+            stopWebAudioNodes(0);
+            controller.completeSong();
+            setPositionBeat(0);
+          }
+          return;
+        }
+        frameRef.current = requestAnimationFrame(tick);
+      };
+      frameRef.current = requestAnimationFrame(tick);
+    },
+    [barToBeat, baseTimeline, controller, launchCue, stopWebAudioNodes],
+  );
+
+  const scheduleSynthFrom = useCallback(
+    (startBeat: number, onStarted?: () => void) => {
       stopScheduler();
       const synth = new Tone.PolySynth(Tone.FMSynth, {
         harmonicity: 2.01,
@@ -395,9 +620,9 @@ export default function Playback({
       const loopEndBeat = barToBeat(loop.endBar + 1);
       const insideLoop =
         loop.enabled && fromBeat >= loopStartBeat - 1e-6 && fromBeat < loopEndBeat - 1e-6;
-      const endBeat = insideLoop ? loopEndBeat : timeline.total_beats;
+      const endBeat = insideLoop ? loopEndBeat : baseTimeline.total_beats;
 
-      const audioStart = Tone.now() + 0.12;
+      const audioStart = Tone.now() + 0.06;
       const fromSeconds = beatToSeconds(secondsTimeline, fromBeat);
       notesRef.current.forEach((note) => {
         if (note.beat < fromBeat - 1e-6 || note.beat >= endBeat - 1e-6) return;
@@ -417,6 +642,7 @@ export default function Playback({
       endBeatRef.current = endBeat;
       setPositionBeat(fromBeat);
       controller.play();
+      onStarted?.();
 
       const tick = () => {
         const seconds = Math.max(0, Tone.now() - audioStartRef.current);
@@ -425,17 +651,19 @@ export default function Playback({
         setPositionBeat(Math.min(beat, endBeatRef.current));
         const queued = controller.peekCue();
         if (queued && beat >= queued.atBeat - 1e-6) {
-          launchQueuedSegue();
+          controller.takeCue();
+          launchCue(queued);
           return;
         }
         if (beat >= endBeatRef.current) {
           if (queued) {
-            launchQueuedSegue();
+            controller.takeCue();
+            launchCue(queued);
           } else if (loopRef.current.enabled) {
-            scheduleFrom(barToBeat(loopRef.current.startBar));
+            scheduleSynthFrom(barToBeat(loopRef.current.startBar));
           } else {
             stopScheduler();
-            controller.pause();
+            controller.completeSong();
             setPositionBeat(0);
           }
           return;
@@ -444,122 +672,168 @@ export default function Playback({
       };
       frameRef.current = requestAnimationFrame(tick);
     },
-    [barToBeat, stopScheduler, timeline],
+    [barToBeat, baseTimeline.total_beats, controller, launchCue, secondsTimeline, stopScheduler],
   );
 
-  const seekAudio = (beat: number) => {
-    const audio = audioRef.current;
-    if (!audio) return;
-    audio.currentTime = Math.max(0, beatToSeconds(timeline, beat));
-    setPositionBeat(Math.max(0, beat));
-  };
-
-  const crossfadeAudio = (beat: number, fadeMs = 550) => {
-    const current = audioRef.current;
-    const spare = current === audioARef.current ? audioBRef.current : audioARef.current;
-    if (!current || !spare) {
-      seekAudio(beat);
-      return;
-    }
-    cancelFade();
-    const targetTime = Math.max(0, beatToSeconds(timeline, beat));
-    spare.pause();
-    spare.currentTime = targetTime;
-    // Keep the incoming downbeat/pickup audible immediately; the old section
-    // fades out underneath it instead of making the new phrase start quiet.
-    spare.volume = 0.25;
-    fadePairRef.current = { current, spare };
-    const token = fadeTokenRef.current;
-    setPositionBeat(beat);
-    const started = performance.now();
-    const fade = () => {
-      const progress = Math.min(1, (performance.now() - started) / fadeMs);
-      spare.volume = Math.min(1, 0.25 + progress * 3);
-      current.volume = 1 - progress;
-      if (progress < 1) {
-        fadeRef.current = requestAnimationFrame(fade);
+  const stop = useCallback(
+    (reset = true) => {
+      controller.stop();
+      if (sourceRef.current === "wav") {
+        if (frameRef.current !== null) {
+          cancelAnimationFrame(frameRef.current);
+          frameRef.current = null;
+        }
+        stopWebAudioNodes(MICRO_FADE_SEC);
+        if (reset) setPositionBeat(0);
         return;
       }
-      current.pause();
-      current.currentTime = 0;
-      current.volume = 1;
-      spare.volume = 1;
-      audioRef.current = spare;
-      fadePairRef.current = null;
-      fadeRef.current = null;
-      controller.completeTransition();
-      setPositionBeat(beat);
-    };
-    void spare.play().then(() => {
-      if (token !== fadeTokenRef.current) return;
-      fadeRef.current = requestAnimationFrame(fade);
-    }).catch(() => {
-      if (token !== fadeTokenRef.current) return;
-      fadePairRef.current = null;
-      current.pause();
-      seekAudio(beat);
-      controller.fail("WAV 接段播放失败");
-    });
-    controller.beginTransition();
-  };
+      stopScheduler();
+      if (reset) setPositionBeat(0);
+    },
+    [controller, stopScheduler, stopWebAudioNodes],
+  );
 
-  const startSegue = (segment: PlaybackSegment) => {
-    const { atBeat, targetBeat } = segueSlot(segment, currentBeat());
-    const startBar = segment.start_bar + introBars;
-    let endBar = segment.end_bar + introBars;
-    const atBar = beatToBar(timeline, atBeat).bar;
-    const extendedLoop = atBeat >= barToBeat(endBar + 1) - 1e-6;
-    if (extendedLoop) {
-      // The pickup was delayed past the old loop end; let playback reach it.
-      endBar = Math.max(endBar, atBar);
-      setLoopEndBar(endBar);
-    }
-    const loop = { enabled: loopEnabled, startBar, endBar };
-    setLoopStartBar(startBar);
-    loopRef.current = loop;
-    if (!playing) {
-      if (source === "wav") seekAudio(targetBeat);
-      else setPositionBeat(targetBeat);
-      return;
-    }
-    controller.setCue({ segment, atBeat, targetBeat });
-    if (extendedLoop && loopEnabled && source === "synth") {
-      // The scheduler had already stopped at the old loop end; extend it.
-      scheduleFrom(currentBeat());
-    }
-    setNextSegmentId("");
-  };
+  const requestSegue = useCallback(
+    async (segment: PlaybackSegment) => {
+      const targetBeat = segment.start_beat + segmentOffsetBeats;
+      if (!playingRef.current) {
+        controller.clearCue();
+        setPositionBeat(targetBeat);
+        return;
+      }
 
-  const launchQueuedSegue = () => {
-    const cue = controller.takeCue();
-    if (!cue) return false;
-    const { segment: queued, targetBeat } = cue;
-    const startBar = queued.start_bar + introBars;
-    const endBar = queued.end_bar + introBars;
-    setLoopStartBar(startBar);
-    setLoopEndBar(endBar);
-    loopRef.current = { enabled: loopEnabled, startBar, endBar };
-    if (source === "wav") {
-      crossfadeAudio(targetBeat, 350);
-    } else if (playing) {
-      scheduleFrom(targetBeat);
-    } else {
-      setPositionBeat(targetBeat);
-    }
-    return true;
-  };
+      const requestId = `req-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const generationId = controller.beginRequest(requestId);
+      const fromBeat = currentBeat();
+      controller.setPlanning(generationId);
+
+      // Immediate local deterministic plan so playback never blocks on network
+      const localPlan = planTransition({
+        requestId,
+        sourceSegmentId: controller.getSnapshot().activeSegmentName ?? "current",
+        targetSegmentId: segment.name,
+        strategy: segueTiming,
+        bridgeChoice: effectiveBridgeChoice,
+        fromBeat,
+        targetBeat,
+        targetOffsetBeats: Math.max(0, segment.start_offset_beats),
+        timeline: baseTimeline,
+        melodySpans: arrangement.score.melody_spans,
+        notes: notesRef.current,
+        lyricAlignments: arrangement.score.lyric_alignments,
+        phraseBoundaries: arrangement.score.phrase_boundaries,
+        lyricPhraseEndBeat: ocrLyricEnd(fromBeat),
+      });
+
+      const initialCue: SegueCue = {
+        requestId,
+        generationId,
+        segment,
+        atBeat: localPlan.source_stop_beat,
+        targetBeat,
+        plan: localPlan,
+        bridgeStatus: effectiveBridgeChoice === "direct" ? "none" : "preparing",
+      };
+
+      if (effectiveBridgeChoice === "direct") {
+        controller.setCue(initialCue);
+        setNextSegmentId("");
+        return;
+      }
+
+      // Pre-generate & pre-buffer bridge during source tail
+      controller.setPreparingBridge(generationId, initialCue);
+      setNextSegmentId("");
+
+      try {
+        const res = await createTransitionPlan(arrangement.song_id, {
+          request_id: requestId,
+          source_segment_id: initialCue.plan?.source_segment_id ?? "current",
+          target_segment: {
+            name: segment.name,
+            start_bar: segment.start_bar,
+            end_bar: segment.end_bar,
+            start_offset_beats: segment.start_offset_beats,
+            transition_bars: segment.transition_bars,
+          },
+          requested_at_beat: fromBeat,
+          strategy: segueTiming,
+          bridge_choice: effectiveBridgeChoice,
+          intro_offset_beats: segmentOffsetBeats,
+          render_bridge: sourceRef.current === "wav",
+        });
+
+        if (!controller.isCurrentGeneration(generationId)) return;
+
+        let bridgeBuffer: AudioBuffer | null = null;
+        if (sourceRef.current === "wav" && res.bridge_audio_url) {
+          try {
+            const ctx = await ensureAudioContext();
+            const audioRes = await fetch(res.bridge_audio_url);
+            if (audioRes.ok) {
+              bridgeBuffer = await ctx.decodeAudioData(await audioRes.arrayBuffer());
+            }
+          } catch {
+            bridgeBuffer = null;
+          }
+        }
+        if (!controller.isCurrentGeneration(generationId)) return;
+
+        const bridgeDurationBeats = res.bridge_timeline?.total_beats ?? 0;
+        const hasBridge = Boolean(bridgeBuffer || res.bridge_notes.length > 0);
+        controller.updateCueBridge(generationId, {
+          bridgeStatus: hasBridge ? "ready" : "fallback",
+          bridgeNotes: res.bridge_notes,
+          bridgeAudioBuffer: bridgeBuffer,
+          bridgeDurationBeats,
+        });
+      } catch {
+        if (!controller.isCurrentGeneration(generationId)) return;
+        controller.updateCueBridge(generationId, {
+          bridgeStatus: "fallback",
+        });
+      }
+    },
+    [
+      arrangement.score.lyric_alignments,
+      arrangement.score.melody_spans,
+      arrangement.score.phrase_boundaries,
+      arrangement.song_id,
+      baseTimeline,
+      controller,
+      currentBeat,
+      effectiveBridgeChoice,
+      ensureAudioContext,
+      ocrLyricEnd,
+      segmentOffsetBeats,
+      segueTiming,
+    ],
+  );
+
+  // Re-plan pending cue if user changes strategy mid-playback
+  useEffect(() => {
+    const cue = controller.peekCue();
+    if (!cue || !playing) return;
+    void requestSegue(cue.segment);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [segueTiming, bridgeMode, bridgeLength]);
 
   const togglePlay = async () => {
     if (source === "wav") {
-      const audio = audioRef.current;
-      if (!audio || !audioReady) return;
+      if (!audioReady) return;
+      await ensureAudioContext();
       if (playing) {
-        stopAudio(false);
+        const beat = currentBeat();
+        if (frameRef.current !== null) {
+          cancelAnimationFrame(frameRef.current);
+          frameRef.current = null;
+        }
+        stopWebAudioNodes(MICRO_FADE_SEC);
         controller.pause();
+        setPositionBeat(beat);
         return;
       }
-      await audio.play();
-      controller.play();
+      startWavFrom(positionBeat);
       return;
     }
     if (!loaded) return;
@@ -571,11 +845,11 @@ export default function Playback({
       return;
     }
     await Tone.start();
-    scheduleFrom(positionBeat);
+    scheduleSynthFrom(positionBeat);
   };
 
   const seekToBar = (bar: number) => {
-    clearQueuedSegue();
+    controller.clearCue();
     const beat = barToBeat(Math.min(Math.max(bar, 1), totalBars));
     const loop = loopRef.current;
     if (loop.enabled) {
@@ -586,12 +860,9 @@ export default function Playback({
         loopRef.current = { ...loop, enabled: false };
       }
     }
-    if (source === "wav") {
-      seekAudio(beat);
-      return;
-    }
     if (playing) {
-      scheduleFrom(beat);
+      if (source === "wav") startWavFrom(beat);
+      else scheduleSynthFrom(beat);
     } else {
       setPositionBeat(beat);
     }
@@ -599,7 +870,7 @@ export default function Playback({
 
   const playSegment = (segment: PlaybackSegment) => {
     if (playing) {
-      startSegue(segment);
+      void requestSegue(segment);
       return;
     }
     controller.clearCue();
@@ -609,17 +880,13 @@ export default function Playback({
     setLoopStartBar(leadInBar);
     setLoopEndBar(endBar);
     loopRef.current = { enabled: loopEnabled, startBar: leadInBar, endBar };
-    if (source === "wav") {
-      seekAudio(targetBeat);
-      return;
-    }
     setPositionBeat(targetBeat);
   };
 
   const queueSegment = () => {
     const segment = segments[Number(nextSegmentId)];
     if (!segment) return;
-    startSegue(segment);
+    void requestSegue(segment);
   };
 
   const changeTempo = (value: number) => {
@@ -627,124 +894,93 @@ export default function Playback({
     const next = Math.min(220, Math.max(30, Math.round(value)));
     const beat = currentBeat();
     setBpm(next);
-    if (playing) scheduleFrom(beat);
+    if (playing) scheduleSynthFrom(beat);
   };
 
-  const switchSource = (next: "wav" | "synth") => {
+  const switchSource = async (next: "wav" | "synth") => {
     if (next === source) return;
-    stop();
-    setSource(next);
-  };
-
-  const handleAudioTime = (event: SyntheticEvent<HTMLAudioElement>) => {
-    const audio = event.currentTarget;
-    if (audio !== audioRef.current || fadeRef.current !== null) return;
-    const beat = secondsToBeat(timeline, audio.currentTime);
-    setPositionBeat(beat);
-    const cue = controller.peekCue();
-    if (cue && beat >= cue.atBeat - 1e-6) {
-      launchQueuedSegue();
-      return;
+    const beat = currentBeat();
+    const wasPlaying = playing;
+    const preservedCue = controller.peekCue();
+    if (source === "wav") {
+      if (frameRef.current !== null) {
+        cancelAnimationFrame(frameRef.current);
+        frameRef.current = null;
+      }
+      stopWebAudioNodes(MICRO_FADE_SEC);
+    } else {
+      stopScheduler();
     }
-    const loop = loopRef.current;
-    if (loop.enabled) {
-      const startBeat = barToBeat(loop.startBar);
-      const endBeat = barToBeat(loop.endBar + 1);
-      if (beat >= endBeat - 1e-6) {
-        if (cue) {
-          launchQueuedSegue();
-        } else {
-          crossfadeAudio(startBeat, 450);
-        }
+    setSource(next);
+    sourceRef.current = next;
+    setPositionBeat(beat);
+    if (wasPlaying) {
+      if (next === "wav") {
+        await ensureAudioContext();
+        startWavFrom(beat);
+      } else {
+        await Tone.start();
+        scheduleSynthFrom(beat);
+      }
+      if (preservedCue) {
+        controller.setCue(preservedCue);
       }
     }
-  };
-
-  const handleAudioEnded = (event: SyntheticEvent<HTMLAudioElement>) => {
-    const audio = event.currentTarget;
-    const loop = loopRef.current;
-    if (audio !== audioRef.current || fadeRef.current !== null) return;
-    if (controller.peekCue()) {
-      launchQueuedSegue();
-      return;
-    }
-    if (loop.enabled) {
-      crossfadeAudio(barToBeat(loop.startBar), 450);
-      return;
-    }
-    controller.pause();
-    setPositionBeat(0);
-    audio.currentTime = 0;
   };
 
   useEffect(
     () => () => {
       stopScheduler();
-      audioRef.current?.pause();
+      stopWebAudioNodes(0);
     },
-    [stopScheduler],
+    [stopScheduler, stopWebAudioNodes],
   );
 
   const barPosition = useMemo(
-    () => beatToBar(timeline, Math.min(positionBeat, timeline.total_beats)),
-    [positionBeat, timeline],
+    () => beatToBar(baseTimeline, Math.min(positionBeat, baseTimeline.total_beats)),
+    [positionBeat, baseTimeline],
   );
   const bar = barPosition.bar;
   const beatInBar = (barPosition.beatInBar + 1).toFixed(1);
+  const cue = playback.cue;
 
   return (
     <section className="panel playback">
       <div className="panel-title">
         <h2>播放与导出</h2>
         <span className="muted">
-          {source === "wav" ? "FluidSynth 渲染音频，与导出 WAV 完全一致" : "Tone.js MIDI 合成，仅用于变速/段落预听"}
+          {source === "wav"
+            ? "Web Audio 精确调度 WAV，零 350ms 重叠"
+            : "Tone.js MIDI 分轨合成，支持实时变速与精确接段"}
         </span>
       </div>
-      {arrangement.wav_asset_id && (
-        <>
-          <audio
-            ref={audioARef}
-            src={`/api/v1/arrangements/${arrangement.id}/audio`}
-            preload="auto"
-            onCanPlay={() => setAudioReady(true)}
-            onTimeUpdate={handleAudioTime}
-            onEnded={handleAudioEnded}
-            onError={() => setLoadError("WAV 试听加载失败")}
-          />
-          <audio
-            ref={audioBRef}
-            src={`/api/v1/arrangements/${arrangement.id}/audio`}
-            preload="auto"
-            onCanPlay={() => setAudioReady(true)}
-            onTimeUpdate={handleAudioTime}
-            onEnded={handleAudioEnded}
-            onError={() => setLoadError("WAV 试听加载失败")}
-          />
-        </>
-      )}
-      {loadError && (source === "synth" || loadError.includes("WAV")) && (
+      {loadError && (
         <div className="banner error">{loadError}</div>
       )}
       <div className="preview-source">
         <button
           className={source === "wav" ? "active" : ""}
           disabled={!arrangement.wav_asset_id}
-          onClick={() => switchSource("wav")}
+          onClick={() => void switchSource("wav")}
         >
           WAV 原声（推荐）
         </button>
         <button
           className={source === "synth" ? "active" : ""}
-          onClick={() => switchSource("synth")}
+          onClick={() => void switchSource("synth")}
         >
-          MIDI 合成（可变速，非钢琴采样）
+          MIDI 合成（可变速）
         </button>
       </div>
       <div className="playback-bar">
-        <button className="primary" onClick={() => void togglePlay()} disabled={!loaded}>
+        <button
+          className="primary"
+          onClick={() => void togglePlay()}
+          disabled={source === "wav" ? !audioReady : !loaded}
+        >
           {playing ? "暂停" : "播放"}
         </button>
-        <button onClick={() => stop()} disabled={!loaded}>
+        <button onClick={() => stop()} disabled={!loaded && !audioReady}>
           停止
         </button>
         <div className="playback-position">
@@ -757,7 +993,7 @@ export default function Playback({
             min={40}
             max={200}
             step={1}
-            value={bpm}
+            value={Math.round(bpm)}
             disabled={source === "wav"}
             onChange={(event) => changeTempo(Number(event.target.value))}
           />
@@ -771,29 +1007,42 @@ export default function Playback({
           />
           循环
         </label>
-        <label
-          className="lyric-segue"
-          title="开：等到当前歌词句（含最后一个字的延音）结束再落弱起；关：只保证当前小节完整。行进中可随时切换。"
-        >
-          <input
-            type="checkbox"
-            checked={lyricSegue}
-            onChange={(event) => toggleLyricSegue(event.target.checked)}
-          />
-          按歌词句收尾
-        </label>
-        <label title="自动：有歌词句时等到句末，否则保证当前小节；立即：马上切换；下一小节：在当前/下一小节同拍位接弱起；句末：强制等歌词句结束。">
-          接段
+        <label>
+          接段时机
           <select
-            value={transitionMode}
-            onChange={(event) => setTransitionMode(event.target.value as TransitionRequestedStrategy)}
+            value={segueTiming}
+            onChange={(event) => setSegueTiming(event.target.value as TransitionStrategy)}
           >
-            <option value="auto">自动</option>
-            <option value="immediate">立即</option>
-            <option value="bar">下一小节</option>
-            <option value="phrase">句末</option>
+            <option value="phrase_end">尾句结束后</option>
+            <option value="immediate">尽快接入</option>
           </select>
         </label>
+        <label>
+          过渡方式
+          <select
+            value={bridgeMode}
+            onChange={(event) => setBridgeMode(event.target.value as "direct" | "bridge")}
+          >
+            <option value="direct">直接衔接</option>
+            <option value="bridge">自动插入间奏</option>
+          </select>
+        </label>
+        {bridgeMode === "bridge" && (
+          <label>
+            间奏长度
+            <select
+              value={bridgeLength}
+              onChange={(event) =>
+                setBridgeLength(event.target.value as Exclude<BridgeLengthChoice, "direct">)
+              }
+            >
+              <option value="auto">自动</option>
+              <option value="1">1 小节</option>
+              <option value="2">2 小节</option>
+              <option value="4">4 小节</option>
+            </select>
+          </label>
+        )}
         <label>
           从
           <input
@@ -829,13 +1078,43 @@ export default function Playback({
           </button>
         </label>
       </div>
+
+      <div className="segue-status-bar">
+        <span>
+          状态：<b>{STATE_LABEL[playback.state] ?? playback.state}</b>
+        </span>
+        {playback.activeSegmentName && (
+          <span>当前段落：{playback.activeSegmentName}</span>
+        )}
+        {cue && (
+          <>
+            <span>
+              待接目标：<b>{cue.segment.name}</b>
+            </span>
+            <span>
+              {cue.segment.start_offset_beats > 0
+                ? `弱起 +${cue.segment.start_offset_beats} 拍`
+                : "正拍进入"}
+            </span>
+            <span>间奏：{BRIDGE_STATUS_LABEL[cue.bridgeStatus]}</span>
+            {cue.plan?.degraded_reason && (
+              <span className="muted">（{cue.plan.degraded_reason}）</span>
+            )}
+            <button className="link" onClick={() => controller.cancelCue()}>
+              取消待接段
+            </button>
+          </>
+        )}
+        {playback.error && <span className="error-text">{playback.error}</span>}
+      </div>
+
       {segments.length > 0 && (
         <div className="playback-segments">
           {segments.map((segment, index) => (
             <button
               key={`${segment.name}-${segment.start_bar}-${index}`}
               onClick={() => playSegment(segment)}
-              title={`现场接段：谱面第 ${segment.start_bar} 小节${segment.start_offset_beats ? `第 ${segment.start_offset_beats} 拍弱起` : "强拍"}；成品第 ${segment.start_bar + introBars} 小节。有弱起时在当前小节对应拍位接，接不上则顺延一小节`}
+              title={`谱面第 ${segment.start_bar} 小节${segment.start_offset_beats ? `第 ${segment.start_offset_beats} 拍弱起` : "强拍"}`}
             >
               {segment.name}（谱面 {segment.start_bar}
               {segment.start_offset_beats ? `+${segment.start_offset_beats}` : ""}–{segment.end_bar}）
@@ -855,9 +1134,6 @@ export default function Playback({
             <button onClick={queueSegment} disabled={!nextSegmentId}>
               现在接
             </button>
-            {transitioning && <span>接段中…</span>}
-            {playback.cue && <span>准备接：{playback.cue.segment.name}</span>}
-            {playback.error && <span className="error-text">{playback.error}</span>}
           </label>
         </div>
       )}
@@ -884,9 +1160,7 @@ export default function Playback({
         </span>
       </div>
       <p className="hint">
-        {source === "wav"
-          ? "当前播放导出的 FluidSynth WAV，音色与下载文件一致，但不能实时变速；段落按钮按“下一拍位”现场接段；默认等到当前歌词句结束（含最后一个字的延音），也可切换为只保当前小节。需要边演边变速时切到 MIDI 合成。"
-          : "MIDI 合成通过重新调度音符实现变速，不使用 playbackRate，因此音高保持不变；合成器不是钢琴采样，音色仅供节奏/音符预听。段落按钮同样按下一拍位接段。"}
+        原则：结束当前音乐 →（可选）完成钢琴间奏过渡 → 准确进入目标弱起或正拍，不发生两个完整音乐位置的非预期重叠。
       </p>
     </section>
   );

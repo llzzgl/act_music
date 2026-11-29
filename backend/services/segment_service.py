@@ -63,6 +63,15 @@ def normalize_segments(
             raise SegmentError(f"segment {index + 1}: start must be before end")
         lead_bar = max(1, start_bar - transition)
         play_from = timeline.bars[lead_bar - 1].start_beat if transition else start_beat
+        intro_bars = max(0, int(getattr(score.arrangement, "intro_bars", 0) or 0))
+        if intro_bars > 0 and start_bar + intro_bars <= total_bars:
+            arr_start_window = timeline.bars[start_bar + intro_bars - 1]
+            arr_end_bar = min(total_bars, end_bar + intro_bars)
+            arr_start_beat = arr_start_window.start_beat + offset
+            arr_end_beat = timeline.bars[arr_end_bar - 1].end_beat
+        else:
+            arr_start_beat = start_beat
+            arr_end_beat = end_beat
         normalized.append(
             {
                 "name": name[:40],
@@ -73,6 +82,8 @@ def normalize_segments(
                 "start_beat": round(start_beat, 4),
                 "end_beat": round(end_beat, 4),
                 "play_from_beat": round(play_from, 4),
+                "arrangement_start_beat": round(arr_start_beat, 4),
+                "arrangement_end_beat": round(arr_end_beat, 4),
             }
         )
     return normalized

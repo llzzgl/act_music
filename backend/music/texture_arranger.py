@@ -424,6 +424,8 @@ def _melody_notes(
                     velocity=_clamp(velocity, 80, 112),
                     voice=VOICE_RIGHT,
                     voice_id=1,
+                    role="melody",
+                    source="score",
                 )
             )
         block, connected = _apply_legato(block)

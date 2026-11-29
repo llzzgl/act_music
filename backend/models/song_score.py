@@ -99,6 +99,8 @@ class MusicNote:
     staff_id: int = 1
     voice_id: int = 1
     tie: TieState = TieState.NONE
+    role: str = "unknown"
+    source: str = "score"
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "start_beat", float(self.start_beat))
@@ -119,12 +121,20 @@ class MusicNote:
             raise ValueError(f"staff_id starts at 1, got {self.staff_id!r}")
         if int(self.voice_id) < 1:
             raise ValueError(f"voice_id starts at 1, got {self.voice_id!r}")
+        role = str(self.role or "unknown").strip()
+        source = str(self.source or "score").strip()
+        if not role:
+            raise ValueError("role must be a non-empty string")
+        if not source:
+            raise ValueError("source must be a non-empty string")
         object.__setattr__(self, "pitch", int(self.pitch))
         object.__setattr__(self, "velocity", int(self.velocity))
         object.__setattr__(self, "voice", int(self.voice))
         object.__setattr__(self, "staff_id", int(self.staff_id))
         object.__setattr__(self, "voice_id", int(self.voice_id))
         object.__setattr__(self, "tie", TieState.parse(self.tie))
+        object.__setattr__(self, "role", role)
+        object.__setattr__(self, "source", source)
 
     @property
     def end_beat(self) -> float:

@@ -792,7 +792,8 @@ def build_score_from_analysis(
         notes = []
         if intro:
             notes.extend(
-                arrange_progression(
+                replace(n, role="intro", source="arranger")
+                for n in arrange_progression(
                     intro,
                     arrangement,
                     velocity_scale=_INTRO_VELOCITY_SCALE * profile.velocity_scale,
@@ -800,7 +801,8 @@ def build_score_from_analysis(
                 )
             )
         notes.extend(
-            arrange_progression(
+            replace(n, role="accompaniment", source="arranger")
+            for n in arrange_progression(
                 body,
                 arrangement,
                 velocity_scale=_BODY_VELOCITY_SCALE * profile.velocity_scale,
@@ -810,7 +812,8 @@ def build_score_from_analysis(
         )
         if interlude:
             notes.extend(
-                arrange_progression(
+                replace(n, role="interlude", source="arranger")
+                for n in arrange_progression(
                     interlude,
                     arrangement,
                     velocity_scale=_BODY_VELOCITY_SCALE * profile.velocity_scale,
@@ -819,7 +822,8 @@ def build_score_from_analysis(
             )
         if outro:
             notes.extend(
-                arrange_progression(
+                replace(n, role="outro", source="arranger")
+                for n in arrange_progression(
                     outro,
                     arrangement,
                     velocity_scale=_OUTRO_VELOCITY_SCALE,

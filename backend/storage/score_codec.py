@@ -142,6 +142,8 @@ def _note_to_dict(note: MusicNote) -> dict[str, Any]:
         "staff_id": note.staff_id,
         "voice_id": note.voice_id,
         "tie": note.tie.value,
+        "role": note.role,
+        "source": note.source,
     }
 
 
@@ -156,6 +158,8 @@ def _note_from_dict(data: dict[str, Any]) -> MusicNote:
         staff_id=int(data.get("staff_id", 1)),
         voice_id=int(data.get("voice_id", 1)),
         tie=TieState.parse(data.get("tie")),
+        role=str(data.get("role", "unknown")),
+        source=str(data.get("source", "score")),
     )
 
 

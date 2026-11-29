@@ -30,6 +30,8 @@ from backend.api.schemas import (
     SongCreate,
     SongDetail,
     SongOut,
+    TransitionPlanOut,
+    TransitionPlanRequest,
 )
 from backend.music.musicxml_export import MUSICXML_MEDIA_TYPE, export_musicxml
 from backend.services import chord_service, segment_service
@@ -519,3 +521,96 @@ def get_arrangement_midi(arrangement_id: str, store: StoreDep) -> FileResponse:
 @router.get("/arrangements/{arrangement_id}/audio")
 def get_arrangement_audio(arrangement_id: str, store: StoreDep) -> FileResponse:
     return _arrangement_file(store, arrangement_id, "wav")
+
+
+@router.post("/songs/{song_id}/transition-plan", response_model=TransitionPlanOut)
+def create_transition_plan(
+    song_id: str, payload: TransitionPlanRequest, store: StoreDep
+) -> TransitionPlanOut:
+    from backend.music.bridge_generator import generate_bridge
+    from backend.music.transition_engine import plan_transition
+
+    if store.get_song(song_id) is None:
+        raise HTTPException(status_code=404, detail=f"song not found: {song_id}")
+    current = store.current_score(song_id)
+    if current is None:
+        raise HTTPException(status_code=404, detail="song has no confirmed score revision")
+    _revision, score = current
+    try:
+        plan = plan_transition(
+            score,
+            request_id=payload.request_id,
+            source_segment_id=payload.source_segment_id,
+            target_segment=payload.target_segment.model_dump(),
+            requested_at_beat=payload.requested_at_beat,
+            strategy=payload.strategy,
+            bridge_choice=payload.bridge_choice,
+            intro_offset_beats=payload.intro_offset_beats,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    bridge_midi_url: str | None = None
+    bridge_audio_url: str | None = None
+    bridge_timeline: dict[str, Any] | None = None
+    bridge_notes: list[dict[str, Any]] = []
+    plan_dict = plan.as_dict()
+
+    if plan.bridge_enabled and plan.target_entry is not None and plan.bridge_plan_id is not None:
+        generated = generate_bridge(
+            score,
+            bridge_plan_id=plan.bridge_plan_id,
+            source_beat=plan.source_release_beat,
+            target_entry=plan.target_entry,
+            cadence_type=(
+                plan.source_phrase_end.cadence_type if plan.source_phrase_end else "PAC"
+            ),
+            length_choice=payload.bridge_choice,
+        )
+        plan_dict["bridge_plan"] = generated.plan.as_dict()
+        bridge_timeline = generated.score.timeline().as_dict()
+        bridge_notes = [
+            {
+                "midi": note.pitch,
+                "beat": round(note.start_beat, 4),
+                "beats": round(note.duration, 4),
+                "velocity": round(note.velocity / 127.0, 4),
+                "hand": "right" if note.voice == 0 else "left",
+                "role": note.role,
+            }
+            for note in generated.score.all_notes
+        ]
+        if payload.render_bridge:
+            bridge_dir = chord_service.DEFAULT_ASSET_ROOT / song_id / "bridges"
+            bridge_dir.mkdir(parents=True, exist_ok=True)
+            midi_path = bridge_dir / f"{plan.bridge_plan_id}.mid"
+            chord_service.write_midi(generated.score, midi_path)
+            midi_asset = store.add_asset(
+                song_id,
+                "midi",
+                str(midi_path),
+                content_type="audio/midi",
+                size_bytes=midi_path.stat().st_size,
+            )
+            bridge_midi_url = f"/api/v1/assets/{midi_asset['id']}/file"
+            try:
+                wav_path = bridge_dir / f"{plan.bridge_plan_id}.wav"
+                chord_service.render_midi_to_wav(midi_path, wav_path)
+                wav_asset = store.add_asset(
+                    song_id,
+                    "audio",
+                    str(wav_path),
+                    content_type="audio/wav",
+                    size_bytes=wav_path.stat().st_size,
+                )
+                bridge_audio_url = f"/api/v1/assets/{wav_asset['id']}/file"
+            except Exception:  # noqa: BLE001 - MIDI bridge notes remain usable
+                bridge_audio_url = None
+
+    return TransitionPlanOut(
+        plan=plan_dict,
+        bridge_midi_url=bridge_midi_url,
+        bridge_audio_url=bridge_audio_url,
+        bridge_timeline=bridge_timeline,
+        bridge_notes=bridge_notes,
+    )

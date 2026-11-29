@@ -205,15 +205,22 @@ export type Arrangement = {
     note_count: number;
     bar_beats?: number;
     sections?: { name: string; start_bar: number; end_bar: number }[];
-    segments?: {
-      name: string;
-      start_bar: number;
-      end_bar: number;
-      start_offset_beats: number;
-      transition_bars: number;
+    segments?: PlaybackSegment[];
+    melody_spans?: { pitch: number; start_beat: number; end_beat: number; role: string }[];
+    lyric_alignments?: {
+      lyric_id: string;
+      syllable: string;
       start_beat: number;
       end_beat: number;
-      play_from_beat: number;
+      note_ids?: string[];
+      confidence?: number;
+    }[];
+    phrase_boundaries?: {
+      phrase_id?: string;
+      start_beat?: number;
+      end_beat: number;
+      cadence_type?: string;
+      confidence?: number;
     }[];
     expression?: boolean;
     melody_mode?: string;
@@ -344,4 +351,45 @@ export async function listArrangements(songId: string): Promise<Arrangement[]> {
 
 export function arrangementFileUrl(arrangementId: string, kind: "midi" | "audio"): string {
   return `/api/v1/arrangements/${arrangementId}/${kind}`;
+}
+
+export type TransitionPlanOut = {
+  plan: Record<string, unknown>;
+  bridge_midi_url: string | null;
+  bridge_audio_url: string | null;
+  bridge_timeline: Timeline | null;
+  bridge_notes: {
+    midi: number;
+    beat: number;
+    beats: number;
+    velocity: number;
+    hand: "right" | "left";
+    role: string;
+  }[];
+};
+
+export async function createTransitionPlan(
+  songId: string,
+  body: {
+    request_id: string;
+    source_segment_id: string;
+    target_segment: {
+      name: string;
+      start_bar: number;
+      end_bar: number;
+      start_offset_beats: number;
+      transition_bars: number;
+    };
+    requested_at_beat: number;
+    strategy: "immediate" | "phrase_end";
+    bridge_choice: "direct" | "1" | "2" | "4" | "auto";
+    intro_offset_beats: number;
+    render_bridge: boolean;
+  },
+): Promise<TransitionPlanOut> {
+  return request<TransitionPlanOut>(`/songs/${songId}/transition-plan`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
 }

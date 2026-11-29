@@ -921,3 +921,21 @@ body {
   color: var(--muted);
   font-size: 11px;
 }
+
+.segue-status-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 7px 10px;
+  margin-bottom: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #f8fafc;
+  font-size: 13px;
+}
+
+.error-text {
+  color: var(--danger);
+  font-weight: 600;
+}

@@ -396,6 +396,18 @@ def render_arrangement(
     (out_dir / "midi").mkdir(parents=True, exist_ok=True)
     (out_dir / "audio").mkdir(parents=True, exist_ok=True)
 
+    from backend.music.transition_engine import extract_melody_notes
+
+    melody_spans = [
+        {
+            "pitch": note.pitch,
+            "start_beat": round(note.start_beat, 4),
+            "end_beat": round(note.end_beat, 4),
+            "role": note.role,
+        }
+        for note in extract_melody_notes(arrangement_score)
+    ]
+
     score_summary = {
         "total_bars": arrangement_score.total_bars,
         "total_beats": arrangement_score.total_beats,
@@ -410,6 +422,9 @@ def render_arrangement(
         "segments": normalize_segments(
             arrangement_score, arrangement_score.metadata.get("segments", [])
         ),
+        "melody_spans": melody_spans,
+        "lyric_alignments": list(score.metadata.get("lyric_alignments") or []),
+        "phrase_boundaries": list(score.metadata.get("phrase_boundaries") or []),
         "expression": bool(arrangement_score.metadata.get("expression", False)),
         "melody_mode": arrangement_score.metadata.get("melody_mode", "throughout"),
         "motif_sections": bool(arrangement_score.metadata.get("motif_sections", False)),

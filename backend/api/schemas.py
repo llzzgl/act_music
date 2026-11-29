@@ -212,5 +212,24 @@ class ArrangementOut(BaseModel):
     created_at: str
 
 
+class TransitionPlanRequest(BaseModel):
+    request_id: str = Field(min_length=1, max_length=64)
+    source_segment_id: str = Field(default="current", max_length=64)
+    target_segment: PlaybackSegmentIn
+    requested_at_beat: float = Field(ge=0)
+    strategy: Literal["immediate", "phrase_end"] = "phrase_end"
+    bridge_choice: Literal["direct", "1", "2", "4", "auto"] = "direct"
+    intro_offset_beats: float = Field(default=0.0, ge=0)
+    render_bridge: bool = False
+
+
+class TransitionPlanOut(BaseModel):
+    plan: dict[str, Any]
+    bridge_midi_url: str | None = None
+    bridge_audio_url: str | None = None
+    bridge_timeline: dict[str, Any] | None = None
+    bridge_notes: list[dict[str, Any]] = Field(default_factory=list)
+
+
 SongDetail.model_rebuild()
 
