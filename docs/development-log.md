@@ -970,3 +970,8 @@ RMS 0.0970；45 秒处的前一音从 44.625 s 持续到 47.25 s，不再在 45.
 
 - 抽出 `planTransition` 纯函数与 7 个 Node 测试；Playback 的接段只执行计划。
 - 新增 immediate/bar/phrase/auto 策略与界面选择；bar 模式保护当前小节未结束旋律。
+
+## M6.24 双和弦事件
+
+- 块状双和弦小节输出两个 ChordEvent（服务层 `split_two_chord_bars=True`）；第二和弦用局部候选/低音/进行上下文选出。
+- 测试 334 collected / 333 passed + 1 skipped。

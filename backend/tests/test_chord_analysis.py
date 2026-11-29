@@ -200,3 +200,28 @@ def test_arpeggio_is_not_split_as_a_block_chord_change() -> None:
     assert _evidence_window(
         list(score.performance_notes()), 0.0, 4.0
     ) == (0.0, 4.0)
+
+
+def test_split_two_chord_bars_emits_explicit_second_events() -> None:
+    from backend.music.chord_evaluation import load_annotation
+    from backend.music.musicxml_parser import parse_musicxml
+
+    annotation = load_annotation(
+        "backend/tests/fixtures/chords/expected/heldout/held_two_per_bar.json"
+    )
+    parsed = parse_musicxml(annotation.musicxml_path)
+    assert parsed.song_score is not None
+    analysis = analyze_chords(parsed.song_score, split_two_chord_bars=True)
+
+    assert [event.start_beat for event in analysis.events] == [0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0]
+    assert all(event.duration == 2.0 for event in analysis.events)
+    assert [event.symbol for event in analysis.events] == [
+        "D",
+        "Bm",
+        "G",
+        "A",
+        "D",
+        "G",
+        "A",
+        "D",
+    ]

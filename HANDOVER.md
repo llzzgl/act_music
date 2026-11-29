@@ -20,7 +20,7 @@
 | 文档 | `README.md`、`AGENTS.md`、`docs/`（架构、数据模型、API、测试报告、开发日志、OMR、Web 工作台设计） |
 | Git 历史 | 完整 `.git/`，包含阶段一至阶段五的提交 |
 | 钢琴 SoundFont | `assets/soundfonts/FluidR3Mono_GM.sf3`（MIT，23.7 MB，未纳入 Git） |
-| 自动化测试 | `backend/tests/`，当前共 333 个用例 |
+| 自动化测试 | `backend/tests/`，当前共 334 个用例 |
 
 **不包含（刻意排除）**
 
@@ -118,7 +118,7 @@ ai-piano/
 │   ├── storage/               SQLite schema、SongScore codec
 │   ├── services/              assets / recognition_service / score_edit / chord_service
 │   ├── cli/                   命令行入口
-│   └── tests/                 333 个用例 + fixtures（musicxml / score_images / chords）
+│   └── tests/                 334 个用例 + fixtures（musicxml / score_images / chords）
 ├── frontend/                  React + TS + Vite + OSMD + Tone.js
 │   ├── src/                   App / Playback / api / styles
 │   └── dist/                  预构建产物，FastAPI 挂载到 /app/
@@ -715,22 +715,27 @@ feat: add M5.5 browser playback with tempo, loop and export controls
 ### M6.20 间奏纳入全局计划（2026-11-29）
 
 - `GlobalArrangementPlan` 现在包含 `interlude` 段、总小节与间奏密度。
-- 测试 333 collected / 332 passed + 1 skipped。
+- 测试 334 collected / 333 passed + 1 skipped。
 
 ### M6.21 texture 非均匀小节（2026-11-29）
 
 - `arrange_texture` 接收 `bar_windows`，旋律按源谱 `ScoreTimeline` 映射，伴奏/间奏按成品小节窗口定位；弱起、不规则小节和变拍号可用。
 - 新增 `test_texture_supports_pickup_and_meter_changes`。
-- 测试 333 collected / 332 passed + 1 skipped；前端 `index-RQ1qCrk5.js`。
+- 测试 334 collected / 333 passed + 1 skipped；前端 `index-RQ1qCrk5.js`。
 
 ### M6.22 和弦置信度（2026-11-29）
 
 - `ChordEvent.confidence` 由 Viterbi 候选 margin 映射，API/UI 显示；`ChordEvaluation` 增加 mean confidence/Brier/ECE。
 - dev/held-out Top-1 1.000；Brier 0.010/0.011，ECE 0.095/0.102；置信度仍是启发式，非后验概率。
-- 测试 333 collected / 332 passed + 1 skipped；前端 `index-C5YBKDHY.js`。
+- 测试 334 collected / 333 passed + 1 skipped；前端 `index-C5YBKDHY.js`。
 
 ### M6.23 TransitionPlan（2026-11-29）
 
 - 新增 `frontend/src/transitionPlan.ts` 纯函数 `planTransition`，策略 `immediate/bar/phrase/auto`；Playback 只负责执行。
 - `bar` 保护当前小节内未结束的高力度旋律；`phrase` 等歌词句结束并用同一弱起拍位；无歌词回退 `bar`。
 - 播放器新增“接段”选择；`npm run test:transition` 覆盖 7 种场景；前端 `index-D4Dgypii.js`。
+
+### M6.24 双和弦事件（2026-11-29）
+
+- `analyze_chords(..., split_two_chord_bars=True)` 在块状双和弦小节输出两个半小节 ChordEvent；服务层默认启用，直接分析 API 保持单事件兼容。
+- 新增 `test_split_two_chord_bars_emits_explicit_second_events`；全量 334 collected / 333 passed + 1 skipped。

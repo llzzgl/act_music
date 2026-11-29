@@ -262,6 +262,7 @@ ArrangementVersion(version, chords_digest, midi_path, wav_path=None, created_at=
 - `ChordAnalysis.to_chords()` 产出编曲器使用的 `Chord`；`chord_digest(events)` 对
   规范化 JSON 做 SHA-256，`ArrangementVersion.is_stale(digest)` 判断旧 MIDI/WAV 是否过期。
 - 候选包含三和弦与 `maj7`/`min7`/`dom7`/`m7b5`，以及 `sus2`/`sus4`/`aug`（和声小调 III+、vii°7 暂不支持）。
+- 默认每个分析窗口一个 `ChordEvent`；服务层启用 `split_two_chord_bars=True` 时，块状双和弦小节会输出两个半小节事件。
 - 和弦事件带 `bass_pc` / `inversion`；推断器在大调、自然小调、和声小调内评分，
   每个 root/quality 取低音证据支持的最佳转位，`symbol` 用斜杠形式（如 `C/E`）。
 - 简谱识别可把按小节对齐的谱面和弦网格写入 `SongScore.metadata["chord_grid"]`，

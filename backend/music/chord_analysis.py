@@ -21,6 +21,7 @@ the top candidates and let the user override them.
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 from backend.models.chord_event import (
     ChordAnalysis,
@@ -274,29 +275,108 @@ def _tonal_center_label(tonic_pc: int, mode: str) -> str:
     return f"{PITCH_CLASS_NAMES[tonic_pc]} minor"
 
 
+def _block_split(notes: list[MusicNote], start: float, end: float) -> float | None:
+    """Beat of a second block chord, or None for a single/arpeggiated bar."""
+    if end - start < 4.0 - EPS:
+        return None
+    middle = start + (end - start) / 2.0
+    first_onset = [note for note in notes if abs(note.start_beat - start) < 0.05]
+    second_onset = [note for note in notes if abs(note.start_beat - middle) < 0.05]
+    if len(first_onset) < 3 or len(second_onset) < 3:
+        return None
+    first_pcs = {note.pitch % 12 for note in first_onset}
+    second_pcs = {note.pitch % 12 for note in second_onset}
+    if first_pcs == second_pcs:
+        return None
+    return middle
+
+
 def _evidence_window(
     notes: list[MusicNote], start: float, end: float
 ) -> tuple[float, float]:
     """Use the first block chord when a bar contains two block-chord changes.
 
-    The public model emits one ChordEvent per measure.  A bar with two
-    homophonic chords (>=3 simultaneous attacks at the start and midpoint) is
-    scored on its first half so the two triads are not averaged into a spurious
-    seventh.  Arpeggios are deliberately excluded: their evidence spans the
-    whole bar, which keeps the seventh/inversion/suspension cases intact.
+    A bar with two homophonic chords (>=3 simultaneous attacks at the start and
+    midpoint) is scored on its first half so the two triads are not averaged
+    into a spurious seventh.  Arpeggios are deliberately excluded: their
+    evidence spans the whole bar, which keeps the seventh/inversion/suspension
+    cases intact.
     """
-    if end - start < 4.0 - EPS:
-        return start, end
-    middle = start + (end - start) / 2.0
-    first_onset = [note for note in notes if abs(note.start_beat - start) < 0.05]
-    second_onset = [note for note in notes if abs(note.start_beat - middle) < 0.05]
-    if len(first_onset) < 3 or len(second_onset) < 3:
-        return start, end
-    first_pcs = {note.pitch % 12 for note in first_onset}
-    second_pcs = {note.pitch % 12 for note in second_onset}
-    if first_pcs == second_pcs:
-        return start, end
-    return start, middle
+    middle = _block_split(notes, start, end)
+    return (start, middle) if middle is not None else (start, end)
+
+
+def _event_for_span(
+    notes: list[MusicNote],
+    *,
+    start: float,
+    end: float,
+    local_tonic: int,
+    local_mode: str,
+    previous_degree: int | None,
+    top_k: int,
+) -> ChordEvent | None:
+    """Greedy best chord for a half-bar, used to expose the second block chord."""
+    ranked: list[tuple[float, int, int, ChordSpec]] = []
+    pool = _candidate_pool(local_tonic, local_mode)
+    for degree, spec, penalty in pool:
+        for inversion in range(len(spec.intervals)):
+            score = score_candidate(
+                notes,
+                start,
+                end,
+                degree,
+                spec,
+                previous_degree=previous_degree,
+                first_window=False,
+                last_window=False,
+                inversion=inversion,
+                penalty=penalty,
+            )
+            ranked.append((score, degree, inversion, spec))
+    if not ranked:
+        return None
+    ranked.sort(key=lambda item: (item[0], -item[1], -item[2]), reverse=True)
+    selected = ranked[0]
+    candidates: list[tuple[float, int, int, ChordSpec]] = []
+    for candidate_score, degree, inversion, spec in ranked:
+        if any(
+            item[3].root_pc == spec.root_pc and item[3].quality == spec.quality
+            for item in candidates
+        ):
+            continue
+        candidates.append((candidate_score, degree, inversion, spec))
+        if len(candidates) >= top_k:
+            break
+    scores = [item[0] for item in candidates]
+    margin = scores[0] - scores[1] if len(scores) > 1 else 5.0
+    _, degree, inversion, spec = selected
+    return ChordEvent(
+        root_pc=spec.root_pc,
+        quality=spec.quality,
+        start_beat=start,
+        duration=end - start,
+        bass_pc=chord_bass_pc(spec.root_pc, spec.quality, inversion),
+        inversion=inversion,
+        symbol=chord_symbol(spec.root_pc, spec.quality, inversion),
+        candidates=tuple(
+            ChordCandidate(
+                root_pc=candidate_spec.root_pc,
+                quality=candidate_spec.quality,
+                score=round(float(candidate_score), 6),
+                bass_pc=chord_bass_pc(
+                    candidate_spec.root_pc, candidate_spec.quality, candidate_inversion
+                ),
+                inversion=candidate_inversion,
+                symbol=chord_symbol(
+                    candidate_spec.root_pc, candidate_spec.quality, candidate_inversion
+                ),
+            )
+            for candidate_score, _, candidate_inversion, candidate_spec in candidates
+        ),
+        confidence=_margin_confidence(margin),
+        source=ChordSource.INFERRED,
+    )
 
 
 def _margin_confidence(margin: float) -> float:
@@ -335,6 +415,7 @@ def analyze_chords(
     window_beats: float | None = None,
     top_k: int = 3,
     detect_modulation: bool = True,
+    split_two_chord_bars: bool = False,
 ) -> ChordAnalysis:
     """Infer ranked, editable chord events (one window per bar by default).
 
@@ -551,6 +632,39 @@ def analyze_chords(
             )
         )
         previous_key = (local_tonic, local_mode)
+
+    if split_two_chord_bars:
+        split_events: list[ChordEvent] = []
+        for index, event in enumerate(events):
+            start, end = windows[index]
+            middle = _block_split(notes, start, end)
+            if middle is None:
+                split_events.append(event)
+                continue
+            local_tonic, local_mode = _local_key(segments, tonic, mode, start)
+            local_mode = _window_mode(notes, start, end, local_tonic, local_mode)
+            pool = _candidate_pool(local_tonic, local_mode)
+            previous_degree = next(
+                (
+                    degree
+                    for degree, spec, _ in pool
+                    if spec.root_pc == event.root_pc and spec.quality == event.quality
+                ),
+                None,
+            )
+            split_events.append(replace(event, duration=middle - start))
+            second = _event_for_span(
+                notes,
+                start=middle,
+                end=end,
+                local_tonic=local_tonic,
+                local_mode=local_mode,
+                previous_degree=previous_degree,
+                top_k=top_k,
+            )
+            if second is not None:
+                split_events.append(second)
+        events = split_events
 
     if not events:  # pragma: no cover - guarded by total_beats
         raise ValueError("chord inference produced no chords")

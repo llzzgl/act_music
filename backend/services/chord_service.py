@@ -138,7 +138,7 @@ def load_analysis(
                 source=source,
             )
             return row, prefilled
-    analysis = analyze_chords(score)
+    analysis = analyze_chords(score, split_two_chord_bars=True)
     row = store.add_chord_analysis(
         song_id,
         revision["id"],
@@ -262,7 +262,7 @@ def restore_window(
 ) -> tuple[dict[str, Any], ChordAnalysis]:
     row, analysis = load_analysis(store, song_id)
     revision, score = _current(store, song_id)
-    automatic = analysis_from_score(score) or analyze_chords(score)
+    automatic = analysis_from_score(score) or analyze_chords(score, split_two_chord_bars=True)
     if len(automatic.events) != len(analysis.events):
         raise ChordEditError(
             "the automatic analysis has a different window layout after a split; "
@@ -279,7 +279,7 @@ def restore_all(
 ) -> tuple[dict[str, Any], ChordAnalysis]:
     row, _ = load_analysis(store, song_id)
     revision, score = _current(store, song_id)
-    automatic = analysis_from_score(score) or analyze_chords(score)
+    automatic = analysis_from_score(score) or analyze_chords(score, split_two_chord_bars=True)
     source = "printed" if any(
         event.source is ChordSource.PRINTED for event in automatic.events
     ) else "inferred"
