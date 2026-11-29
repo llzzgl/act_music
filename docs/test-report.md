@@ -1132,3 +1132,8 @@ python tools/check.py --render
 
 - 新增 `test_global_density_thins_low_density_accompaniment`：开启后音符数减少且 validate 通过。
 - 全量 329 collected / 328 passed + 1 skipped；新增 `test_high_density_expands_the_pattern`（三种 pattern）。
+
+## M6.19 间奏段
+
+- 新增 `test_interlude_bars_are_inserted_before_the_outro`、`test_texture_rejects_interlude_until_it_is_implemented`。
+- 全量 331 collected / 330 passed + 1 skipped。

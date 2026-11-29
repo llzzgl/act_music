@@ -270,3 +270,42 @@ def test_global_density_thins_low_density_accompaniment() -> None:
     assert sparse.metadata["global_density"] is True
     assert len(sparse.notes) < len(full.notes)
     assert sparse.validate() is None
+
+
+def test_interlude_bars_are_inserted_before_the_outro() -> None:
+    source = parsed("c_major_basic.musicxml")
+    score = build_score_from_musicxml(
+        source,
+        pattern="arpeggio",
+        intro_bars=2,
+        interlude_bars=2,
+        outro_bars=2,
+        body_repeats=1,
+    )
+
+    assert [section.name for section in score.sections] == [
+        "intro",
+        "body",
+        "interlude",
+        "outro",
+    ]
+    assert score.sections[2].start_bar == 5
+    assert score.sections[2].end_bar == 6
+    assert score.arrangement.interlude_bars == 2
+    assert any(
+        score.sections[2].start_bar <= measure.measure_number <= score.sections[2].end_bar
+        for measure in score.measures
+    )
+    assert score.validate() is None
+
+
+def test_texture_rejects_interlude_until_it_is_implemented() -> None:
+    source = parsed("c_major_basic.musicxml")
+    with pytest.raises(ValueError, match="does not support interlude_bars"):
+        build_score_from_musicxml(
+            source,
+            pattern="texture",
+            intro_bars=1,
+            interlude_bars=1,
+            outro_bars=1,
+        )

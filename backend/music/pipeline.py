@@ -336,6 +336,7 @@ def build_score_from_musicxml(
     tempo: float | None = None,
     motif_sections: bool = False,
     global_density: bool = False,
+    interlude_bars: int = 0,
 ) -> SongScore:
     """Turn a parsed MusicXML score into a performable accompaniment.
 
@@ -359,6 +360,9 @@ def build_score_from_musicxml(
         melody_mode=melody_mode,
         emotion=emotion,
         tempo=tempo,
+        motif_sections=motif_sections,
+        global_density=global_density,
+        interlude_bars=interlude_bars,
     )
 
 
@@ -464,8 +468,15 @@ def _arrangement_bars(
     intro_bars: int,
     body_repeats: int,
     outro_bars: int,
-) -> tuple[list[BarPosition], list[BarPosition], list[BarPosition], list[BarPosition]]:
-    """Return intro/body/outro bar windows on the arranged absolute timeline."""
+    interlude_bars: int = 0,
+) -> tuple[
+    list[BarPosition],
+    list[BarPosition],
+    list[BarPosition],
+    list[BarPosition],
+    list[BarPosition],
+]:
+    """Return intro/body/interlude/outro bar windows on the arranged timeline."""
     source = list(timeline.bars)
     if not source:
         raise ValueError("the parsed score has no measures")
@@ -513,8 +524,17 @@ def _arrangement_bars(
                 )
             )
         cursor += timeline.total_beats
-    outro = shifted(outro_source, cursor, bar_offset=len(intro) + len(body))
-    return intro, body, outro, [*intro, *body, *outro]
+    interlude_source = take(interlude_bars, from_end=True)
+    interlude = shifted(
+        interlude_source, cursor, bar_offset=len(intro) + len(body)
+    )
+    cursor += sum(item.duration for item in interlude)
+    outro = shifted(
+        outro_source,
+        cursor,
+        bar_offset=len(intro) + len(body) + len(interlude),
+    )
+    return intro, body, interlude, outro, [*intro, *body, *interlude, *outro]
 
 
 def _copy_events(
@@ -571,6 +591,7 @@ def build_score_from_analysis(
     emotion: str = "neutral",
     motif_sections: bool = False,
     global_density: bool = False,
+    interlude_bars: int = 0,
 ) -> SongScore:
     """Arrange an explicit chord analysis (automatic or manually corrected).
 
@@ -585,8 +606,8 @@ def build_score_from_analysis(
         raise ValueError("expected an unarranged score produced by the MusicXML parser")
     if not parsed.notes:
         raise ValueError("the parsed score contains no notes")
-    if intro_bars < 0 or outro_bars < 0:
-        raise ValueError("intro/outro bar counts must be >= 0")
+    if intro_bars < 0 or outro_bars < 0 or interlude_bars < 0:
+        raise ValueError("intro/interlude/outro bar counts must be >= 0")
     if body_repeats < 1:
         raise ValueError("body_repeats must be >= 1")
     if melody_mode not in ("throughout", "guide"):
@@ -623,11 +644,18 @@ def build_score_from_analysis(
     body_source = analysis.to_chords()
     if not body_source:
         raise ValueError("chord inference produced no bars")
-    intro_bars_list, body_bars_list, outro_bars_list, all_bars = _arrangement_bars(
+    (
+        intro_bars_list,
+        body_bars_list,
+        interlude_bars_list,
+        outro_bars_list,
+        all_bars,
+    ) = _arrangement_bars(
         timeline,
         intro_bars=intro_bars,
         body_repeats=body_repeats,
         outro_bars=outro_bars,
+        interlude_bars=interlude_bars,
     )
     body_bars = len(body_bars_list) // body_repeats
     phrase_plan = build_arrangement_plan(parsed, analysis=analysis)
@@ -648,7 +676,11 @@ def build_score_from_analysis(
         body.extend(
             replace(chord, start_beat=offset + chord.start_beat) for chord in body_source
         )
-    outro_start = body_start + body_repeats * parsed.total_beats
+    interlude_start = body_start + body_repeats * parsed.total_beats
+    interlude = _generic_section(
+        tonic, bars=interlude_bars_list, intro=False, mode=mode
+    )
+    outro_start = interlude_start + sum(bar.duration for bar in interlude_bars_list)
     if song_sections:
         intro = _song_intro(
             body_source,
@@ -666,12 +698,13 @@ def build_score_from_analysis(
     else:
         intro = _generic_section(tonic, bars=intro_bars_list, intro=True, mode=mode)
         outro = _generic_section(tonic, bars=outro_bars_list, intro=False, mode=mode)
-    chords = [*intro, *body, *outro]
+    chords = [*intro, *body, *interlude, *outro]
 
     arrangement = ArrangementConfig(
         pattern=pattern,
         intro_bars=intro_bars,
         body_bars=body_bars * body_repeats,
+        interlude_bars=interlude_bars,
         outro_bars=outro_bars,
         expression=expression,
         melody_mode=melody_mode,
@@ -694,6 +727,11 @@ def build_score_from_analysis(
 
     texture = None
     if pattern == TEXTURE_PATTERN:
+        if interlude_bars:
+            raise ValueError(
+                "the texture pattern does not support interlude_bars yet; "
+                "use block, arpeggio or bass_chord"
+            )
         if any(abs(bar.duration - bar_beats) > EPS for bar in all_bars):
             raise ValueError(
                 "the texture pattern currently requires uniform bars; "
@@ -731,10 +769,19 @@ def build_score_from_analysis(
                 body,
                 arrangement,
                 velocity_scale=_BODY_VELOCITY_SCALE * profile.velocity_scale,
-                final_chord=outro_bars == 0,
+                final_chord=outro_bars == 0 and not interlude,
                 densities=density_by_chord,
             )
         )
+        if interlude:
+            notes.extend(
+                arrange_progression(
+                    interlude,
+                    arrangement,
+                    velocity_scale=_BODY_VELOCITY_SCALE * profile.velocity_scale,
+                    densities=density_by_chord,
+                )
+            )
         if outro:
             notes.extend(
                 arrange_progression(
@@ -766,6 +813,7 @@ def build_score_from_analysis(
     for repeat_index in range(body_repeats):
         name = "body" if repeat_index == 0 else f"body_{repeat_index + 1}"
         section_counts.append((name, body_bars))
+    section_counts.append(("interlude", len(interlude_bars_list)))
     section_counts.append(("outro", len(outro_bars_list)))
     for name, count in section_counts:
         if count:
@@ -790,6 +838,10 @@ def build_score_from_analysis(
     tempo_map = list(_copy_events(source_tempo, song_segments if song_sections else body_segments))
     if not song_sections:
         tempo_map.insert(0, TempoMark(beat=0.0, bpm=float(source_tempo[0].bpm)))
+        if interlude:
+            tempo_map.append(
+                TempoMark(beat=interlude_start, bpm=float(source_tempo[-1].bpm))
+            )
         if outro_duration > 0:
             tempo_map.append(
                 TempoMark(beat=outro_start, bpm=float(source_tempo[-1].bpm))
@@ -817,6 +869,8 @@ def build_score_from_analysis(
     if not song_sections:
         if intro_duration > 0:
             key_events_list.insert(0, replace(key_source[0], beat=0.0))
+        if interlude:
+            key_events_list.append(replace(key_source[-1], beat=interlude_start))
         if outro_duration > 0:
             key_events_list.append(replace(key_source[-1], beat=outro_start))
     key_events = tuple(key_events_list) or tuple(key_source[:1])
@@ -836,6 +890,8 @@ def build_score_from_analysis(
     if not song_sections:
         if intro_duration > 0:
             time_events_list.insert(0, replace(time_source[0], beat=0.0))
+        if interlude:
+            time_events_list.append(replace(time_source[-1], beat=interlude_start))
         if outro_duration > 0:
             time_events_list.append(replace(time_source[-1], beat=outro_start))
     time_events = tuple(time_events_list) or (
@@ -866,6 +922,7 @@ def build_score_from_analysis(
             "body_chords": [chord.symbol for chord in body],
             "body_repeats": body_repeats,
             "song_sections": song_sections,
+            "interlude_bars": interlude_bars,
             "bar_beats": bar_beats,
             "analysis_mode": mode,
             "chord_digest": analysis.digest,
@@ -1006,6 +1063,7 @@ def generate_from_musicxml(
     tempo: float | None = None,
     motif_sections: bool = False,
     global_density: bool = False,
+    interlude_bars: int = 0,
     render: bool = True,
     midi_dir: str | Path = DEFAULT_MIDI_DIR,
     wav_dir: str | Path = DEFAULT_AUDIO_DIR,
@@ -1041,6 +1099,7 @@ def generate_from_musicxml(
         tempo=tempo,
         motif_sections=motif_sections,
         global_density=global_density,
+        interlude_bars=interlude_bars,
     )
     score.metadata["source_warnings"] = list(parsed.warnings)
     score.metadata["source_statistics"] = {
@@ -1090,6 +1149,7 @@ def generate_from_image(
     tempo: float | None = None,
     motif_sections: bool = False,
     global_density: bool = False,
+    interlude_bars: int = 0,
     render: bool = True,
     midi_dir: str | Path = DEFAULT_MIDI_DIR,
     wav_dir: str | Path = DEFAULT_AUDIO_DIR,
@@ -1199,6 +1259,7 @@ def generate_from_jianpu(
     emotion: str = "neutral",
     motif_sections: bool = False,
     global_density: bool = False,
+    interlude_bars: int = 0,
 ) -> ScoreBuildResult:
     """Jianpu image -> SongScore -> accompaniment -> MIDI (-> WAV)."""
     from backend.omr.jianpu_recognition import JianpuRecognitionError, recognize_jianpu
@@ -1276,6 +1337,7 @@ def generate_from_jianpu(
         emotion=emotion,
         motif_sections=motif_sections,
         global_density=global_density,
+        interlude_bars=interlude_bars,
     )
     score.metadata["final_bar_repaired"] = repaired
     score.metadata["source_image"] = str(recognition.source_path)

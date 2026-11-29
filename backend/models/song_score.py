@@ -399,6 +399,7 @@ class ArrangementConfig:
     pattern: str
     intro_bars: int = 4
     body_bars: int = 8
+    interlude_bars: int = 0
     outro_bars: int = 4
     right_hand_octave: int = 4
     left_hand_octave: int = 3
@@ -425,7 +426,7 @@ class ArrangementConfig:
                 "emotion must be neutral, passionate, solemn, reverent or joyful, "
                 f"got {self.emotion!r}"
             )
-        for name in ("intro_bars", "body_bars", "outro_bars"):
+        for name in ("intro_bars", "body_bars", "interlude_bars", "outro_bars"):
             value = getattr(self, name)
             if value < 0:
                 raise ValueError(f"{name} must be >= 0, got {value}")

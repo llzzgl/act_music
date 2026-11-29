@@ -148,6 +148,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="skip the automated music quality report",
     )
     parser.add_argument(
+        "--interlude-bars",
+        type=int,
+        default=0,
+        help="bars of instrumental interlude after the body (basic patterns only)",
+    )
+    parser.add_argument(
         "--global-density",
         action="store_true",
         help="basic patterns: thin low-density sections using the global plan",
@@ -260,6 +266,7 @@ def _musicxml_results(
             emotion=args.emotion,
             motif_sections=args.motif_sections,
             global_density=args.global_density,
+            interlude_bars=args.interlude_bars,
             tempo=args.tempo,
         )
         payload = _result_payload(pattern, build.score, build.midi_path, build.wav_path)
@@ -295,6 +302,7 @@ def _image_results(
             emotion=args.emotion,
             motif_sections=args.motif_sections,
             global_density=args.global_density,
+            interlude_bars=args.interlude_bars,
             tempo=args.tempo,
         )
         payload = _result_payload(pattern, build.score, build.midi_path, build.wav_path)
@@ -343,6 +351,7 @@ def _jianpu_results(
             emotion=args.emotion,
             motif_sections=args.motif_sections,
             global_density=args.global_density,
+            interlude_bars=args.interlude_bars,
         )
         payload = _result_payload(pattern, build.score, build.midi_path, build.wav_path)
         payload["recognition"] = build.score.metadata.get("recognition")

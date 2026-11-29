@@ -66,6 +66,7 @@ export default function App() {
   const [melodyMode, setMelodyMode] = useState<"throughout" | "guide">("throughout");
   const [motifSections, setMotifSections] = useState(false);
   const [globalDensity, setGlobalDensity] = useState(false);
+  const [interludeBars, setInterludeBars] = useState(0);
   const [segments, setSegments] = useState<api.PlaybackSegment[]>([]);
   const [segmentDraft, setSegmentDraft] = useState({
     name: "",
@@ -369,6 +370,7 @@ export default function App() {
         melody_mode: melodyMode,
         motif_sections: motifSections,
         global_density: globalDensity,
+        interlude_bars: interludeBars,
         trim_tail: trimTail,
         render_audio: true,
       });
@@ -978,6 +980,16 @@ export default function App() {
                     max={16}
                     value={introBars}
                     onChange={(event) => setIntroBars(Number(event.target.value))}
+                  />
+                </label>
+                <label title="仅基础伴奏型支持；texture 暂不支持">
+                  间奏
+                  <input
+                    type="number"
+                    min={0}
+                    max={16}
+                    value={interludeBars}
+                    onChange={(event) => setInterludeBars(Number(event.target.value))}
                   />
                 </label>
                 <label>
