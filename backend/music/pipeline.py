@@ -727,11 +727,6 @@ def build_score_from_analysis(
 
     texture = None
     if pattern == TEXTURE_PATTERN:
-        if interlude_bars:
-            raise ValueError(
-                "the texture pattern does not support interlude_bars yet; "
-                "use block, arpeggio or bass_chord"
-            )
         if any(abs(bar.duration - bar_beats) > EPS for bar in all_bars):
             raise ValueError(
                 "the texture pattern currently requires uniform bars; "
@@ -746,6 +741,7 @@ def build_score_from_analysis(
             outro_bars=outro_bars,
             body_repeats=body_repeats,
             bar_beats=bar_beats,
+            interlude_bars=interlude_bars,
             expression=expression,
             melody_mode=melody_mode,
             segments=tuple(parsed.metadata.get("segments", ())),

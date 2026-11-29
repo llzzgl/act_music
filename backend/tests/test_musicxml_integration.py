@@ -299,13 +299,22 @@ def test_interlude_bars_are_inserted_before_the_outro() -> None:
     assert score.validate() is None
 
 
-def test_texture_rejects_interlude_until_it_is_implemented() -> None:
+def test_texture_supports_an_instrumental_interlude() -> None:
     source = parsed("c_major_basic.musicxml")
-    with pytest.raises(ValueError, match="does not support interlude_bars"):
-        build_score_from_musicxml(
-            source,
-            pattern="texture",
-            intro_bars=1,
-            interlude_bars=1,
-            outro_bars=1,
-        )
+    score = build_score_from_musicxml(
+        source,
+        pattern="texture",
+        intro_bars=1,
+        interlude_bars=1,
+        outro_bars=1,
+        body_repeats=1,
+    )
+
+    assert [section.name for section in score.sections] == [
+        "intro",
+        "body",
+        "interlude",
+        "outro",
+    ]
+    assert score.arrangement.interlude_bars == 1
+    assert score.validate() is None

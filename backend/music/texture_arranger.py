@@ -505,6 +505,7 @@ def arrange_texture(
     outro_bars: int,
     body_repeats: int,
     bar_beats: float,
+    interlude_bars: int = 0,
     expression: bool = True,
     melody_mode: str = "throughout",
     segments: Sequence[dict[str, object]] = (),
@@ -533,7 +534,9 @@ def arrange_texture(
     body_start = intro_bars * bar_beats
     repeated_body_bars = body_bars * body_repeats
     body_end = body_start + repeated_body_bars * bar_beats
-    total_end = body_end + outro_bars * bar_beats
+    interlude_start = body_end
+    outro_start = interlude_start + int(interlude_bars) * bar_beats
+    total_end = outro_start + outro_bars * bar_beats
 
     melody, legato_notes = _melody_notes(
         parsed,
@@ -564,7 +567,7 @@ def arrange_texture(
                 motif_notes(
                     parsed,
                     bars=min(2, outro_bars),
-                    start_beat=body_end,
+                    start_beat=outro_start,
                     max_end=total_end,
                     from_end=True,
                     resolve_tonic=tonic,
@@ -589,6 +592,18 @@ def arrange_texture(
             played.add((repeat, max(1, min(body_bars, bar))))
 
     right_comp: list[MusicNote] = []
+    interlude_motif: list[MusicNote] = []
+    if interlude_bars:
+        interlude_motif = list(
+            motif_notes(
+                parsed,
+                bars=min(2, int(interlude_bars)),
+                start_beat=interlude_start,
+                max_end=outro_start,
+                from_end=True,
+            )
+        )
+        right_comp.extend(interlude_motif)
     if melody_mode == "guide":
         for repeat in range(body_repeats):
             for body_bar in range(1, body_bars + 1):
@@ -647,7 +662,7 @@ def arrange_texture(
 
     accompaniment: list[MusicNote] = []
     for index, chord in enumerate(chords):
-        if chord.start_beat >= body_end - EPS:
+        if chord.start_beat >= interlude_start - EPS:
             style, hd, tension, phrase_index = "outro_sustain", 1.0, 0.3, 0
         elif chord.end_beat <= body_start + EPS:
             style, hd, tension, phrase_index = "intro_hymn", 0.9, 0.25, 0
@@ -698,5 +713,5 @@ def arrange_texture(
         pedal_events=pedal_events,
         melody_mode=melody_mode,
         guide_bars=guide_bars,
-        motif_notes=tuple(motif_melody),
+        motif_notes=tuple((*motif_melody, *interlude_motif)),
     )

@@ -708,6 +708,6 @@ feat: add M5.5 browser playback with tempo, loop and export controls
 
 ### M6.19 间奏段（2026-11-29）
 
-- 基础 pattern 新增 `interlude_bars`（API/CLI/UI），默认 0；段落顺序 intro → body → interlude → outro。
-- 间奏使用通用 I–IV–V–I，不复制主旋律；texture 暂不支持。
+- 基础 pattern/`texture` 新增 `interlude_bars`（API/CLI/UI），默认 0；段落顺序 intro → body → interlude → outro。
+- 基础 pattern 用通用 I–IV–V–I；`texture` 引用源谱结尾最多 2 小节动机。
 - 测试 331 collected / 330 passed + 1 skipped；前端 `index-RQ1qCrk5.js`。
