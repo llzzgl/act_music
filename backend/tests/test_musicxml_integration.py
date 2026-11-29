@@ -225,3 +225,27 @@ def test_multiple_time_signatures_are_preserved() -> None:
     timeline = built.timeline()
     assert [bar.duration for bar in timeline.bars] == [4.0, 4.0, 3.0, 4.0, 3.0, 3.0]
     assert timeline.total_beats == built.total_beats
+
+
+def test_texture_motif_quotes_source_in_intro_and_outro() -> None:
+    source = parsed("c_major_basic.musicxml")
+    analysis = analyze_chords(source)
+
+    built = build_score_from_analysis(
+        source,
+        analysis,
+        pattern="texture",
+        intro_bars=2,
+        outro_bars=2,
+        motif_sections=True,
+    )
+
+    assert built.total_bars == 6
+    texture = built.metadata["texture"]
+    assert texture["motif_notes"] == 16
+    assert texture["melody_notes"] == len(source.notes) + 16
+    # The intro quotes the first source pitch, and the outro resolves to tonic.
+    assert any(note.pitch == source.notes[0].pitch and abs(note.start_beat) < 1e-6 for note in built.notes)
+    last = max(built.notes, key=lambda note: (note.start_beat, note.pitch))
+    assert last.pitch % 12 == 0
+    assert built.validate() is None

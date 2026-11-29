@@ -162,6 +162,7 @@ ArrangementConfig(pattern: str, intro_bars=4, body_bars=8, outro_bars=4,
 - 三个段落小节数可以有一个为 0，但不能全为 0。
 - `expression` 控制力度/踏板/终止加花；`melody_mode` 为 `throughout` 或 `guide`。
 - `emotion` 为 `neutral|passionate|solemn|reverent|joyful`；它只影响推荐速度、织体密度/音区和表情，不改变和弦与旋律。
+- `motif_sections` 是编曲调用参数（不是 `ArrangementConfig` 字段）：仅 `texture` 使用，前奏/尾奏引用源谱开头/结尾最多 2 小节，默认 false。
 
 ### ControlChange
 

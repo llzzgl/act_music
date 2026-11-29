@@ -20,7 +20,7 @@
 | 文档 | `README.md`、`AGENTS.md`、`docs/`（架构、数据模型、API、测试报告、开发日志、OMR、Web 工作台设计） |
 | Git 历史 | 完整 `.git/`，包含阶段一至阶段五的提交 |
 | 钢琴 SoundFont | `assets/soundfonts/FluidR3Mono_GM.sf3`（MIT，23.7 MB，未纳入 Git） |
-| 自动化测试 | `backend/tests/`，当前共 324 个用例 |
+| 自动化测试 | `backend/tests/`，当前共 325 个用例 |
 
 **不包含（刻意排除）**
 
@@ -63,7 +63,7 @@ bash scripts/setup-macos.sh       # 建 .venv、装 Python 依赖、npm ci + 前
 
 ```bash
 source .venv/bin/activate
-python tools/check.py             # ruff + compileall + pytest，期望 323 passed + 1 skip（简谱真实图测试默认 skip）
+python tools/check.py             # ruff + compileall + pytest，期望 324 passed + 1 skip（简谱真实图测试默认 skip）
 python tools/check.py --render    # 额外渲染一条 48 秒 MIDI -> WAV
 ```
 
@@ -82,7 +82,7 @@ API 文档：`http://127.0.0.1:8000/docs`（FastAPI 自动生成），健康检�
 
 | 检查 | 期望 |
 | --- | --- |
-| `python tools/check.py` | `ruff=ok, compileall=ok, pytest=ok`，323 passed + 1 skip（简谱真实图测试默认 skip；未装 Audiveris 时 OMR 用例 skip） |
+| `python tools/check.py` | `ruff=ok, compileall=ok, pytest=ok`，324 passed + 1 skip（简谱真实图测试默认 skip；未装 Audiveris 时 OMR 用例 skip） |
 | `python tools/check.py --render` | 追加 `render=ok`；`storage/audio/poc-arpeggio-C-80bpm.wav` 约 50.887 s、44.1 kHz、峰值 0.89、RMS 0.152 |
 | `curl -s localhost:8000/api/v1/health` | `{"status":"ok","schema_version":1}` |
 | 打开 `/app/` | 三栏工作台：原图 / OSMD 乐谱 / 质量与修正；页面可直接上传图片 |
@@ -118,7 +118,7 @@ ai-piano/
 │   ├── storage/               SQLite schema、SongScore codec
 │   ├── services/              assets / recognition_service / score_edit / chord_service
 │   ├── cli/                   命令行入口
-│   └── tests/                 324 个用例 + fixtures（musicxml / score_images / chords）
+│   └── tests/                 325 个用例 + fixtures（musicxml / score_images / chords）
 ├── frontend/                  React + TS + Vite + OSMD + Tone.js
 │   ├── src/                   App / Playback / api / styles
 │   └── dist/                  预构建产物，FastAPI 挂载到 /app/
@@ -443,7 +443,7 @@ feat: add M5.5 browser playback with tempo, loop and export controls
 
 ## 14. 交接检查表
 
-- [x] `python tools/check.py --render` 通过（323 passed + 1 skip，真实图测试默认 skip）
+- [x] `python tools/check.py --render` 通过（324 passed + 1 skip，真实图测试默认 skip）
 - [ ] `/api/v1/health` 返回 `schema_version: 1`
 - [ ] `/app/` 可打开，上传一张 `backend/tests/fixtures/score_images/c_major_basic-p1.png` 能完成识别
 - [ ] 识别结果 grade B、`manual_review_required=true`、可见 `measure_duration` 问题
@@ -688,8 +688,14 @@ feat: add M5.5 browser playback with tempo, loop and export controls
   覆盖播放/过渡/停止/错误状态。
 
 
-## M6.9 全局编曲计划
+### M6.16 全局编曲计划（2026-11-29）
 
 - 新增 `backend/music/global_plan.py`：`GlobalArrangementPlan`、`GlobalSection`、`GlobalPhrase`。
 - 成品坐标由 `ScoreTimeline` 构建，支持前奏/主体重复/尾奏；基础 pattern 接入全局力度弧线。
 - API 编曲摘要新增 `score.global_plan`；文档见 `docs/global-arrangement.md`。
+
+### M6.17 动机前奏/尾奏（2026-11-29）
+
+- `texture` 新增 `motif_sections`（API/CLI/UI），默认关闭。
+- 前奏/尾奏引用源谱开头/结尾最多 2 小节；尾音归主音；测试 325 collected / 324 passed + 1 skipped。
+- 前端构建 `index-Dsjo5Bym.js` / `index-HlSn2EGI.css`；新增 `docs/motif-sections.md`。

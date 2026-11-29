@@ -31,8 +31,9 @@ from backend.music.expression import (
     build_expression_plan,
     dynamic_velocity,
 )
+from backend.music.motif import motif_notes
 from backend.music.phrase_analysis import build_arrangement_plan
-from backend.music.theory import CHORD_INTERVALS, midi_pitch
+from backend.music.theory import CHORD_INTERVALS, midi_pitch, parse_key_name
 
 TEXTURE_PATTERN = "texture"
 
@@ -59,6 +60,7 @@ class TextureArrangement:
     melody_mode: str = "throughout"
     guide_bars: tuple[int, ...] = ()
     emotion: str = "neutral"
+    motif_notes: tuple[MusicNote, ...] = ()
 
 
 def _clamp(value: float, low: float, high: float) -> int:
@@ -507,6 +509,7 @@ def arrange_texture(
     melody_mode: str = "throughout",
     segments: Sequence[dict[str, object]] = (),
     emotion: str = "neutral",
+    motif_sections: bool = False,
 ) -> TextureArrangement:
     """Keep or guide the melody and add phrase-aware expression and accompaniment.
 
@@ -543,6 +546,34 @@ def arrange_texture(
         melody_mode=melody_mode,
         guide_bars=guide_bars,
     )
+
+    motif_melody: list[MusicNote] = []
+    if motif_sections:
+        tonic, _mode = parse_key_name(parsed.key)
+        if intro_bars > 0:
+            motif_melody.extend(
+                motif_notes(
+                    parsed,
+                    bars=min(2, intro_bars),
+                    start_beat=0.0,
+                    max_end=body_start,
+                )
+            )
+        if outro_bars > 0:
+            motif_melody.extend(
+                motif_notes(
+                    parsed,
+                    bars=min(2, outro_bars),
+                    start_beat=body_end,
+                    max_end=total_end,
+                    from_end=True,
+                    resolve_tonic=tonic,
+                )
+            )
+    if motif_melody:
+        melody = tuple(
+            sorted((*melody, *motif_melody), key=lambda note: (note.start_beat, note.pitch))
+        )
 
     # Which (repeat, body bar) pairs already have a melody note.
     played: set[tuple[int, int]] = set()
@@ -667,4 +698,5 @@ def arrange_texture(
         pedal_events=pedal_events,
         melody_mode=melody_mode,
         guide_bars=guide_bars,
+        motif_notes=tuple(motif_melody),
     )

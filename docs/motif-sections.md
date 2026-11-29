@@ -1,0 +1,52 @@
+# 动机前奏与尾奏
+
+## 目标
+
+`texture` 伴奏型默认只在前奏/尾奏铺和弦。开启动机引用后，前奏与尾奏会引用源谱旋律的短动机，让整首伴奏以歌曲自己的材料开始和结束，而不是套用通用终止式。
+
+## 行为
+
+- `motif_sections=False`（默认）：行为与之前完全一致。
+- `motif_sections=True`：
+  - 前奏：取源谱开头 `min(2, intro_bars)` 个小节，平移到成品第 1 小节。
+  - 尾奏：取源谱结尾 `min(2, outro_bars)` 个小节，对齐到成品结尾。
+  - 尾奏最后一个音会移到最近的同名主音，保证终止稳定。
+  - 动机只写入右手旋律轨，左手仍使用原有的前奏/尾奏织体。
+- 动机音符被裁剪到前奏/尾奏边界内，不会侵入主体。
+
+## 接口
+
+API：
+
+```json
+POST /api/v1/songs/{id}/arrangements
+{"pattern":"texture","motif_sections":true,"...":"..."}
+```
+
+CLI：
+
+```bash
+python -m backend.cli.main --jianpu score.jpg --pattern texture --motif-sections
+```
+
+工作台：伴奏型选择 `旋律引导 + 乐句织体` 后勾选“动机前奏/尾奏”。
+
+## 响应
+
+编曲摘要中的 `metadata["texture"]` 增加：
+
+- `motif_notes`：动机音符数
+- `motif_sections`：是否启用
+
+全局 `metadata` 也记录 `motif_sections`。
+
+## 测试
+
+- `test_texture_motif_quotes_source_in_intro_and_outro`：`c_major_basic.musicxml`，2 小节前奏 + 2 小节尾奏，引用 16 个动机音符；尾音为主音；`SongScore.validate()` 通过。
+- 默认关闭时，原有 texture 测试的音符数/旋律数保持不变。
+
+## 限制
+
+- 只支持 `texture` 模式；基础 block/arpeggio/bass_chord 没有右手旋律轨。
+- 动机长度固定最多 2 小节，不做动机发展与模进。
+- 尚未支持间奏（interlude）和按段落选择不同动机。

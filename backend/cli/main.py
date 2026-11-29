@@ -148,6 +148,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="skip the automated music quality report",
     )
     parser.add_argument(
+        "--motif-sections",
+        action="store_true",
+        help="texture: quote the opening and closing melody in intro/outro",
+    )
+    parser.add_argument(
         "--trim-tail",
         action="store_true",
         help="trim FluidSynth's release/reverb tail to the score duration",
@@ -248,6 +253,7 @@ def _musicxml_results(
             expression=not args.no_expression,
             melody_mode=args.melody_mode,
             emotion=args.emotion,
+            motif_sections=args.motif_sections,
             tempo=args.tempo,
         )
         payload = _result_payload(pattern, build.score, build.midi_path, build.wav_path)
@@ -281,6 +287,7 @@ def _image_results(
             expression=not args.no_expression,
             melody_mode=args.melody_mode,
             emotion=args.emotion,
+            motif_sections=args.motif_sections,
             tempo=args.tempo,
         )
         payload = _result_payload(pattern, build.score, build.midi_path, build.wav_path)
@@ -327,6 +334,7 @@ def _jianpu_results(
             expression=not args.no_expression,
             melody_mode=args.melody_mode,
             emotion=args.emotion,
+            motif_sections=args.motif_sections,
         )
         payload = _result_payload(pattern, build.score, build.midi_path, build.wav_path)
         payload["recognition"] = build.score.metadata.get("recognition")

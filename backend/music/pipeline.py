@@ -334,6 +334,7 @@ def build_score_from_musicxml(
     melody_mode: str = "throughout",
     emotion: str = "neutral",
     tempo: float | None = None,
+    motif_sections: bool = False,
 ) -> SongScore:
     """Turn a parsed MusicXML score into a performable accompaniment.
 
@@ -567,6 +568,7 @@ def build_score_from_analysis(
     expression: bool = True,
     melody_mode: str = "throughout",
     emotion: str = "neutral",
+    motif_sections: bool = False,
 ) -> SongScore:
     """Arrange an explicit chord analysis (automatic or manually corrected).
 
@@ -693,6 +695,7 @@ def build_score_from_analysis(
             melody_mode=melody_mode,
             segments=tuple(parsed.metadata.get("segments", ())),
             emotion=emotion,
+            motif_sections=motif_sections,
         )
         notes = list(texture.notes)
     else:
@@ -851,6 +854,7 @@ def build_score_from_analysis(
             "melody_mode": melody_mode,
             "emotion": emotion,
             "emotion_label": profile.label,
+            "motif_sections": motif_sections,
             "recommended_tempo": profile.recommended_tempo,
             "tempo_source": tempo_source(profile, tempo),
             "global_plan": global_plan.as_dict(),
@@ -870,6 +874,7 @@ def build_score_from_analysis(
                         ),
                         "pedal_events": len(texture.pedal_events),
                         "emotion": texture.emotion,
+                        "motif_notes": len(texture.motif_notes),
                         "expression": (
                             [
                                 {
@@ -978,6 +983,7 @@ def generate_from_musicxml(
     melody_mode: str = "throughout",
     emotion: str = "neutral",
     tempo: float | None = None,
+    motif_sections: bool = False,
     render: bool = True,
     midi_dir: str | Path = DEFAULT_MIDI_DIR,
     wav_dir: str | Path = DEFAULT_AUDIO_DIR,
@@ -1011,6 +1017,7 @@ def generate_from_musicxml(
         melody_mode=melody_mode,
         emotion=emotion,
         tempo=tempo,
+        motif_sections=motif_sections,
     )
     score.metadata["source_warnings"] = list(parsed.warnings)
     score.metadata["source_statistics"] = {
@@ -1058,6 +1065,7 @@ def generate_from_image(
     melody_mode: str = "throughout",
     emotion: str = "neutral",
     tempo: float | None = None,
+    motif_sections: bool = False,
     render: bool = True,
     midi_dir: str | Path = DEFAULT_MIDI_DIR,
     wav_dir: str | Path = DEFAULT_AUDIO_DIR,
@@ -1165,6 +1173,7 @@ def generate_from_jianpu(
     expression: bool = True,
     melody_mode: str = "throughout",
     emotion: str = "neutral",
+    motif_sections: bool = False,
 ) -> ScoreBuildResult:
     """Jianpu image -> SongScore -> accompaniment -> MIDI (-> WAV)."""
     from backend.omr.jianpu_recognition import JianpuRecognitionError, recognize_jianpu
@@ -1240,6 +1249,7 @@ def generate_from_jianpu(
         expression=expression,
         melody_mode=melody_mode,
         emotion=emotion,
+        motif_sections=motif_sections,
     )
     score.metadata["final_bar_repaired"] = repaired
     score.metadata["source_image"] = str(recognition.source_path)

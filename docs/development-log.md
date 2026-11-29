@@ -929,3 +929,10 @@ RMS 0.0970；45 秒处的前一音从 44.625 s 持续到 47.25 s，不再在 45.
 - 新增 `backend/music/global_plan.py`，构建成品坐标 section/phrase 计划。
 - 基础 pattern 接入全局力度弧线；计划写入 metadata 和 API 摘要。
 - 新增 `backend/tests/test_global_plan.py` 3 个测试。
+
+## M6.15 动机前奏/尾奏
+
+- `texture` 新增 `motif_sections`：前奏/尾奏引用源谱开头/结尾最多 2 小节。
+- 尾音归主音；动机裁剪到段落边界；默认关闭，保持旧行为。
+- API/CLI/工作台接入；新增 `docs/motif-sections.md` 与集成测试。
+- 测试 325 collected / 324 passed + 1 skipped。

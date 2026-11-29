@@ -294,6 +294,7 @@ export async function createArrangement(
     song_sections: boolean;
     expression?: boolean;
     melody_mode?: string;
+    motif_sections?: boolean;
     trim_tail?: boolean;
     render_audio: boolean;
   },

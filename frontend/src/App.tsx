@@ -64,6 +64,7 @@ export default function App() {
   const [songSections, setSongSections] = useState(false);
   const [expressionOn, setExpressionOn] = useState(true);
   const [melodyMode, setMelodyMode] = useState<"throughout" | "guide">("throughout");
+  const [motifSections, setMotifSections] = useState(false);
   const [segments, setSegments] = useState<api.PlaybackSegment[]>([]);
   const [segmentDraft, setSegmentDraft] = useState({
     name: "",
@@ -365,6 +366,7 @@ export default function App() {
         song_sections: songSections,
         expression: expressionOn,
         melody_mode: melodyMode,
+        motif_sections: motifSections,
         trim_tail: trimTail,
         render_audio: true,
       });
@@ -925,6 +927,14 @@ export default function App() {
                     onChange={(event) => setExpressionOn(event.target.checked)}
                   />
                   力度/踏板/加花
+                </label>
+                <label className="checkbox">
+                  <input
+                    type="checkbox"
+                    checked={motifSections}
+                    onChange={(event) => setMotifSections(event.target.checked)}
+                  />
+                  动机前奏/尾奏
                 </label>
                 <label className="checkbox">
                   <input

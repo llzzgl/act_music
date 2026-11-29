@@ -1121,3 +1121,9 @@ python tools/check.py --render
 
 - `backend/tests/test_global_plan.py`：section/phrase 覆盖、力度范围与 intro/body 差异、编曲 metadata。
 - 全量 324 collected / 323 passed + 1 skipped。
+
+## M6.15 动机前奏/尾奏
+
+- 新增 `test_texture_motif_quotes_source_in_intro_and_outro`。
+- 2 小节前奏 + 2 小节尾奏引用 16 个动机音符，尾音为主音，score validate 通过。
+- 全量 325 collected / 324 passed + 1 skipped；ruff/compileall 通过。
