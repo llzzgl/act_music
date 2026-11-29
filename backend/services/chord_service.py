@@ -350,6 +350,7 @@ def render_arrangement(
     motif_sections: bool = False,
     global_density: bool = False,
     interlude_bars: int = 0,
+    interlude_development: str = "quote",
     trim_tail: bool = False,
     render_audio: bool = True,
     soundfont: str | Path | None = None,
@@ -388,6 +389,7 @@ def render_arrangement(
         motif_sections=motif_sections,
         global_density=global_density,
         interlude_bars=interlude_bars,
+        interlude_development=interlude_development,
     )
     root = Path(asset_root) if asset_root else DEFAULT_ASSET_ROOT
     out_dir = root / song_id
@@ -413,6 +415,7 @@ def render_arrangement(
         "motif_sections": bool(arrangement_score.metadata.get("motif_sections", False)),
         "global_density": bool(arrangement_score.metadata.get("global_density", False)),
         "interlude_bars": int(arrangement_score.arrangement.interlude_bars),
+        "interlude_development": interlude_development,
         "timeline": arrangement_score.timeline().as_dict(),
         "global_plan": arrangement_score.metadata.get("global_plan"),
     }
@@ -430,6 +433,7 @@ def render_arrangement(
         "motif_sections": motif_sections,
         "global_density": global_density,
         "interlude_bars": interlude_bars,
+        "interlude_development": interlude_development,
         "recommended_tempo": profile.recommended_tempo,
         "tempo_source": tempo_source(profile, tempo),
         "soundfont": str(soundfont) if soundfont else None,

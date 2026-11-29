@@ -346,6 +346,7 @@ def build_score_from_musicxml(
     motif_sections: bool = False,
     global_density: bool = False,
     interlude_bars: int = 0,
+    interlude_development: str = "quote",
 ) -> SongScore:
     """Turn a parsed MusicXML score into a performable accompaniment.
 
@@ -630,6 +631,7 @@ def build_score_from_analysis(
     motif_sections: bool = False,
     global_density: bool = False,
     interlude_bars: int = 0,
+    interlude_development: str = "quote",
 ) -> SongScore:
     """Arrange an explicit chord analysis (automatic or manually corrected).
 
@@ -783,6 +785,7 @@ def build_score_from_analysis(
             segments=tuple(parsed.metadata.get("segments", ())),
             emotion=emotion,
             motif_sections=motif_sections,
+            interlude_development=interlude_development,
         )
         notes = list(texture.notes)
     else:
@@ -973,6 +976,7 @@ def build_score_from_analysis(
             "body_repeats": body_repeats,
             "song_sections": song_sections,
             "interlude_bars": interlude_bars,
+            "interlude_development": interlude_development,
             "bar_beats": bar_beats,
             "analysis_mode": mode,
             "chord_digest": analysis.digest,

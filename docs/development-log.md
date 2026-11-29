@@ -1017,3 +1017,8 @@ RMS 0.0970；45 秒处的前一音从 44.625 s 持续到 47.25 s，不再在 45.
 
 - `GlobalPhrase` 增加张力；工作台展示乐句终止式/张力。
 - 全量 340 collected / 339 passed + 1 skipped；前端 build 通过。
+
+## M6.33 间奏展开控件
+
+- 间奏展开 `quote|sequence` 接入 API/服务/工作台，并在 config/score 回显。
+- 全量 340 collected / 339 passed + 1 skipped；前端 build 通过。

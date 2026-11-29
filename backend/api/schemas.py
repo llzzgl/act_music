@@ -189,6 +189,7 @@ class ArrangeRequest(BaseModel):
     motif_sections: bool = False
     global_density: bool = False
     interlude_bars: int = 0
+    interlude_development: Literal["quote", "sequence"] = "quote"
     trim_tail: bool = False
     render_audio: bool = True
 

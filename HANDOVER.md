@@ -783,3 +783,9 @@ feat: add M5.5 browser playback with tempo, loop and export controls
 - `GlobalPhrase` 增加 `tension`；API 摘要的计划乐句带终止式/张力。
 - 工作台计划面板增加乐句标签（P1 · 小节 · 终止式 · 张力），旧伴奏缺字段时按 0 显示。
 - bundle `index-DimflCNp.js`、CSS `index-D1e4mQHE.css`；全量 340 collected / 339 passed + 1 skipped。
+
+### M6.33 间奏展开控件（2026-11-29）
+
+- API `ArrangeRequest.interlude_development`、service/config/score 摘要回显，取值 `quote|sequence`。
+- 工作台间奏旁新增“间奏展开：原样引用/移调模进”；旧 `texture 不支持间奏` 提示已移除。
+- 前端 `index-CW2YyAs7.js`；全量 340 collected / 339 passed + 1 skipped。

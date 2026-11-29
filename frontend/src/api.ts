@@ -326,6 +326,7 @@ export async function createArrangement(
     motif_sections?: boolean;
     global_density?: boolean;
     interlude_bars?: number;
+    interlude_development?: "quote" | "sequence";
     trim_tail?: boolean;
     render_audio: boolean;
   },

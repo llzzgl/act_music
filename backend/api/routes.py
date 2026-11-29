@@ -466,6 +466,7 @@ def create_arrangement(
             motif_sections=payload.motif_sections,
             global_density=payload.global_density,
             interlude_bars=payload.interlude_bars,
+            interlude_development=payload.interlude_development,
             trim_tail=payload.trim_tail,
             render_audio=payload.render_audio,
         )

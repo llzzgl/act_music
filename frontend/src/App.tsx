@@ -67,6 +67,7 @@ export default function App() {
   const [motifSections, setMotifSections] = useState(false);
   const [globalDensity, setGlobalDensity] = useState(false);
   const [interludeBars, setInterludeBars] = useState(0);
+  const [interludeDevelopment, setInterludeDevelopment] = useState<"quote" | "sequence">("quote");
   const [segments, setSegments] = useState<api.PlaybackSegment[]>([]);
   const [segmentDraft, setSegmentDraft] = useState({
     name: "",
@@ -371,6 +372,7 @@ export default function App() {
         motif_sections: motifSections,
         global_density: globalDensity,
         interlude_bars: interludeBars,
+        interlude_development: interludeDevelopment,
         trim_tail: trimTail,
         render_audio: true,
       });
@@ -985,7 +987,7 @@ export default function App() {
                     onChange={(event) => setIntroBars(Number(event.target.value))}
                   />
                 </label>
-                <label title="仅基础伴奏型支持；texture 暂不支持">
+                <label>
                   间奏
                   <input
                     type="number"
@@ -994,6 +996,18 @@ export default function App() {
                     value={interludeBars}
                     onChange={(event) => setInterludeBars(Number(event.target.value))}
                   />
+                </label>
+                <label title="仅 texture：间奏材料原样引用或做移调模进">
+                  间奏展开
+                  <select
+                    value={interludeDevelopment}
+                    onChange={(event) =>
+                      setInterludeDevelopment(event.target.value as "quote" | "sequence")
+                    }
+                  >
+                    <option value="quote">原样引用</option>
+                    <option value="sequence">移调模进</option>
+                  </select>
                 </label>
                 <label>
                   尾奏

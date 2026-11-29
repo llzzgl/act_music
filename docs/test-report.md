@@ -1198,3 +1198,8 @@ python tools/check.py --render
 
 - `test_global_plan` 增加乐句张力范围断言。
 - 前端 build 通过；后端 340 collected / 339 passed + 1 skipped。
+
+## M6.33 间奏展开控件
+
+- API 测试断言 `interlude_development=sequence` 回显；前端 build 通过。
+- 全量 340 collected / 339 passed + 1 skipped。

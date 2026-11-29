@@ -183,6 +183,8 @@ def test_arrangement_exposes_expression_guide_and_segments(tmp_path: Path) -> No
             "pattern": "texture",
             "expression": True,
             "melody_mode": "guide",
+            "interlude_bars": 1,
+            "interlude_development": "sequence",
             "render_audio": False,
         },
     )
@@ -191,6 +193,8 @@ def test_arrangement_exposes_expression_guide_and_segments(tmp_path: Path) -> No
     assert body["status"] == "ready"
     assert body["config"]["expression"] is True
     assert body["config"]["melody_mode"] == "guide"
+    assert body["config"]["interlude_development"] == "sequence"
+    assert body["score"]["interlude_development"] == "sequence"
     assert body["score"]["melody_mode"] == "guide"
     segment = body["score"]["segments"][0]
     assert segment["name"] == "全曲"
