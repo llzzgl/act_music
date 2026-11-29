@@ -508,3 +508,13 @@
   body repeat 的 tempo/key/time 事件复制；`texture` 仍暂要求等长小节。
 - 测试 313 collected / 312 passed + 1 skipped。
 - 下一步：P0-3 段落存储按时间轴重算绝对拍位，并引入 PlaybackController。
+
+## P0-3 实施状态（2026-11-29）
+
+- 段落已迁到独立 `playback_segments` 表，并用 `ScoreTimeline` 的真实小节窗口
+  计算 `start_beat/end_beat/play_from_beat`；段落 PUT 不再创建 score revision。
+- `frontend/src/playbackController.ts` 已接入 `idle/preparing/playing/paused/
+  transitioning/error` 状态与待接段 cue；`stop()`/`seekToBar()` 清理 cue，
+  WAV 交叉淡化失败进入 error 并停住旧 deck。
+- 纯 TS 状态机测试：`cd frontend && npm run test:controller`。
+- 下一步进入 P1：和弦 Viterbi/转位/局部调式与自适应窗口。
