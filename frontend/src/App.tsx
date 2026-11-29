@@ -885,6 +885,9 @@ export default function App() {
                               ? "谱面和弦"
                               : "推断"}
                           {window.is_locked ? " · 已锁定" : ""}
+                          {window.source !== "manual" && window.confidence != null
+                            ? ` · ${Math.round(window.confidence * 100)}%`
+                            : ""}
                         </td>
                       </tr>
                     ))}

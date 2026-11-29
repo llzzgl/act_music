@@ -83,8 +83,14 @@ def test_candidates_are_ranked_and_limited_by_top_k() -> None:
     assert first.candidates[0].root_pc == first.root_pc
     assert first.candidates[0].quality == first.quality
     assert first.candidates[0].score >= first.candidates[1].score
-    # Scores are heuristics; confidence stays None so nothing looks probabilistic.
-    assert first.confidence is None
+    # The margin heuristic is deliberately conservative, never a probability of 1.
+    assert first.confidence is not None
+    assert 0.01 <= first.confidence <= 0.99
+    assert all(event.confidence is not None for event in analysis.events)
+    evaluation = evaluate_dataset(EXPECTED)[0]
+    assert 0.0 <= evaluation.mean_confidence <= 1.0
+    assert 0.0 <= evaluation.brier <= 1.0
+    assert 0.0 <= evaluation.ece <= 1.0
 
 
 def test_an_acceptable_alternative_counts_as_a_hit() -> None:

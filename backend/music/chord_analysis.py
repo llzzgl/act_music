@@ -20,6 +20,8 @@ the top candidates and let the user override them.
 
 from __future__ import annotations
 
+import math
+
 from backend.models.chord_event import (
     ChordAnalysis,
     ChordCandidate,
@@ -297,6 +299,19 @@ def _evidence_window(
     return start, middle
 
 
+def _margin_confidence(margin: float) -> float:
+    """Conservative confidence from the gap between the two best candidates.
+
+    The heuristic scores are not probabilities.  This monotonic mapping keeps a
+    single plausible chord below 1.0 and an ambiguous tie near 0.4, so the UI
+    can distinguish "clear" from "needs review" without pretending to be a
+    statistically calibrated posterior.
+    """
+    margin = max(0.0, float(margin))
+    value = 1.0 / (1.0 + math.exp(-(2.5 * margin - 0.05)))
+    return round(min(0.99, max(0.01, value)), 4)
+
+
 def _progression_bonus(previous_degree: int | None, degree: int) -> float:
     if previous_degree is None:
         return 0.0
@@ -493,6 +508,12 @@ def analyze_chords(
                 continue
             candidates.append((candidate_score, degree, inversion, spec))
 
+        candidate_scores = [item[0] for item in candidates]
+        margin = (
+            candidate_scores[0] - candidate_scores[1]
+            if len(candidate_scores) > 1
+            else 5.0
+        )
         events.append(
             ChordEvent(
                 root_pc=selected_spec.root_pc,
@@ -525,7 +546,7 @@ def analyze_chords(
                     )
                     for candidate_score, _, candidate_inversion, candidate_spec in candidates
                 ),
-                confidence=None,
+                confidence=_margin_confidence(margin),
                 source=ChordSource.INFERRED,
             )
         )

@@ -1147,3 +1147,9 @@ python tools/check.py --render
 
 - 新增 `test_texture_supports_pickup_and_meter_changes`。
 - 全量 333 collected / 332 passed + 1 skipped。
+
+## M6.22 和弦置信度
+
+- 新增 `confidence` 断言与 Brier/ECE 范围检查。
+- dev 80 窗口 / held-out 44 窗口 Top-1 1.000；Brier 0.010/0.011，ECE 0.095/0.102。
+- 全量 333 collected / 332 passed + 1 skipped。

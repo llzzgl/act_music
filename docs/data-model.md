@@ -257,8 +257,8 @@ ArrangementVersion(version, chords_digest, midi_path, wav_path=None, created_at=
 
 - `ChordSource ∈ {inferred, musicxml, printed, manual}`；`printed` 表示简谱谱面上 OCR 的
   和弦，`manual_edited(**changes)` 会把 `source` 置为 `manual` 并锁定，自动分析不得覆盖锁定事件。
-- `candidates` 是 Top-K 候选，`score` 是启发式评分，`confidence` 默认 `None`；
-  任何界面都不能把评分显示为概率。
+- `candidates` 是 Top-K 候选，`score` 是启发式评分；`confidence` 是 0–1 的 margin 映射，
+  不是后验概率，界面只能显示为“置信度”。
 - `ChordAnalysis.to_chords()` 产出编曲器使用的 `Chord`；`chord_digest(events)` 对
   规范化 JSON 做 SHA-256，`ArrangementVersion.is_stale(digest)` 判断旧 MIDI/WAV 是否过期。
 - 候选包含三和弦与 `maj7`/`min7`/`dom7`/`m7b5`，以及 `sus2`/`sus4`/`aug`（和声小调 III+、vii°7 暂不支持）。

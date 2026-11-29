@@ -1,8 +1,9 @@
 """Offline evaluation of inferred chords against hand-checked labels.
 
 The dataset lives next to the fixtures as JSON so it can grow without touching
-code.  Metrics are plain accuracies; the underlying scores are heuristics and
-must never be presented as probabilities.
+code.  Metrics are plain accuracies plus diagnostic confidence calibration
+(mean confidence, Brier and ECE).  The underlying scores are heuristics and the
+event confidence is a conservative margin mapping, not a posterior probability.
 """
 
 from __future__ import annotations
@@ -53,6 +54,9 @@ class Evaluation:
     root_accuracy: float
     quality_accuracy: float
     inversion_accuracy: float
+    mean_confidence: float
+    brier: float
+    ece: float
     misses: tuple[str, ...]
 
     def as_dict(self) -> dict[str, object]:
@@ -64,6 +68,9 @@ class Evaluation:
             "root_accuracy": self.root_accuracy,
             "quality_accuracy": self.quality_accuracy,
             "inversion_accuracy": self.inversion_accuracy,
+            "mean_confidence": self.mean_confidence,
+            "brier": self.brier,
+            "ece": self.ece,
             "misses": list(self.misses),
         }
 
@@ -119,6 +126,8 @@ def evaluate(analysis: ChordAnalysis, annotation: Annotation, *, top_k: int = 3)
     root_hits = 0
     quality_hits = 0
     inversion_hits = 0
+    confidences: list[float] = []
+    outcomes: list[float] = []
     misses: list[str] = []
 
     for index, (event, label) in enumerate(zip(events, annotation.windows, strict=True)):
@@ -127,8 +136,12 @@ def evaluate(analysis: ChordAnalysis, annotation: Annotation, *, top_k: int = 3)
                 f"{annotation.name}: window {index + 1} starts at {event.start_beat:g}, "
                 f"label expects {label.start_beat:g}"
             )
-        if label.accepts(event.root_pc, event.quality):
+        correct = 1.0 if label.accepts(event.root_pc, event.quality) else 0.0
+        if correct:
             top1_hits += 1
+        if event.confidence is not None:
+            confidences.append(float(event.confidence))
+            outcomes.append(correct)
         if any(
             label.accepts(candidate.root_pc, candidate.quality)
             for candidate in event.candidates[:top_k]
@@ -148,6 +161,31 @@ def evaluate(analysis: ChordAnalysis, annotation: Annotation, *, top_k: int = 3)
             )
 
     total = len(events)
+    if confidences:
+        mean_confidence = sum(confidences) / len(confidences)
+        brier = sum(
+            (confidence - outcome) ** 2
+            for confidence, outcome in zip(confidences, outcomes, strict=True)
+        ) / len(confidences)
+        # Ten equal-width bins; the dataset is small, so this is diagnostic only.
+        ece = 0.0
+        for index in range(10):
+            lower, upper = index / 10, (index + 1) / 10
+            bucket = [
+                (confidence, outcome)
+                for confidence, outcome in zip(confidences, outcomes, strict=True)
+                if lower <= confidence < upper or (index == 9 and confidence == 1.0)
+            ]
+            if bucket:
+                bucket_confidence = sum(item[0] for item in bucket) / len(bucket)
+                bucket_accuracy = sum(item[1] for item in bucket) / len(bucket)
+                ece += (len(bucket) / len(confidences)) * abs(
+                    bucket_confidence - bucket_accuracy
+                )
+    else:
+        mean_confidence = 0.0
+        brier = 0.0
+        ece = 0.0
     return Evaluation(
         name=annotation.name,
         windows=total,
@@ -156,6 +194,9 @@ def evaluate(analysis: ChordAnalysis, annotation: Annotation, *, top_k: int = 3)
         root_accuracy=root_hits / total,
         quality_accuracy=quality_hits / total,
         inversion_accuracy=inversion_hits / total,
+        mean_confidence=mean_confidence,
+        brier=brier,
+        ece=ece,
         misses=tuple(misses),
     )
 
@@ -182,14 +223,19 @@ def evaluate_dataset(directory: Path | str, *, top_k: int = 3) -> tuple[Evaluati
 
 def format_evaluations(evaluations: tuple[Evaluation, ...]) -> str:
     """Human-readable table; used by tests, docs and future CLI reporting."""
-    header = f"{'dataset':<26} {'win':>3} {'top1':>6} {'top3':>6} {'root':>6} {'qual':>6} {'inv':>6}"
+    header = (
+        f"{'dataset':<26} {'win':>3} {'top1':>6} {'top3':>6} {'root':>6} "
+        f"{'qual':>6} {'inv':>6} {'conf':>6} {'brier':>6} {'ece':>6}"
+    )
     lines = [header, "-" * len(header)]
     for evaluation in evaluations:
         lines.append(
             f"{evaluation.name:<26} {evaluation.windows:>3} "
             f"{evaluation.top1_accuracy:>6.2f} {evaluation.top3_recall:>6.2f} "
             f"{evaluation.root_accuracy:>6.2f} {evaluation.quality_accuracy:>6.2f} "
-            f"{evaluation.inversion_accuracy:>6.2f}"
+            f"{evaluation.inversion_accuracy:>6.2f} "
+            f"{evaluation.mean_confidence:>6.2f} {evaluation.brier:>6.3f} "
+            f"{evaluation.ece:>6.3f}"
         )
         for miss in evaluation.misses:
             lines.append(f"  miss: {miss}")

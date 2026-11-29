@@ -147,6 +147,7 @@ class ChordWindowOut(BaseModel):
     inversion: int = 0
     source: str
     is_locked: bool
+    confidence: float | None = None
     candidates: list[ChordCandidateOut] = Field(default_factory=list)
 
 

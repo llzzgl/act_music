@@ -358,6 +358,7 @@ def _chord_out(row: dict[str, Any], analysis: Any) -> ChordAnalysisOut:
             inversion=event.inversion,
             source=event.source.value,
             is_locked=event.is_locked,
+            confidence=event.confidence,
             candidates=[ChordCandidateOut(**candidate_to_dict(item)) for item in event.candidates],
         )
         for index, event in enumerate(analysis.events)

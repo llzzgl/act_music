@@ -722,3 +722,9 @@ feat: add M5.5 browser playback with tempo, loop and export controls
 - `arrange_texture` 接收 `bar_windows`，旋律按源谱 `ScoreTimeline` 映射，伴奏/间奏按成品小节窗口定位；弱起、不规则小节和变拍号可用。
 - 新增 `test_texture_supports_pickup_and_meter_changes`。
 - 测试 333 collected / 332 passed + 1 skipped；前端 `index-RQ1qCrk5.js`。
+
+### M6.22 和弦置信度（2026-11-29）
+
+- `ChordEvent.confidence` 由 Viterbi 候选 margin 映射，API/UI 显示；`ChordEvaluation` 增加 mean confidence/Brier/ECE。
+- dev/held-out Top-1 1.000；Brier 0.010/0.011，ECE 0.095/0.102；置信度仍是启发式，非后验概率。
+- 测试 333 collected / 332 passed + 1 skipped；前端 `index-C5YBKDHY.js`。

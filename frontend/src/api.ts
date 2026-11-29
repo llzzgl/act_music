@@ -169,6 +169,7 @@ export type ChordWindow = {
   inversion: number;
   source: string;
   is_locked: boolean;
+  confidence?: number | null;
   candidates: ChordCandidate[];
 };
 

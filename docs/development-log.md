@@ -959,3 +959,9 @@ RMS 0.0970；45 秒处的前一音从 44.625 s 持续到 47.25 s，不再在 45.
 
 - `arrange_texture` 使用成品 `bar_windows` 与源谱 `ScoreTimeline`，支持弱起、变拍和不规则小节。
 - 测试 333 collected / 332 passed + 1 skipped。
+
+## M6.22 和弦置信度
+
+- Viterbi 候选 margin 映射为 0.01–0.99 置信度；API/UI 展示。
+- 评测新增 mean confidence、Brier、ECE；dev/held-out Brier 0.010/0.011。
+- 测试 333 collected / 332 passed + 1 skipped。

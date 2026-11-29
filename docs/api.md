@@ -201,7 +201,7 @@ PATCH /api/v1/songs/{song_id}/score
   "windows": [{
     "index": 0, "root_pc": 0, "quality": "maj", "symbol": "C",
     "start_beat": 0.0, "duration": 4.0, "bass_pc": 0, "inversion": 0,
-    "source": "inferred", "is_locked": false,
+    "source": "inferred", "is_locked": false, "confidence": 0.905,
     "candidates": [{"root_pc": 0, "quality": "maj", "score": 2.8, "symbol": "C", "inversion": 0}]
   }]
 }
