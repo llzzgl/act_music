@@ -12,12 +12,22 @@ from dataclasses import replace
 
 from backend.models.arrangement_plan import ArrangementPlan
 from backend.models.song_score import MusicNote, SongScore
+from backend.music.theory import parse_key_name
 
 
 def _nearest_pitch_class(pitch: int, pitch_class: int) -> int:
     target = (pitch // 12) * 12 + pitch_class
     candidates = [target - 12, target, target + 12]
     return min(candidates, key=lambda value: (abs(value - pitch), value))
+
+
+def sequence_interval(key_signature: str) -> int:
+    """Return a diatonic third (major key: +4, minor key: +3)."""
+    try:
+        _, mode = parse_key_name(key_signature)
+    except (TypeError, ValueError):
+        return 3
+    return 4 if mode == "major" else 3
 
 
 def motif_notes(

@@ -789,3 +789,8 @@ feat: add M5.5 browser playback with tempo, loop and export controls
 - API `ArrangeRequest.interlude_development`、service/config/score 摘要回显，取值 `quote|sequence`。
 - 工作台间奏旁新增“间奏展开：原样引用/移调模进”；旧 `texture 不支持间奏` 提示已移除。
 - 前端 `index-CW2YyAs7.js`；全量 340 collected / 339 passed + 1 skipped。
+
+### M6.34 调内模进音程（2026-11-29）
+
+- `sequence_interval()` 按调性给间奏模进选音程：大调 +4、小调 +3、无法解析回退 +3。
+- 全量 341 collected / 340 passed + 1 skipped；ruff/compileall/pytest 通过。

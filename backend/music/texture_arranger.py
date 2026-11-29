@@ -31,7 +31,12 @@ from backend.music.expression import (
     build_expression_plan,
     dynamic_velocity,
 )
-from backend.music.motif import develop_motif, motif_notes, select_interlude_phrase
+from backend.music.motif import (
+    develop_motif,
+    motif_notes,
+    select_interlude_phrase,
+    sequence_interval,
+)
 from backend.music.phrase_analysis import build_arrangement_plan
 from backend.music.theory import CHORD_INTERVALS, midi_pitch, parse_key_name
 from backend.music.timeline import BarPosition
@@ -580,6 +585,7 @@ def arrange_texture(
     emotion: str = "neutral",
     motif_sections: bool = False,
     interlude_development: str = "quote",
+    sequence_semitones: int | None = None,
     bar_windows: Sequence[BarPosition] | None = None,
 ) -> TextureArrangement:
     """Keep or guide the melody and add phrase-aware expression and accompaniment.
@@ -704,6 +710,11 @@ def arrange_texture(
                 "phrase_index": phrase_index,
                 "tension": round(tension, 4),
                 "development": interlude_development,
+                "sequence_semitones": (
+                    sequence_semitones
+                    if sequence_semitones is not None
+                    else sequence_interval(analysis.key_signature)
+                ),
             }
         if not interlude_motif:
             interlude_motif = list(
@@ -724,7 +735,15 @@ def arrange_texture(
             }
         if interlude_development == "sequence":
             interlude_motif = list(
-                develop_motif(interlude_motif, max_end=outro_start)
+                develop_motif(
+                    interlude_motif,
+                    max_end=outro_start,
+                    sequence_semitones=(
+                        sequence_semitones
+                        if sequence_semitones is not None
+                        else sequence_interval(analysis.key_signature)
+                    ),
+                )
             )
         interlude_motif = _avoid_overlap(interlude_motif, (*melody, *right_comp))
         right_comp.extend(interlude_motif)

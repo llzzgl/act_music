@@ -1203,3 +1203,8 @@ python tools/check.py --render
 
 - API 测试断言 `interlude_development=sequence` 回显；前端 build 通过。
 - 全量 340 collected / 339 passed + 1 skipped。
+
+## M6.34 调内模进音程
+
+- 新增 `test_sequence_interval_uses_a_diatonic_third`。
+- 全量 341 collected / 340 passed + 1 skipped。

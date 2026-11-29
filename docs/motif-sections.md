@@ -70,3 +70,9 @@ python -m backend.cli.main --jianpu score.jpg --pattern texture --motif-sections
 
 `texture` 的 `interlude_development` 可选 `quote`（默认，原样引用）或 `sequence`（模进），
 记录在 `interlude_source["development"]`。当前仅在内部 API 暴露，未加入工作台控件。
+
+
+## 模进音程
+
+- `sequence_interval(key_signature)`：大调 +4 半音、小调 +3 半音，保证移调后仍落在调内三度。
+- 间奏 `interlude_development="sequence"` 未显式指定时使用该音程；不可解析调性回退 +3。

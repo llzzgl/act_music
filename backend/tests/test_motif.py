@@ -2,7 +2,12 @@ from __future__ import annotations
 
 from backend.models.arrangement_plan import ArrangementPlan, PhrasePlan
 from backend.models.song_score import MusicNote
-from backend.music.motif import develop_motif, motif_notes, select_interlude_phrase
+from backend.music.motif import (
+    develop_motif,
+    motif_notes,
+    select_interlude_phrase,
+    sequence_interval,
+)
 from backend.tests.test_musicxml_integration import parsed
 
 
@@ -81,3 +86,9 @@ def test_develop_motif_repeats_as_a_sequence_and_clips_to_room() -> None:
     assert max(note.end_beat for note in clipped) <= 6.0
     # No room for a second statement: preserve the quote unchanged.
     assert develop_motif(notes, max_end=4.0) == notes
+
+
+def test_sequence_interval_uses_a_diatonic_third() -> None:
+    assert sequence_interval("C major") == 4
+    assert sequence_interval("A minor") == 3
+    assert sequence_interval("not a key") == 3

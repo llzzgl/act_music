@@ -98,7 +98,7 @@
 - M6.15（统一时间轴）：新增 `ScoreTimeline`，按真实 `measures` 和高低 tempo map 换算
   小节/拍/秒；播放器改用 `frontend/src/timeline.ts`，WAV 跳转、MIDI 调度、接段和
   歌词句尾不再使用固定 BPM × 小节数。
-- 340 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
+- 341 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
 
 ## 目录结构
 
