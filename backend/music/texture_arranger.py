@@ -31,7 +31,7 @@ from backend.music.expression import (
     build_expression_plan,
     dynamic_velocity,
 )
-from backend.music.motif import motif_notes, select_interlude_phrase
+from backend.music.motif import develop_motif, motif_notes, select_interlude_phrase
 from backend.music.phrase_analysis import build_arrangement_plan
 from backend.music.theory import CHORD_INTERVALS, midi_pitch, parse_key_name
 from backend.music.timeline import BarPosition
@@ -571,6 +571,7 @@ def arrange_texture(
     segments: Sequence[dict[str, object]] = (),
     emotion: str = "neutral",
     motif_sections: bool = False,
+    interlude_development: str = "quote",
     bar_windows: Sequence[BarPosition] | None = None,
 ) -> TextureArrangement:
     """Keep or guide the melody and add phrase-aware expression and accompaniment.
@@ -673,6 +674,8 @@ def arrange_texture(
     interlude_motif: list[MusicNote] = []
     interlude_source: dict[str, object] | None = None
     if interlude_bars:
+        if interlude_development not in ("quote", "sequence"):
+            raise ValueError("interlude_development must be 'quote' or 'sequence'")
         start_bar, motif_bars, reason, phrase_index, tension = select_interlude_phrase(
             plan, interlude_bars=int(interlude_bars)
         )
@@ -692,6 +695,7 @@ def arrange_texture(
                 "reason": reason,
                 "phrase_index": phrase_index,
                 "tension": round(tension, 4),
+                "development": interlude_development,
             }
         if not interlude_motif:
             interlude_motif = list(
@@ -710,6 +714,10 @@ def arrange_texture(
                 "phrase_index": None,
                 "tension": None,
             }
+        if interlude_development == "sequence":
+            interlude_motif = list(
+                develop_motif(interlude_motif, max_end=outro_start)
+            )
         interlude_motif = _avoid_overlap(interlude_motif, (*melody, *right_comp))
         right_comp.extend(interlude_motif)
     if melody_mode == "guide":

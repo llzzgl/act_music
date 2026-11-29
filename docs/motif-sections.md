@@ -62,3 +62,11 @@ python -m backend.cli.main --jianpu score.jpg --pattern texture --motif-sections
 
 `TextureArrangement.interlude_source` / `metadata["texture"]["interlude_source"]` 记录
 `start_bar`、`bars`、`reason`、`phrase_index`、`tension`，便于 UI/日志解释。
+
+## 动机展开
+
+`develop_motif(notes, max_end=..., sequence_semitones=3)` 在间奏剩余空间内把选定动机
+按原样重复并逐次移调，形成上行/下行模进；越过 `max_end` 的音符会裁剪，放不下则跳过。
+
+`texture` 的 `interlude_development` 可选 `quote`（默认，原样引用）或 `sequence`（模进），
+记录在 `interlude_source["development"]`。当前仅在内部 API 暴露，未加入工作台控件。

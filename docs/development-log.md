@@ -981,3 +981,8 @@ RMS 0.0970；45 秒处的前一音从 44.625 s 持续到 47.25 s，不再在 45.
 - 由乐句张力/密度选择间奏动机，记录 `interlude_source`；无候选回退结尾。
 - 间奏动机做同音高避让，texture 输出前修复同音高重叠。
 - 测试 336 collected / 335 passed + 1 skipped。
+
+## M6.26 动机展开
+
+- `develop_motif` 支持上行/下行模进、越界裁剪；texture 增加 `interlude_development`。
+- 测试 337 collected / 336 passed + 1 skipped。

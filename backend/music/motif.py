@@ -7,6 +7,7 @@ song instead of falling back to an unrelated stock cadence.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import replace
 
 from backend.models.arrangement_plan import ArrangementPlan
@@ -104,3 +105,51 @@ def select_interlude_phrase(
         f"{best.cadence}）"
     )
     return best.start_bar, bars, reason, best.index, best.tension
+
+
+def develop_motif(
+    notes: Sequence[MusicNote],
+    *,
+    max_end: float,
+    sequence_semitones: int = 3,
+) -> tuple[MusicNote, ...]:
+    """Repeat a motif as a rising sequence while the destination has room.
+
+    The source material is kept first; subsequent copies start at the end of the
+    previous copy and are transposed by ``sequence_semitones``.  Notes that would
+    cross ``max_end`` are clipped, and copies that do not fit at all are skipped.
+    """
+    if not notes:
+        return ()
+    ordered = sorted(notes, key=lambda note: (note.start_beat, note.pitch))
+    first = ordered[0].start_beat
+    span = max(note.end_beat for note in ordered) - first
+    if span <= 0:
+        return tuple(ordered)
+    result = list(ordered)
+    offset = span
+    direction = 1 if sequence_semitones >= 0 else -1
+    step = abs(int(sequence_semitones)) or 3
+    while first + offset + span <= max_end + 1e-6:
+        transposed = step * direction * (offset // span)
+        for note in ordered:
+            start = note.start_beat + offset
+            if start >= max_end - 1e-6:
+                continue
+            duration = min(note.duration, max_end - start)
+            if duration <= 0.05:
+                continue
+            pitch = note.pitch + int(transposed)
+            if not 0 <= pitch <= 127:
+                continue
+            result.append(
+                replace(
+                    note,
+                    pitch=pitch,
+                    start_beat=start,
+                    duration=duration,
+                    velocity=max(1, min(127, note.velocity - 3)),
+                )
+            )
+        offset += span
+    return tuple(sorted(result, key=lambda note: (note.start_beat, note.pitch)))

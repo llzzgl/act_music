@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from backend.models.arrangement_plan import ArrangementPlan, PhrasePlan
-from backend.music.motif import motif_notes, select_interlude_phrase
+from backend.models.song_score import MusicNote
+from backend.music.motif import develop_motif, motif_notes, select_interlude_phrase
 from backend.tests.test_musicxml_integration import parsed
 
 
@@ -64,3 +65,19 @@ def test_motif_notes_can_start_from_a_selected_source_bar() -> None:
     assert {note.pitch for note in notes} == {
         note.pitch for note in source.notes if note.start_beat >= 4.0
     }
+
+
+def test_develop_motif_repeats_as_a_sequence_and_clips_to_room() -> None:
+    notes = (
+        MusicNote(pitch=60, start_beat=0.0, duration=1.0),
+        MusicNote(pitch=64, start_beat=2.0, duration=2.0),
+    )
+    developed = develop_motif(notes, max_end=12.0, sequence_semitones=3)
+    assert len(developed) == 6
+    assert [note.start_beat for note in developed] == [0.0, 2.0, 4.0, 6.0, 8.0, 10.0]
+    assert [note.pitch for note in developed] == [60, 64, 63, 67, 66, 70]
+    # The last copy is clipped at the destination boundary.
+    clipped = develop_motif(notes, max_end=6.0, sequence_semitones=3)
+    assert max(note.end_beat for note in clipped) <= 6.0
+    # No room for a second statement: preserve the quote unchanged.
+    assert develop_motif(notes, max_end=4.0) == notes

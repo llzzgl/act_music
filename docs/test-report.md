@@ -1162,3 +1162,8 @@ python tools/check.py --render
 
 - 新增 `test_select_interlude_phrase_prefers_tension_but_skips_the_final_phrase`、`test_motif_notes_can_start_from_a_selected_source_bar`。
 - 手动验证参考曲间奏选择 bar 5（phrase 2）；全量 336 collected / 335 passed + 1 skipped。
+
+## M6.26 动机展开
+
+- 新增 `test_develop_motif_repeats_as_a_sequence_and_clips_to_room`：两次上行模进、边界裁剪、无空间时保持原样。
+- 全量 337 collected / 336 passed + 1 skipped。
