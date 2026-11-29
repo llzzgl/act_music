@@ -543,7 +543,7 @@ body {
 }
 
 .playback-bar label.checkbox {
-  color: var(--text);
+  color: #1f2430;
 }
 
 .playback-bar input[type="number"] {
@@ -569,7 +569,7 @@ body {
 
 .bpm {
   min-width: 68px;
-  color: var(--text);
+  color: #1f2430;
 }
 
 .playback-sections {
@@ -863,4 +863,45 @@ body {
 .lyric-hint .link {
   font-size: 12px;
   white-space: nowrap;
+}
+
+
+.plan-panel {
+  margin-top: 14px;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+
+.plan-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.plan-head span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.plan-sections {
+  display: grid;
+  gap: 4px;
+}
+
+.plan-section {
+  display: grid;
+  grid-template-columns: 1.2fr 1.2fr 0.9fr 1fr;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: #f7f8fa;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.plan-section .plan-name {
+  color: #1f2430;
+  font-weight: 600;
 }

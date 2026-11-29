@@ -1178,3 +1178,8 @@ python tools/check.py --render
 
 - 新增 `test_bass_prefers_left_hand_voice_when_present`。
 - 全量 338 collected / 337 passed + 1 skipped。
+
+## M6.29 编曲计划展示
+
+- 前端 `npm run build` 通过；后端 338 collected / 337 passed + 1 skipped。
+- 计划面板为纯展示，旧伴奏缺少 `global_plan` 时自动隐藏。

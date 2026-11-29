@@ -1050,6 +1050,29 @@ export default function App() {
                 点候选和弦即可替换并锁定；拆分会把当前窗口按拍位切成两个和弦窗口。
                 修改音符或和弦后旧伴奏会被标记为过期，重新点击“生成伴奏”即可。
               </p>
+              {arrangement?.score.global_plan && (
+                <div className="plan-panel">
+                  <div className="plan-head">
+                    <strong>编曲计划</strong>
+                    <span>
+                      {arrangement.score.global_plan.sections.length} 段 ·{" "}
+                      {arrangement.score.global_plan.phrases?.length ?? 0} 乐句 ·{" "}
+                      {arrangement.score.global_plan.pattern} ·{" "}
+                      {Math.round(Number(arrangement.config?.tempo ?? arrangement.tempo))} BPM
+                    </span>
+                  </div>
+                  <div className="plan-sections">
+                    {arrangement.score.global_plan.sections.map((section) => (
+                      <div className="plan-section" key={`${section.kind}-${section.start_bar}`}>
+                        <span className="plan-name">{section.name}</span>
+                        <span>第 {section.start_bar}–{section.end_bar} 小节</span>
+                        <span>密度 {section.density.toFixed(2)}</span>
+                        <span>{section.texture}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </>
           )}
         </section>

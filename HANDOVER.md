@@ -761,3 +761,9 @@ feat: add M5.5 browser playback with tempo, loop and export controls
 
 - `_bass_note` 在存在 `voice=1`（左手）时只在左手音中取低音，避免右手高音被误判为转位低音；无左手声部时保持原逻辑。
 - 新增 `test_bass_prefers_left_hand_voice_when_present`；全量 338 collected / 337 passed + 1 skipped。
+
+### M6.29 编曲计划展示（2026-11-29）
+
+- 工作台“和弦与伴奏”面板展示 `score.global_plan`：段落、成品小节、密度、织体，以及 pattern/BPM/乐句数；旧伴奏无字段时隐藏。
+- 前端 `api.ts` 增加 `GlobalPlan`/`GlobalPlanSection` 类型；bundle `index-DmgXJrvz.js`、CSS `index-BozUxwL1.css`。
+- 全量测试保持 338 collected / 337 passed + 1 skipped；`npm run build` 通过。

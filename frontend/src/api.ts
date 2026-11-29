@@ -218,8 +218,28 @@ export type Arrangement = {
     expression?: boolean;
     melody_mode?: string;
     timeline?: Timeline;
+    global_plan?: GlobalPlan;
   };
 };
+
+export interface GlobalPlanSection {
+  name: string;
+  kind: string;
+  start_bar: number;
+  end_bar: number;
+  density: number;
+  texture: string;
+}
+
+export interface GlobalPlan {
+  total_bars: number;
+  total_beats: number;
+  pattern: string;
+  emotion: string;
+  melody_mode: string;
+  sections: GlobalPlanSection[];
+  phrases?: { index: number; section: string; start_bar: number; end_bar: number; density: number }[];
+}
 
 export async function getChords(songId: string): Promise<ChordDoc> {
   return request<ChordDoc>(`/songs/${songId}/chords`);
