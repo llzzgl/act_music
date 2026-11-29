@@ -57,7 +57,10 @@ def test_arrangement_wraps_the_parsed_body_in_intro_and_outro() -> None:
 def test_parsed_tempo_is_kept_and_tempo_changes_are_shifted_after_the_intro() -> None:
     score = build_score_from_musicxml(parsed("tempo_changes.musicxml"), pattern="block")
 
-    assert [(mark.beat, mark.bpm) for mark in score.tempo_map] == [(0.0, 120.0), (20.0, 60.0)]
+    assert [(mark.beat, mark.bpm) for mark in score.tempo_map] == [
+        (0.0, 120.0),
+        (20.0, 60.0),
+    ]
     assert score.tempo == 120.0
 
 
@@ -74,9 +77,13 @@ def test_minor_key_is_arranged_in_minor_mode() -> None:
     assert body == ["Am", "Em"]
 
 
-def test_pickup_measures_are_reported_as_unsupported() -> None:
-    with pytest.raises(ValueError, match="pickup"):
-        build_score_from_musicxml(parsed("pickup.musicxml"))
+def test_pickup_measures_are_preserved() -> None:
+    built = build_score_from_musicxml(parsed("pickup.musicxml"), pattern="block")
+
+    assert built.total_bars == 10
+    assert [measure.duration for measure in built.measures] == [1.0, 4.0] * 5
+    assert built.measures[0].duration == 1.0
+    assert built.measures[1].start_beat == 1.0
 
 
 def test_body_repeats_and_song_derived_sections() -> None:
@@ -180,3 +187,41 @@ def test_midi_contains_the_shifted_tempo_change(work_dir: Path) -> None:
     info = inspect_midi(midi_path)
     assert [round(item["time"], 3) for item in info["tempo_changes"]] == [0.0, 10.0]
     assert [item["bpm"] for item in info["tempo_changes"]] == [120.0, 60.0]
+
+
+def test_body_repeats_copy_tempo_events() -> None:
+    score = build_score_from_musicxml(
+        parsed("tempo_changes.musicxml"), pattern="block", body_repeats=2
+    )
+
+    assert [(mark.beat, mark.bpm) for mark in score.tempo_map] == [
+        (0.0, 120.0),
+        (20.0, 60.0),
+        (24.0, 120.0),
+        (28.0, 60.0),
+    ]
+    assert score.total_beats == 48.0
+    assert score.duration_seconds == pytest.approx(36.0)
+
+
+def test_multiple_time_signatures_are_preserved() -> None:
+    source = parsed("meter_changes.musicxml")
+    built = build_score_from_musicxml(
+        source, pattern="block", intro_bars=1, outro_bars=1, body_repeats=2
+    )
+
+    assert [measure.duration for measure in built.measures] == [4.0, 4.0, 3.0, 4.0, 3.0, 3.0]
+    assert [measure.measure_number for measure in built.measures] == list(range(1, 7))
+    assert built.measures[2].time_signature.numerator == 3
+    assert built.measures[3].time_signature.numerator == 4
+    assert [(event.beat, event.time_signature.numerator) for event in built.time_signature_events] == [
+        (0.0, 4),
+        (4.0, 4),
+        (8.0, 3),
+        (11.0, 4),
+        (15.0, 3),
+        (18.0, 3),
+    ]
+    timeline = built.timeline()
+    assert [bar.duration for bar in timeline.bars] == [4.0, 4.0, 3.0, 4.0, 3.0, 3.0]
+    assert timeline.total_beats == built.total_beats

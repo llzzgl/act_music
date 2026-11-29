@@ -1085,3 +1085,21 @@ cd frontend && npm run build
 ### 未覆盖
 
 - 编曲器非均匀小节、段落存储的绝对拍位重算尚未实现（P0-2/P0-3）。
+
+## M6.16 P0-2 编曲器时间轴（2026-11-29）
+
+```bash
+python -m pytest --tb=no
+# 313 collected / 312 passed + 1 skipped
+python tools/check.py --render
+# ruff=ok, compileall=ok, pytest=ok, render=ok
+```
+
+- 编曲器改用 `ScoreTimeline` 的小节窗口，删除「单一拍号 + 每小节满拍」校验；
+  新增 `pickup.musicxml` 编曲测试、`meter_changes.musicxml` 4/4→3/4 测试。
+- body repeat 会复制 tempo/key/time 事件；`tempo_changes.musicxml` 两次重复的
+  总时长为 36.0 s（修复前 38.0 s），tempo map 为
+  `[(0,120),(20,60),(24,120),(28,60)]`。
+- 旧测试 `test_pickup_measures_are_reported_as_unsupported` 改为
+  `test_pickup_measures_are_preserved`，断言 10 小节、首小节 1 拍、后续 4 拍。
+- 限制：`texture` 仍要求全曲等长小节；段落存储的绝对拍位重算仍待 P0-3。

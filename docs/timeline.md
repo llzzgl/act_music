@@ -5,7 +5,8 @@
 播放、接段、歌词对齐和 WAV 跳转必须共享同一套「小节号 ↔ 绝对拍位 ↔ 秒」坐标，
 不能再假设每小节都是 `time_signature.bar_beats` 拍、全曲只有一个 BPM。
 
-本轮实现的是只读时间轴和前端迁移；编曲器仍暂时拒绝非均匀小节，下一轮再改。
+本轮已把编曲器接到同一时间轴：introduction/body/outro、body repeat 和事件复制
+都基于 `ScoreTimeline` 的真实小节窗口，不再使用固定 `bar_beats` 计算小节数。
 
 ## 后端
 
@@ -72,10 +73,20 @@ Tone.js 合成器仍允许变速，所以只对合成分支缩放 tempo。
 `backend/tests/test_api_m5_chords.py` 额外断言 arrangement 摘要带 `timeline`、
 小节起点和 `total_beats`。
 
+## 编曲器接入（P0-2）
+
+- `build_score_from_analysis` 不再拒绝弱起、不规则小节或多拍号；小节表来自
+  `parsed.timeline()`，intro/body repeat/outro 都按真实小节时长拼接。
+- body repeat 会复制源曲的 tempo/key/time 事件到每个重复段；`tempo_changes.musicxml`
+  两次 body repeat 的时长为 36.0 s（修复前为 38.0 s）。
+- `Measure.duration`、`Measure.time_signature` 与 `ScoreTimeline.bars` 一致；
+  `SongScore.timeline()` 可直接回读。
+- `texture` 模式仍要求全曲等长小节（旋律/乐句织体按固定小节索引），非均匀谱请用
+  `block` / `arpeggio` / `bass_chord`。
+
 ## 限制
 
-- `pipeline.build_score_from_analysis` 仍校验「单一拍号 + 每小节满拍」；
-  弱起/不规则小节要等 P0-2 编曲器改造。
 - `segment_service` 仍按固定 `bar_beats` 计算 `start_beat/end_beat/play_from_beat`；
-  本轮只把播放器的坐标消费改为 timeline，段落存储要等 P0-3。
+  段落存储要等 P0-3。
 - MIDI 合成器的变速是「整体 tempo 缩放」，不是逐段 tempo 编辑。
+- `texture` 对非均匀小节的完整支持留到 P1 编曲层。

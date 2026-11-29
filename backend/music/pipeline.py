@@ -27,6 +27,7 @@ from backend.models.song_score import (
     Chord,
     Hand,
     KeySignatureEvent,
+    Measure,
     MusicNote,
     ScoreBuildResult,
     Section,
@@ -37,6 +38,7 @@ from backend.models.song_score import (
     Track,
     notes_by_measure,
     parse_progression,
+    with_measure_notes,
 )
 from backend.music.chord_analysis import (
     analysis_mode,
@@ -55,6 +57,7 @@ from backend.music.theory import (
     parse_chord,
     parse_key_name,
 )
+from backend.music.timeline import BarPosition, ScoreTimeline
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_MIDI_DIR = PROJECT_ROOT / "storage" / "midi"
@@ -391,15 +394,13 @@ def _song_intro(
     body: Sequence[Chord],
     *,
     pattern_beats: float,
-    bars: int,
-    bar_beats: float,
+    window_beats: float,
 ) -> list[Chord]:
     """Use the song's opening bars as the intro instead of a generic cadence."""
-    if bars <= 0:
+    if window_beats <= 0:
         return []
-    window = bars * bar_beats
     return _repeat_window(
-        body, pattern_beats=pattern_beats, window_start=0.0, window_beats=window
+        body, pattern_beats=pattern_beats, window_start=0.0, window_beats=window_beats
     )
 
 
@@ -407,20 +408,19 @@ def _song_outro(
     body: Sequence[Chord],
     *,
     pattern_beats: float,
-    bars: int,
-    bar_beats: float,
+    window_beats: float,
+    last_bar_duration: float,
     tonic: int,
     start_beat: float,
 ) -> list[Chord]:
     """Use the song's closing bars and resolve the last bar to the tonic."""
-    if bars <= 0:
+    if window_beats <= 0:
         return []
-    window = bars * bar_beats
-    window_start = max(0.0, pattern_beats - window)
+    window_start = max(0.0, pattern_beats - window_beats)
     chords = _repeat_window(
-        body, pattern_beats=pattern_beats, window_start=window_start, window_beats=window
+        body, pattern_beats=pattern_beats, window_start=window_start, window_beats=window_beats
     )
-    last_start = window - bar_beats
+    last_start = max(0.0, window_beats - last_bar_duration)
     chords = [chord for chord in chords if chord.start_beat < last_start - EPS]
     chords.append(
         Chord(
@@ -428,10 +428,129 @@ def _song_outro(
             root_pc=tonic,
             quality="maj",
             start_beat=last_start,
-            duration=bar_beats,
+            duration=last_bar_duration,
         )
     )
     return [replace(chord, start_beat=start_beat + chord.start_beat) for chord in chords]
+
+
+def _generic_section(
+    tonic: int,
+    *,
+    bars: Sequence[BarPosition],
+    intro: bool,
+    mode: str,
+) -> list[Chord]:
+    """Build a cadence on the real bar grid (pickup/irregular aware)."""
+    if not bars:
+        return []
+    template = (
+        build_intro(tonic, bars=len(bars), bar_beats=1.0, start_beat=0.0, mode=mode)
+        if intro
+        else build_outro(tonic, bars=len(bars), bar_beats=1.0, start_beat=0.0, mode=mode)
+    )
+    return [
+        replace(chord, start_beat=bar.start_beat, duration=bar.duration)
+        for chord, bar in zip(template, bars, strict=False)
+    ]
+
+
+def _arrangement_bars(
+    timeline: ScoreTimeline,
+    *,
+    intro_bars: int,
+    body_repeats: int,
+    outro_bars: int,
+) -> tuple[list[BarPosition], list[BarPosition], list[BarPosition], list[BarPosition]]:
+    """Return intro/body/outro bar windows on the arranged absolute timeline."""
+    source = list(timeline.bars)
+    if not source:
+        raise ValueError("the parsed score has no measures")
+    def take(count: int, *, from_end: bool = False) -> list[BarPosition]:
+        if count <= 0:
+            return []
+        return [
+            source[(len(source) - count + index) % len(source)]
+            if from_end
+            else source[index % len(source)]
+            for index in range(count)
+        ]
+
+    intro_source = take(intro_bars)
+    outro_source = take(outro_bars, from_end=True)
+    body_source = source
+
+    def shifted(
+        items: Sequence[BarPosition], start: float, bar_offset: int = 0
+    ) -> list[BarPosition]:
+        result: list[BarPosition] = []
+        cursor = start
+        for index, item in enumerate(items, start=1):
+            result.append(
+                replace(
+                    item,
+                    bar=bar_offset + index,
+                    start_beat=cursor,
+                    is_pickup=bool(item.is_pickup and not result),
+                )
+            )
+            cursor += item.duration
+        return result
+
+    intro = shifted(intro_source, 0.0)
+    body: list[BarPosition] = []
+    cursor = sum(item.duration for item in intro)
+    for _repeat in range(body_repeats):
+        for item in body_source:
+            body.append(
+                replace(
+                    item,
+                    bar=len(intro) + len(body) + 1,
+                    start_beat=cursor + (item.start_beat - body_source[0].start_beat),
+                )
+            )
+        cursor += timeline.total_beats
+    outro = shifted(outro_source, cursor, bar_offset=len(intro) + len(body))
+    return intro, body, outro, [*intro, *body, *outro]
+
+
+def _copy_events(
+    events: Sequence[Any], segments: Sequence[tuple[float, float, float]]
+) -> tuple[Any, ...]:
+    """Copy score events into intro/body-repeat/outro source windows."""
+    copied: list[Any] = []
+    for target_start, source_start, duration in segments:
+        if duration <= EPS:
+            continue
+        selected = [
+            event
+            for event in events
+            if source_start - EPS <= event.beat < source_start + duration - EPS
+        ]
+        if not selected and events:
+            prior = [event for event in events if event.beat <= source_start + EPS]
+            if prior:
+                selected = [prior[-1]]
+        for event in selected:
+            copied.append(
+                replace(event, beat=target_start + (event.beat - source_start))
+            )
+    return tuple(copied)
+
+
+def _measures_from_bars(
+    bars: Sequence[BarPosition], notes: Sequence[MusicNote]
+) -> tuple[Measure, ...]:
+    measures = tuple(
+        Measure(
+            measure_number=bar.bar,
+            start_beat=bar.start_beat,
+            duration=bar.duration,
+            time_signature=bar.time_signature,
+        )
+        for bar in bars
+    )
+    return with_measure_notes(measures, notes)
 
 
 def build_score_from_analysis(
@@ -489,26 +608,24 @@ def build_score_from_analysis(
             f"({analysis.events[-1].end_beat:g} vs {parsed.total_beats:g} beats)"
         )
 
-    signatures = {event.time_signature for event in parsed.time_signature_events}
-    if len(signatures) > 1:
-        raise ValueError("time-signature changes are not supported by the arranger yet")
-    bar_beats = parsed.time_signature.bar_beats
-    for measure in parsed.measures:
-        if abs(measure.duration - bar_beats) > EPS:
-            raise ValueError(
-                "pickup or irregular measures are not supported by the arranger yet "
-                f"(measure {measure.measure_number} lasts {measure.duration:g} beats, "
-                f"expected {bar_beats:g})"
-            )
-
+    timeline = parsed.timeline()
+    if not timeline.bars:
+        raise ValueError("the parsed score has no measures")
+    bar_beats = timeline.bars[0].time_signature.bar_beats
     tonic, key_mode = parse_key_name(parsed.key)
     mode = analysis_mode(parsed)
 
     body_source = analysis.to_chords()
     if not body_source:
         raise ValueError("chord inference produced no bars")
-    body_start = intro_bars * bar_beats
-    body_bars = round(parsed.total_beats / bar_beats)
+    intro_bars_list, body_bars_list, outro_bars_list, all_bars = _arrangement_bars(
+        timeline,
+        intro_bars=intro_bars,
+        body_repeats=body_repeats,
+        outro_bars=outro_bars,
+    )
+    body_bars = len(body_bars_list) // body_repeats
+    body_start = sum(bar.duration for bar in intro_bars_list)
     body: list[Chord] = []
     for repeat_index in range(body_repeats):
         offset = body_start + repeat_index * parsed.total_beats
@@ -520,26 +637,19 @@ def build_score_from_analysis(
         intro = _song_intro(
             body_source,
             pattern_beats=parsed.total_beats,
-            bars=intro_bars,
-            bar_beats=bar_beats,
+            window_beats=body_start,
         )
         outro = _song_outro(
             body_source,
             pattern_beats=parsed.total_beats,
-            bars=outro_bars,
-            bar_beats=bar_beats,
+            window_beats=sum(bar.duration for bar in outro_bars_list),
+            last_bar_duration=outro_bars_list[-1].duration if outro_bars_list else bar_beats,
             tonic=tonic,
             start_beat=outro_start,
         )
     else:
-        intro = build_intro(tonic, bars=intro_bars, bar_beats=bar_beats, start_beat=0.0, mode=mode)
-        outro = build_outro(
-            tonic,
-            bars=outro_bars,
-            bar_beats=bar_beats,
-            start_beat=outro_start,
-            mode=mode,
-        )
+        intro = _generic_section(tonic, bars=intro_bars_list, intro=True, mode=mode)
+        outro = _generic_section(tonic, bars=outro_bars_list, intro=False, mode=mode)
     chords = [*intro, *body, *outro]
 
     arrangement = ArrangementConfig(
@@ -553,6 +663,11 @@ def build_score_from_analysis(
     )
     texture = None
     if pattern == TEXTURE_PATTERN:
+        if any(abs(bar.duration - bar_beats) > EPS for bar in all_bars):
+            raise ValueError(
+                "the texture pattern currently requires uniform bars; "
+                "use block, arpeggio or bass_chord for pickup/irregular measures"
+            )
         texture = arrange_texture(
             parsed,
             analysis,
@@ -596,8 +711,7 @@ def build_score_from_analysis(
                 )
             )
 
-    total_bars = intro_bars + body_bars * body_repeats + outro_bars
-    measures = notes_by_measure(notes, bar_beats, total_bars)
+    measures = _measures_from_bars(all_bars, notes)
     by_hand = split_by_hand(notes)
     tracks = (
         _track(0, Hand.RIGHT, arrangement.program, by_hand[Hand.RIGHT]),
@@ -612,34 +726,50 @@ def build_score_from_analysis(
 
     sections: list[Section] = []
     cursor = 1
-    section_counts: list[tuple[str, int]] = [("intro", intro_bars)]
+    section_counts: list[tuple[str, int]] = [("intro", len(intro_bars_list))]
     for repeat_index in range(body_repeats):
         name = "body" if repeat_index == 0 else f"body_{repeat_index + 1}"
         section_counts.append((name, body_bars))
-    section_counts.append(("outro", outro_bars))
+    section_counts.append(("outro", len(outro_bars_list)))
     for name, count in section_counts:
         if count:
             sections.append(Section(name=name, start_bar=cursor, end_bar=cursor + count - 1))
             cursor += count
 
-    tempo_map = tuple(
-        TempoMark(
-            beat=0.0 if abs(mark.beat) <= EPS else mark.beat + body_start,
-            bpm=mark.bpm,
+    intro_duration = sum(bar.duration for bar in intro_bars_list)
+    outro_duration = sum(bar.duration for bar in outro_bars_list)
+    body_segments: list[tuple[float, float, float]] = [
+        (body_start + repeat_index * parsed.total_beats, 0.0, parsed.total_beats)
+        for repeat_index in range(body_repeats)
+    ]
+    song_segments = list(body_segments)
+    if song_sections and intro_duration > 0:
+        song_segments.insert(0, (0.0, 0.0, intro_duration))
+    if song_sections and outro_duration > 0:
+        song_segments.append(
+            (outro_start, parsed.total_beats - outro_duration, outro_duration)
         )
-        for mark in parsed.tempo_map
-    ) or (TempoMark(beat=0.0, bpm=float(parsed.tempo)),)
+
+    source_tempo = parsed.tempo_map or (TempoMark(beat=0.0, bpm=float(parsed.tempo)),)
+    tempo_map = list(_copy_events(source_tempo, song_segments if song_sections else body_segments))
+    if not song_sections:
+        tempo_map.insert(0, TempoMark(beat=0.0, bpm=float(source_tempo[0].bpm)))
+        if outro_duration > 0:
+            tempo_map.append(
+                TempoMark(beat=outro_start, bpm=float(source_tempo[-1].bpm))
+            )
+    if not tempo_map:
+        tempo_map = [TempoMark(beat=0.0, bpm=float(parsed.tempo))]
     if tempo is not None or profile.recommended_tempo is not None:
-        tempo_map = (TempoMark(beat=0.0, bpm=float(resolved_tempo)),)
-    key_events = tuple(
-        KeySignatureEvent(
-            beat=0.0 if abs(event.beat) <= EPS else event.beat + body_start,
-            tonic=event.tonic,
-            mode=event.mode,
-            fifths=event.fifths,
-        )
-        for event in parsed.key_signature_events
-    ) or (
+        tempo_map = [TempoMark(beat=0.0, bpm=float(resolved_tempo))]
+    tempo_map.sort(key=lambda mark: mark.beat)
+    deduped: list[TempoMark] = []
+    for mark in tempo_map:
+        if not deduped or abs(mark.bpm - deduped[-1].bpm) > 1e-9:
+            deduped.append(mark)
+    tempo_map_tuple = tuple(deduped)
+
+    key_source = parsed.key_signature_events or (
         KeySignatureEvent(
             beat=0.0,
             tonic=tonic,
@@ -647,7 +777,32 @@ def build_score_from_analysis(
             fifths=key_fifths(tonic, mode),
         ),
     )
-    time_events = parsed.time_signature_events or (
+    key_events_list = list(_copy_events(key_source, song_segments if song_sections else body_segments))
+    if not song_sections:
+        if intro_duration > 0:
+            key_events_list.insert(0, replace(key_source[0], beat=0.0))
+        if outro_duration > 0:
+            key_events_list.append(replace(key_source[-1], beat=outro_start))
+    key_events = tuple(key_events_list) or tuple(key_source[:1])
+
+    time_source = parsed.time_signature_events
+    if not time_source:
+        time_events_from_bars: list[TimeSignatureEvent] = []
+        previous_ts: TimeSignature | None = None
+        for bar in timeline.bars:
+            if previous_ts is None or bar.time_signature != previous_ts:
+                time_events_from_bars.append(
+                    TimeSignatureEvent(beat=bar.start_beat, time_signature=bar.time_signature)
+                )
+                previous_ts = bar.time_signature
+        time_source = tuple(time_events_from_bars)
+    time_events_list = list(_copy_events(time_source, song_segments if song_sections else body_segments))
+    if not song_sections:
+        if intro_duration > 0:
+            time_events_list.insert(0, replace(time_source[0], beat=0.0))
+        if outro_duration > 0:
+            time_events_list.append(replace(time_source[-1], beat=outro_start))
+    time_events = tuple(time_events_list) or (
         TimeSignatureEvent(beat=0.0, time_signature=parsed.time_signature),
     )
 
@@ -655,9 +810,9 @@ def build_score_from_analysis(
         song_id=f"{parsed.song_id}-{pattern}",
         title=f"{parsed.title} - {pattern}",
         key=parsed.key,
-        tempo=float(tempo_map[0].bpm),
+        tempo=float(tempo_map_tuple[0].bpm),
         time_signature=parsed.time_signature,
-        tempo_map=tempo_map,
+        tempo_map=tempo_map_tuple,
         measures=measures,
         sections=tuple(sections),
         chords=tuple(chords),

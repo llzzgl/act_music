@@ -911,3 +911,14 @@ RMS 0.0970；45 秒处的前一音从 44.625 s 持续到 47.25 s，不再在 45.
   arrangement API timeline 断言。
 - 前端构建 `index-FrzAsrF5.js` / `index-HlSn2EGI.css`。
 - 未完成：编曲器仍拒绝弱起/变拍（P0-2）；段落存储仍按固定 `bar_beats`（P0-3）。
+
+## 2026-11-29 P0-2：编曲器接入真实小节时间轴
+
+- `build_score_from_analysis` 改用 `parsed.timeline()`；intro/body repeat/outro
+  按真实 `Measure.duration` 拼接，移除单一拍号/满小节限制。
+- `_arrangement_bars`、`_generic_section`、`_measures_from_bars`、`_copy_events`
+  支持弱起、不规则小节和多拍号；body repeat 复制 tempo/key/time 事件。
+- `tempo_changes.musicxml` 两次 body repeat 的总时长从 38.0 s 修正为 36.0 s。
+- 新增 `meter_changes.musicxml` 4/4→3/4 fixture 和重复 tempo 回归测试；
+  旧的“弱起不支持”测试改为验证弱起被保留。
+- 限制：`texture` 仍要求全曲等长小节；P0-3 继续处理段落绝对拍位与播放控制器。
