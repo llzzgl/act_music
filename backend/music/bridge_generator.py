@@ -170,7 +170,7 @@ def generate_bridge(
         if bar_idx == bars - 1 and target_entry.pickup_offset_beats > EPS:
             active_span = max(1.0, bar_beats - 0.5)
 
-        bass_pc = spec.bass_pc if spec.bass_pc is not None else spec.root_pc
+        bass_pc = chord.bass_pc if chord.bass_pc is not None else spec.root_pc
         bass_pitch = midi_pitch(bass_pc, 2)
         notes.append(
             MusicNote(
