@@ -43,7 +43,7 @@ def test_modulation_phrase_declares_key_change() -> None:
     assert raw["windows"][4]["acceptable"] == [[9, "maj"]]
 
 
-@pytest.mark.parametrize(("split", "min_top1"), [("dev", 0.90), ("heldout", 0.90)])
+@pytest.mark.parametrize(("split", "min_top1"), [("dev", 0.99), ("heldout", 0.99)])
 def test_hidden_dataset_accuracy_floor(split: str, min_top1: float) -> None:
     """Keep the Viterbi path from regressing the hand-checked hard dataset."""
     evaluations = [

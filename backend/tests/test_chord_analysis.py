@@ -7,6 +7,7 @@ from pathlib import Path
 from backend.models.song_score import MusicNote
 from backend.music.chord_analysis import (
     _bass_note,
+    _evidence_window,
     _window_mode,
     analyze_chords,
     infer_chords,
@@ -176,3 +177,26 @@ def test_harmonic_minor_requires_a_sustained_leading_tone() -> None:
     assert _window_mode([short], 0.0, 4.0, 9, "natural_minor") == "natural_minor"
     assert _window_mode([sustained], 0.0, 4.0, 9, "natural_minor") == "harmonic_minor"
     assert _window_mode([sustained], 0.0, 4.0, 9, "major") == "major"
+
+
+def test_two_block_chords_in_one_bar_use_the_first_chord() -> None:
+    score = parse_musicxml(
+        CHORD_FIXTURES / "dev" / "dev_two_per_bar_ii_V.musicxml"
+    ).song_score
+    assert score is not None
+    assert [event.symbol for event in analyze_chords(score).events] == [
+        "C",
+        "G",
+        "F",
+        "C",
+    ]
+
+
+def test_arpeggio_is_not_split_as_a_block_chord_change() -> None:
+    score = parse_musicxml(
+        CHORD_FIXTURES / "major" / "c_major7_progression.musicxml"
+    ).song_score
+    assert score is not None
+    assert _evidence_window(
+        list(score.performance_notes()), 0.0, 4.0
+    ) == (0.0, 4.0)

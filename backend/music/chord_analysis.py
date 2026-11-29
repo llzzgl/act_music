@@ -272,6 +272,31 @@ def _tonal_center_label(tonic_pc: int, mode: str) -> str:
     return f"{PITCH_CLASS_NAMES[tonic_pc]} minor"
 
 
+def _evidence_window(
+    notes: list[MusicNote], start: float, end: float
+) -> tuple[float, float]:
+    """Use the first block chord when a bar contains two block-chord changes.
+
+    The public model emits one ChordEvent per measure.  A bar with two
+    homophonic chords (>=3 simultaneous attacks at the start and midpoint) is
+    scored on its first half so the two triads are not averaged into a spurious
+    seventh.  Arpeggios are deliberately excluded: their evidence spans the
+    whole bar, which keeps the seventh/inversion/suspension cases intact.
+    """
+    if end - start < 4.0 - EPS:
+        return start, end
+    middle = start + (end - start) / 2.0
+    first_onset = [note for note in notes if abs(note.start_beat - start) < 0.05]
+    second_onset = [note for note in notes if abs(note.start_beat - middle) < 0.05]
+    if len(first_onset) < 3 or len(second_onset) < 3:
+        return start, end
+    first_pcs = {note.pitch % 12 for note in first_onset}
+    second_pcs = {note.pitch % 12 for note in second_onset}
+    if first_pcs == second_pcs:
+        return start, end
+    return start, middle
+
+
 def _progression_bonus(previous_degree: int | None, degree: int) -> float:
     if previous_degree is None:
         return 0.0
@@ -355,10 +380,11 @@ def analyze_chords(
         states: list[tuple[float, int, int, ChordSpec, int, float]] = []
         for degree, spec, penalty in pool_for(local_tonic, local_mode):
             for inversion in range(len(spec.intervals)):
+                evidence_start, evidence_end = _evidence_window(notes, start, end)
                 emission = score_candidate(
                     notes,
-                    start,
-                    end,
+                    evidence_start,
+                    evidence_end,
                     degree,
                     spec,
                     previous_degree=None,
