@@ -225,3 +225,13 @@ def test_split_two_chord_bars_emits_explicit_second_events() -> None:
         "A",
         "D",
     ]
+
+
+def test_bass_prefers_left_hand_voice_when_present() -> None:
+    notes = [
+        MusicNote(pitch=48, start_beat=0.0, duration=4.0, voice=0),
+        MusicNote(pitch=52, start_beat=0.0, duration=4.0, voice=1),
+    ]
+    bass = _bass_note(notes, 0.0, 4.0)
+    assert bass is not None
+    assert bass.pitch == 52

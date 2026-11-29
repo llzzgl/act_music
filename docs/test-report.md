@@ -1173,3 +1173,8 @@ python tools/check.py --render
 - `test_minor_key_is_arranged_in_minor_mode` 增加尾奏 `Am` 断言。
 - `test_texture_expression_writes_sustain_pedal_to_left_track` 增加同拍 CC64 唯一值断言。
 - 全量 337 collected / 336 passed + 1 skipped。
+
+## M6.28 低音声部过滤
+
+- 新增 `test_bass_prefers_left_hand_voice_when_present`。
+- 全量 338 collected / 337 passed + 1 skipped。

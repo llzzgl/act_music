@@ -20,7 +20,7 @@
 | 文档 | `README.md`、`AGENTS.md`、`docs/`（架构、数据模型、API、测试报告、开发日志、OMR、Web 工作台设计） |
 | Git 历史 | 完整 `.git/`，包含阶段一至阶段五的提交 |
 | 钢琴 SoundFont | `assets/soundfonts/FluidR3Mono_GM.sf3`（MIT，23.7 MB，未纳入 Git） |
-| 自动化测试 | `backend/tests/`，当前共 337 个用例 |
+| 自动化测试 | `backend/tests/`，当前共 338 个用例 |
 
 **不包含（刻意排除）**
 
@@ -118,7 +118,7 @@ ai-piano/
 │   ├── storage/               SQLite schema、SongScore codec
 │   ├── services/              assets / recognition_service / score_edit / chord_service
 │   ├── cli/                   命令行入口
-│   └── tests/                 337 个用例 + fixtures（musicxml / score_images / chords）
+│   └── tests/                 338 个用例 + fixtures（musicxml / score_images / chords）
 ├── frontend/                  React + TS + Vite + OSMD + Tone.js
 │   ├── src/                   App / Playback / api / styles
 │   └── dist/                  预构建产物，FastAPI 挂载到 /app/
@@ -756,3 +756,8 @@ feat: add M5.5 browser playback with tempo, loop and export controls
 - 歌曲自身尾奏按 `key_mode` 结束：小调歌曲最后一小节为小三和弦，不再强制大三。
 - CC64 踏板改为在新和弦前释放、再踩下，避免同一拍同时 off/on；新增踏板事件断言。
 - 全量 337 collected / 336 passed + 1 skipped。
+
+### M6.28 低音声部过滤（2026-11-29）
+
+- `_bass_note` 在存在 `voice=1`（左手）时只在左手音中取低音，避免右手高音被误判为转位低音；无左手声部时保持原逻辑。
+- 新增 `test_bass_prefers_left_hand_voice_when_present`；全量 338 collected / 337 passed + 1 skipped。

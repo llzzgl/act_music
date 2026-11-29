@@ -992,3 +992,8 @@ RMS 0.0970；45 秒处的前一音从 44.625 s 持续到 47.25 s，不再在 45.
 - song-section 尾奏按调式选择主和弦品质，小调不再强制大三。
 - CC64 在新和弦前释放，避免同拍 off/on。
 - 测试 337 collected / 336 passed + 1 skipped。
+
+## M6.28 低音声部过滤
+
+- 和弦低音优先取左手 `voice=1`；单声部旋律谱回退全窗口。
+- 测试 338 collected / 337 passed + 1 skipped。

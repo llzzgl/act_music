@@ -126,9 +126,13 @@ def _bass_note(notes: list[MusicNote], start: float, end: float) -> MusicNote | 
     # A short passing note below the chord must not define the bass.  Require
     # meaningful duration in the window, then fall back to all sounding notes
     # for sparse textures.
+    # Prefer a real bass/left-hand voice when the source has one.  Without this,
+    # a high right-hand chord voicing can be mistaken for the bass inversion.
+    left = [note for note in sounding if note.voice == 1]
+    candidates = left or sounding
     minimum = min(0.5, max(EPS, (end - start) * 0.25))
-    weighted = [note for note in sounding if _overlap(note, start, end) >= minimum]
-    return min(weighted or sounding, key=lambda note: (note.pitch, note.start_beat))
+    weighted = [note for note in candidates if _overlap(note, start, end) >= minimum]
+    return min(weighted or candidates, key=lambda note: (note.pitch, note.start_beat))
 
 
 def _window_mode(
