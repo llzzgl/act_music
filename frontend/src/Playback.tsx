@@ -3,6 +3,15 @@ import type { SyntheticEvent } from "react";
 import { Midi } from "@tonejs/midi";
 import * as Tone from "tone";
 import type { Arrangement, PlaybackSegment } from "./api";
+import {
+  barToBeat as timelineBarToBeat,
+  beatToBar,
+  beatToSeconds,
+  scaleTimeline,
+  secondsToBeat,
+  timelineFromPayload,
+  type Timeline,
+} from "./timeline";
 
 type NoteEvent = {
   midi: number;
@@ -17,6 +26,7 @@ type Props = {
   arrangement: Arrangement;
   barBeats: number;
   totalBars: number;
+  timeline?: Timeline;
   introBars?: number;
   sections: { name: string; start_bar: number; end_bar: number }[];
   segments?: PlaybackSegment[];
@@ -34,11 +44,21 @@ export default function Playback({
   arrangement,
   barBeats,
   totalBars,
+  timeline: timelineProp,
   introBars = 0,
   sections,
   segments = [],
   lyrics = [],
 }: Props) {
+  const timeline = useMemo(
+    () =>
+      timelineFromPayload(timelineProp, {
+        totalBars,
+        barBeats,
+        bpm: arrangement.tempo || 100,
+      }),
+    [timelineProp, totalBars, barBeats, arrangement.tempo],
+  );
   const [bpm, setBpm] = useState(arrangement.tempo || 100);
   const [playing, setPlaying] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -53,6 +73,13 @@ export default function Playback({
   const [nextSegmentId, setNextSegmentId] = useState("");
   const [queuedSegmentName, setQueuedSegmentName] = useState<string | null>(null);
   const [lyricSegue, setLyricSegue] = useState(true);
+  const secondsTimeline = useMemo(
+    () =>
+      source === "wav"
+        ? timeline
+        : scaleTimeline(timeline, bpm / Math.max(1, arrangement.tempo || 100)),
+    [source, timeline, bpm, arrangement.tempo],
+  );
 
   const notesRef = useRef<NoteEvent[]>([]);
   const synthRef = useRef<Tone.PolySynth | null>(null);
@@ -66,14 +93,9 @@ export default function Playback({
   const audioStartRef = useRef(0);
   const baseBeatRef = useRef(0);
   const endBeatRef = useRef(0);
-  const bpmRef = useRef(bpm);
   const frameRef = useRef<number | null>(null);
   const loopRef = useRef({ enabled: loopEnabled, startBar: loopStartBar, endBar: loopEndBar });
   const lyricSegueRef = useRef(true);
-
-  useEffect(() => {
-    bpmRef.current = bpm;
-  }, [bpm]);
 
   useEffect(() => {
     lyricSegueRef.current = lyricSegue;
@@ -142,7 +164,6 @@ export default function Playback({
         const headerTempo = midi.header.tempos[0]?.bpm;
         if (headerTempo) {
           setBpm(Math.round(headerTempo));
-          bpmRef.current = headerTempo;
         }
         setLoaded(true);
       })
@@ -154,15 +175,26 @@ export default function Playback({
     };
   }, [arrangement.id]);
 
-  const barToBeat = useCallback((bar: number) => (bar - 1) * barBeats, [barBeats]);
+  const barToBeat = useCallback(
+    (bar: number) => timelineBarToBeat(timeline, bar),
+    [timeline],
+  );
   // Segment annotations are stored in source-score bars. The rendered
-  // arrangement prepends an intro, so playback coordinates add introBars.
-  const segmentOffsetBeats = introBars * barBeats;
+  // arrangement prepends an intro, so playback coordinates add that offset.
+  const segmentOffsetBeats =
+    introBars > 0 && introBars < timeline.bars.length
+      ? timeline.bars[introBars].start_beat
+      : introBars > 0
+        ? timeline.total_beats
+        : 0;
 
   const melodyEndForBar = useCallback(
     (bar: number) => {
       const start = barToBeat(bar);
-      const end = start + barBeats;
+      const end =
+        bar < timeline.bars.length
+          ? timeline.bars[bar].start_beat
+          : start + (timeline.bars[bar - 1]?.duration ?? barBeats);
       let latest = 0;
       for (const note of notesRef.current) {
         if (note.velocity < 0.58) continue;
@@ -172,7 +204,7 @@ export default function Playback({
       }
       return latest > start + 1e-6 ? latest : end;
     },
-    [barBeats, barToBeat],
+    [barBeats, barToBeat, timeline],
   );
 
   // A lyric sentence ends at punctuation.  OCR often splits one line across
@@ -192,7 +224,7 @@ export default function Playback({
           if (/[，,。.！!？?；;：:]\s*$/.test(part)) {
             const endBar = line.bar + introBars;
             endBeats.push({
-              startBeat: (startBar - 1 + introBars) * barBeats,
+              startBeat: barToBeat(startBar + introBars),
               endBeat: melodyEndForBar(endBar),
             });
             buffer = "";
@@ -202,7 +234,7 @@ export default function Playback({
       if (buffer.trim()) {
         const endBar = lyrics[lyrics.length - 1].bar + introBars;
         endBeats.push({
-          startBeat: (startBar - 1 + introBars) * barBeats,
+          startBeat: barToBeat(startBar + introBars),
           endBeat: melodyEndForBar(endBar),
         });
       }
@@ -211,7 +243,7 @@ export default function Playback({
         .sort((a, b) => b.endBeat - a.endBeat)[0];
       return current ? current.endBeat : null;
     },
-    [barBeats, introBars, lyrics, melodyEndForBar],
+    [barToBeat, introBars, lyrics, melodyEndForBar],
   );
 
   const segueSlot = useCallback(
@@ -222,22 +254,27 @@ export default function Playback({
       if (sentenceEnd !== null) {
         // Wait until the lyric sentence (including a sustained final syllable)
         // has finished, then fit the pickup at the same beat of that bar.
-        const barStart = Math.floor((sentenceEnd + 1e-6) / barBeats) * barBeats;
-        atBeat = barStart + offset;
-        if (atBeat < sentenceEnd - 1e-6) atBeat += barBeats;
-        if (atBeat < fromBeat - 1e-6) atBeat += barBeats;
-        if (offset > 0 && atBeat - fromBeat < 0.12) atBeat += barBeats;
+        const sentenceBar = beatToBar(timeline, sentenceEnd);
+        const sentenceBarStart = sentenceBar.startBeat;
+        atBeat = sentenceBarStart + offset;
+        if (atBeat < sentenceEnd - 1e-6) atBeat += timeline.bars[sentenceBar.bar - 1].duration;
+        if (atBeat < fromBeat - 1e-6) atBeat += timeline.bars[sentenceBar.bar - 1].duration;
+        if (offset > 0 && atBeat - fromBeat < 0.12) {
+          atBeat += timeline.bars[sentenceBar.bar - 1].duration;
+        }
       } else {
-        const barStart = Math.floor((fromBeat + 1e-6) / barBeats) * barBeats;
+        const currentBar = beatToBar(timeline, fromBeat);
+        const barStart = currentBar.startBeat;
+        const barDuration = timeline.bars[currentBar.bar - 1].duration;
         atBeat = barStart + offset;
         // A pickup must start before its downbeat. If its bar position has already
         // passed (or is too close to prepare), shift the whole figure one bar later
         // so the target downbeat still lands on a barline.
         if (atBeat < fromBeat - 1e-6 || (offset > 0 && atBeat - fromBeat < 0.12)) {
-          atBeat += barBeats;
+          atBeat += barDuration;
         }
         // Fast mode: protect the current bar, but not a sentence crossing bars.
-        const barEnd = barStart + barBeats;
+        const barEnd = barStart + barDuration;
         const melodyAfter = notesRef.current.some(
           (note) =>
             note.velocity >= 0.58 &&
@@ -245,12 +282,12 @@ export default function Playback({
             note.beat + note.beats > atBeat + 0.05,
         );
         if (offset > 0 && atBeat < barEnd - 1e-6 && melodyAfter) {
-          atBeat += barBeats;
+          atBeat += barDuration;
         }
       }
       return { atBeat, targetBeat: segment.start_beat + segmentOffsetBeats };
     },
-    [barBeats, lyricPhraseEnd, segmentOffsetBeats],
+    [lyricPhraseEnd, segmentOffsetBeats, timeline],
   );
 
   const toggleLyricSegue = (checked: boolean) => {
@@ -270,11 +307,12 @@ export default function Playback({
     if (!playing) return positionBeat;
     if (source === "wav") {
       const audio = audioRef.current;
-      return audio ? (audio.currentTime * bpmRef.current) / 60 : positionBeat;
+      return audio ? secondsToBeat(timeline, audio.currentTime) : positionBeat;
     }
     const seconds = Math.max(0, Tone.now() - audioStartRef.current);
-    return baseBeatRef.current + seconds * (bpmRef.current / 60);
-  }, [playing, positionBeat, source]);
+    const startSeconds = beatToSeconds(secondsTimeline, baseBeatRef.current);
+    return secondsToBeat(secondsTimeline, startSeconds + seconds);
+  }, [playing, positionBeat, source, secondsTimeline, timeline]);
 
   const stopScheduler = useCallback(() => {
     if (frameRef.current !== null) {
@@ -341,16 +379,18 @@ export default function Playback({
       const loopEndBeat = barToBeat(loop.endBar + 1);
       const insideLoop =
         loop.enabled && fromBeat >= loopStartBeat - 1e-6 && fromBeat < loopEndBeat - 1e-6;
-      const endBeat = insideLoop ? loopEndBeat : totalBars * barBeats;
+      const endBeat = insideLoop ? loopEndBeat : timeline.total_beats;
 
-      const secondsPerBeat = 60 / bpmRef.current;
       const audioStart = Tone.now() + 0.12;
+      const fromSeconds = beatToSeconds(secondsTimeline, fromBeat);
       notesRef.current.forEach((note) => {
         if (note.beat < fromBeat - 1e-6 || note.beat >= endBeat - 1e-6) return;
-        const when = audioStart + (note.beat - fromBeat) * secondsPerBeat;
+        const noteStart = beatToSeconds(secondsTimeline, note.beat);
+        const noteEnd = beatToSeconds(secondsTimeline, note.beat + note.beats);
+        const when = audioStart + noteStart - fromSeconds;
         synth.triggerAttackRelease(
           Tone.Frequency(note.midi, "midi").toFrequency(),
-          Math.max(note.beats * secondsPerBeat * 0.92, 0.06),
+          Math.max((noteEnd - noteStart) * 0.92, 0.06),
           when,
           Math.min(1, Math.max(0.05, note.velocity)),
         );
@@ -364,7 +404,8 @@ export default function Playback({
 
       const tick = () => {
         const seconds = Math.max(0, Tone.now() - audioStartRef.current);
-        const beat = baseBeatRef.current + seconds * (bpmRef.current / 60);
+        const startSeconds = beatToSeconds(secondsTimeline, baseBeatRef.current);
+        const beat = secondsToBeat(secondsTimeline, startSeconds + seconds);
         setPositionBeat(Math.min(beat, endBeatRef.current));
         const queuedAt = queuedAtBeatRef.current;
         if (queuedRef.current && queuedAt !== null && beat >= queuedAt - 1e-6) {
@@ -387,13 +428,13 @@ export default function Playback({
       };
       frameRef.current = requestAnimationFrame(tick);
     },
-    [barToBeat, barBeats, stopScheduler, totalBars],
+    [barToBeat, stopScheduler, timeline],
   );
 
   const seekAudio = (beat: number) => {
     const audio = audioRef.current;
     if (!audio) return;
-    audio.currentTime = Math.max(0, (beat * 60) / bpmRef.current);
+    audio.currentTime = Math.max(0, beatToSeconds(timeline, beat));
     setPositionBeat(Math.max(0, beat));
   };
 
@@ -408,7 +449,7 @@ export default function Playback({
       cancelAnimationFrame(fadeRef.current);
       fadeRef.current = null;
     }
-    const targetTime = Math.max(0, (beat * 60) / bpmRef.current);
+    const targetTime = Math.max(0, beatToSeconds(timeline, beat));
     spare.pause();
     spare.currentTime = targetTime;
     // Keep the incoming downbeat/pickup audible immediately; the old section
@@ -444,7 +485,7 @@ export default function Playback({
     const { atBeat, targetBeat } = segueSlot(segment, currentBeat());
     const startBar = segment.start_bar + introBars;
     let endBar = segment.end_bar + introBars;
-    const atBar = Math.floor(atBeat / barBeats) + 1;
+    const atBar = beatToBar(timeline, atBeat).bar;
     const extendedLoop = atBeat >= barToBeat(endBar + 1) - 1e-6;
     if (extendedLoop) {
       // The pickup was delayed past the old loop end; let playback reach it.
@@ -572,7 +613,6 @@ export default function Playback({
     const next = Math.min(220, Math.max(30, Math.round(value)));
     const beat = currentBeat();
     setBpm(next);
-    bpmRef.current = next;
     if (playing) scheduleFrom(beat);
   };
 
@@ -585,7 +625,7 @@ export default function Playback({
   const handleAudioTime = (event: SyntheticEvent<HTMLAudioElement>) => {
     const audio = event.currentTarget;
     if (audio !== audioRef.current || fadeRef.current !== null) return;
-    const beat = (audio.currentTime * bpmRef.current) / 60;
+    const beat = secondsToBeat(timeline, audio.currentTime);
     setPositionBeat(beat);
     const queuedAt = queuedAtBeatRef.current;
     if (queuedRef.current && queuedAt !== null && beat >= queuedAt - 1e-6) {
@@ -631,8 +671,12 @@ export default function Playback({
     [stopScheduler],
   );
 
-  const bar = useMemo(() => Math.floor(positionBeat / barBeats) + 1, [positionBeat, barBeats]);
-  const beatInBar = ((positionBeat % barBeats) + 1).toFixed(1);
+  const barPosition = useMemo(
+    () => beatToBar(timeline, Math.min(positionBeat, timeline.total_beats)),
+    [positionBeat, timeline],
+  );
+  const bar = barPosition.bar;
+  const beatInBar = (barPosition.beatInBar + 1).toFixed(1);
 
   return (
     <section className="panel playback">

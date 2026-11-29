@@ -490,3 +490,15 @@
 3. 前端 `timeline.ts` + `Playback.tsx` 改用绝对拍位；
 4. 用 `tempo_changes.musicxml`、弱起/3/4/6/8 fixture 做端到端验收；
 5. 提交并报告架构差异、算法、测试与未解决问题。
+
+## 实施进度
+
+### 2026-11-29：P0-1 统一时间轴（已完成）
+
+- 新增 `backend/music/timeline.py::ScoreTimeline`，按真实 `measures` 建立小节表，
+  支持弱起、变拍、多段 tempo；`SongScore` 增加 `timeline()` 等便捷方法。
+- arrangement 摘要返回 `timeline` DTO；前端新增 `frontend/src/timeline.ts`，
+  `Playback.tsx` 的 WAV 当前拍位、MIDI 调度、跳转、循环、接段、歌词句尾改用
+  统一时间轴。
+- 测试 311 collected / 310 passed + 1 skipped。
+- 下一步：P0-2 编曲器支持非均匀小节/多拍号，P0-3 段落存储按时间轴重算绝对拍位。

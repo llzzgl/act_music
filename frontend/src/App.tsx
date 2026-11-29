@@ -1202,6 +1202,7 @@ export default function App() {
             arrangement={arrangement}
             barBeats={arrangement.score.bar_beats ?? 4}
             totalBars={arrangement.score.total_bars}
+            timeline={arrangement.score.timeline}
             introBars={Number(arrangement.config?.intro_bars ?? 0)}
             sections={arrangement.score.sections ?? []}
             segments={arrangement.score.segments ?? segments}

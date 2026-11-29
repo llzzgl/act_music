@@ -1,3 +1,5 @@
+import type { Timeline } from "./timeline";
+
 export type Issue = {
   measure: number | null;
   kind: string;
@@ -214,6 +216,7 @@ export type Arrangement = {
     }[];
     expression?: boolean;
     melody_mode?: string;
+    timeline?: Timeline;
   };
 };
 

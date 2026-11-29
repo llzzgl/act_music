@@ -384,3 +384,28 @@ RecognitionAssessment(
 
 它不进入 `SongScore` 的权威字段，也**不**改变 `SongScore.notes`、`chords` 或
 `arrangement`；Phase B 才把计划翻译成实际音符。
+
+## 时间轴 DTO（M6.15）
+
+`ScoreTimeline.from_score(score)` 生成只读时间轴，arrangement 摘要以 `timeline`
+字段返回：
+
+```json
+{
+  "bars": [{"bar": 1, "start_beat": 0, "duration": 4, "end_beat": 4,
+            "numerator": 3, "denominator": 4, "time_signature": "3/4",
+            "bar_beats": 3, "is_pickup": false}],
+  "tempo_map": [{"beat": 0, "bpm": 96}],
+  "time_signature_events": [{"beat": 0, "numerator": 3, "denominator": 4}],
+  "total_beats": 4,
+  "duration_seconds": 2.5,
+  "warnings": []
+}
+```
+
+- `bar` 从 1 开始，`start_beat`/`duration` 来自 `Measure`，不是
+  `time_signature.bar_beats`。
+- 第 1 小节 `duration < bar_beats` 视为弱起（`is_pickup: true`）。
+- 前端 `frontend/src/timeline.ts` 只消费该 DTO；旧安排无 `timeline` 时才用
+  `uniformTimeline()`。
+- 段落标注仍存识别谱面的 1-based 小节号；播放器用 `introBars` 映射到成品小节。

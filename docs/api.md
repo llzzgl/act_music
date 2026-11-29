@@ -239,7 +239,7 @@ PATCH /api/v1/songs/{song_id}/score
 与歌曲自身前奏/尾奏；MusicXML 路径保持旧默认。
 
 返回 `ArrangementOut`：`status`（`ready|stale|failed`）、`config`（回显 `body_repeats`/`song_sections`/`expression`/`melody_mode`/`emotion`/`recommended_tempo`/`trim_tail`/`score_summary`）、`midi_asset_id`、
-`wav_asset_id`、`score{total_bars,total_beats,duration_seconds,note_count,bar_beats,sections,segments,expression,melody_mode}`（`sections` 是分析段落，`segments` 是用户标注的跳转入口）。
+`wav_asset_id`、`score{total_bars,total_beats,duration_seconds,note_count,bar_beats,sections,segments,expression,melody_mode,timeline}`（`sections` 是分析段落，`segments` 是用户标注的跳转入口，`timeline` 是 `ScoreTimeline` DTO：`bars[]`、`tempo_map`、`time_signature_events`、`total_beats`、`duration_seconds`；旧安排可能没有，前端用等长小节兼容）。
 生成使用当前修订和当前和弦分析；任何音符或和弦修改都会把旧伴奏标记为 `stale`，
 需要重新生成，不会把过期音频当成最新结果。
 
@@ -312,7 +312,7 @@ PUT /api/v1/songs/{song_id}/segments
 ## M6.9 伴奏历史与尾音裁剪
 
 `GET /songs/{id}/arrangements` 返回 `ArrangementOut` 列表，最近的排在最前。每个
-版本在 `config.score_summary` 中持久化 `total_bars` / `total_beats` /
+版本在 `config.score_summary` 中持久化 `timeline` / `total_bars` / `total_beats` /
 `duration_seconds` / `bar_beats` / `sections` / `segments`，响应顶层的 `score`
 直接复用该摘要，因此历史版本无需重新渲染即可在工作台播放。
 

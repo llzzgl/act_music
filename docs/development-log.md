@@ -898,3 +898,16 @@ RMS 0.0970；45 秒处的前一音从 44.625 s 持续到 47.25 s，不再在 45.
 - 歌词 OCR 片段增加 `line` 系统行号，便于后续按行组织；前端句边界仍以标点和
   旋律结束拍为准，避免把跨系统的同一句拆开。
 - `npm run build` 通过（`index-DNUfbmEw.js` / `index-HlSn2EGI.css`）。
+
+## 2026-11-29 — M6.15 统一时间轴
+
+- 后端新增 `ScoreTimeline.from_score()`：直接按 `measures` 的真实起点/时值建小节表，
+  支持弱起、变拍和多段 tempo；`bar_to_beat`/`beat_to_bar`/`seconds_to_beat` 成为
+  唯一换算入口。arrangement 摘要带 `timeline` DTO。
+- 前端新增 `frontend/src/timeline.ts`；`Playback.tsx` 的 WAV 当前拍位、MIDI 调度、
+  跳转、循环、接段和歌词句尾全部改用时间轴，删除固定 `barBeats`/单一 BPM 算术。
+- Tone.js 合成器变速用 `scaleTimeline()` 缩放 tempo；WAV 保持 FluidSynth 固化速度。
+- 测试 311 collected / 310 passed + 1 skipped；新增 `test_timeline.py` 6 例和
+  arrangement API timeline 断言。
+- 前端构建 `index-FrzAsrF5.js` / `index-HlSn2EGI.css`。
+- 未完成：编曲器仍拒绝弱起/变拍（P0-2）；段落存储仍按固定 `bar_beats`（P0-3）。

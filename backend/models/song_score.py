@@ -510,6 +510,39 @@ class SongScore:
             bpm = mark.bpm
         return seconds + (beat - previous_beat) * 60.0 / bpm
 
+    def seconds_to_beat(self, seconds: float) -> float:
+        """Convert wall-clock seconds back to an absolute beat position."""
+        if seconds < 0:
+            raise ValueError(f"seconds must be >= 0, got {seconds}")
+        if not self.tempo_map:
+            return seconds * self.tempo / 60.0
+        remaining = seconds
+        previous_beat = 0.0
+        bpm = self.tempo_map[0].bpm
+        for mark in self.tempo_map[1:]:
+            span = (mark.beat - previous_beat) * 60.0 / bpm
+            if remaining <= span:
+                return previous_beat + remaining * bpm / 60.0
+            remaining -= span
+            previous_beat = mark.beat
+            bpm = mark.bpm
+        return previous_beat + remaining * bpm / 60.0
+
+    def timeline(self):
+        """Return the authoritative bar/beat/second timeline."""
+        from backend.music.timeline import ScoreTimeline
+
+        return ScoreTimeline.from_score(self)
+
+    def bar_to_beat(self, bar: int, beat_in_bar: float = 0.0) -> float:
+        return self.timeline().bar_to_beat(bar, beat_in_bar)
+
+    def beat_to_bar(self, beat: float) -> tuple[int, float]:
+        return self.timeline().beat_to_bar(beat)
+
+    def seconds_to_bar(self, seconds: float) -> tuple[int, float]:
+        return self.timeline().seconds_to_bar(seconds)
+
     @property
     def duration_seconds(self) -> float:
         return self.beat_to_seconds(self.total_beats)

@@ -1060,3 +1060,28 @@ cd frontend && npm run build
 - “按歌词句收尾”默认开启，播放中可切换。
 - 有歌词时，接段等到当前歌词句最后一个字的旋律（含延音）结束后再落弱起。
 - 关闭或无歌词时，退回保当前小节快速接段。
+
+## M6.15 统一时间轴（2026-11-29）
+
+### 后端
+
+```bash
+python -m pytest --tb=no
+# 310 passed, 1 skipped in 26.18s
+```
+
+- 新增 `backend/tests/test_timeline.py` 6 例：等长小节、barline 归属、弱起、
+  4/4→3/4、多段 tempo 往返、SongScore helpers、DTO JSON。
+- `test_api_m5_chords.py` 断言 arrangement 摘要的 `timeline.bars` 起点和
+  `total_beats`。
+
+### 前端
+
+```bash
+cd frontend && npm run build
+# 通过；index-FrzAsrF5.js 1,767.65 kB / index-HlSn2EGI.css 11.07 kB
+```
+
+### 未覆盖
+
+- 编曲器非均匀小节、段落存储的绝对拍位重算尚未实现（P0-2/P0-3）。
