@@ -92,6 +92,11 @@ WAV 接段使用两个 `<audio>` 元素做 350 ms 音量交叉淡化：当前段
 450 ms 淡化，因此段落边界不再出现单元素 `currentTime` seek 造成的明显断点。
 连续接段/停止/跳转/切换 arrangement 会取消未完成的淡化并恢复两个 deck 的音量；
 `play()` 失败会回到 seek 并退出播放态，不会留下半透明的过渡状态。
+
+播放状态由 `frontend/src/playbackController.ts` 统一持有：
+`idle / preparing / playing / paused / transitioning / error`。待接段保存在 controller
+的 `cue` 中，`stop()`/`seekToBar()` 会清除 cue；`npm run test:controller` 是纯 TS
+状态机测试。
 浏览器若拒绝自动播放目标元素，会退回普通 seek。MIDI 合成会重新调度音符，
 跳转更即时；需要边演边变速时使用 MIDI 分支。
 

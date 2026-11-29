@@ -683,4 +683,6 @@ feat: add M5.5 browser playback with tempo, loop and export controls
   多拍号和 body repeat 的 tempo/key/time 事件复制；`texture` 仍暂要求等长小节。
 - P0-3 已完成独立段落存储：`playback_segments` 表 + `ScoreTimeline` 实际小节窗口；
   段落 PUT 不再创建 score revision，修改乐谱后仍可复用。前端构建
-  `index-kQMPVzXG.js` / `index-HlSn2EGI.css`。播放控制器状态机仍待补齐。
+  `index-BR6VtqJt.js` / `index-HlSn2EGI.css`。`PlaybackController` 已接入
+  `idle/preparing/playing/paused/transitioning/error` 状态与队列；`cd frontend && npm run test:controller`
+  覆盖播放/过渡/停止/错误状态。

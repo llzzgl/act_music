@@ -382,6 +382,7 @@ OSMD，并提供“下载 MusicXML”；识别原稿仍可通过 `?source=recogn
 - 数据库与上传文件：`storage/app/midi.sqlite3`、`storage/app/assets/`（均不提交）。
 - 前端开发模式：`cd frontend; npm run dev`（Vite 代理 `/api` 到 8000 端口，页面在 `/app/`）。
 - 重新构建：`npm run build`；本沙箱内 esbuild 需要一次 `danger-full-access` 才能 spawn。
+- 播放控制器状态机测试：`cd frontend; npm run test:controller`。
 - 接口、版本链与状态机见 [`docs/phase5-data-model.md`](docs/phase5-data-model.md)，
   页面与校正范围见 [`docs/web-workbench-architecture.md`](docs/web-workbench-architecture.md)。
 
