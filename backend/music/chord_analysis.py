@@ -120,7 +120,27 @@ def _bass_note(notes: list[MusicNote], start: float, end: float) -> MusicNote | 
     sounding = [note for note in notes if _overlap(note, start, end) > EPS]
     if not sounding:
         return None
-    return min(sounding, key=lambda note: (note.pitch, note.start_beat))
+    # A short passing note below the chord must not define the bass.  Require
+    # meaningful duration in the window, then fall back to all sounding notes
+    # for sparse textures.
+    minimum = min(0.5, max(EPS, (end - start) * 0.25))
+    weighted = [note for note in sounding if _overlap(note, start, end) >= minimum]
+    return min(weighted or sounding, key=lambda note: (note.pitch, note.start_beat))
+
+
+def _window_mode(
+    notes: list[MusicNote], start: float, end: float, tonic_pc: int, mode: str
+) -> str:
+    """Choose harmonic minor only when the raised seventh is sustained locally."""
+    if mode != "natural_minor":
+        return mode
+    leading = (tonic_pc + 11) % 12
+    for note in notes:
+        if note.pitch % 12 != leading:
+            continue
+        if note.duration >= 0.5 - EPS and _overlap(note, start, end) >= 0.5 - EPS:
+            return "harmonic_minor"
+    return "natural_minor"
 
 
 def _context_bonus(
@@ -289,8 +309,10 @@ def analyze_chords(
     if top_k < 1:
         raise ValueError(f"top_k must be >= 1, got {top_k}")
 
-    tonic, _key_mode = resolve_key(score)
-    mode = analysis_mode(score)
+    tonic, key_mode = resolve_key(score)
+    # Start from the key's diatonic mode.  Harmonic minor is a local decision:
+    # a single passing leading tone must not flip an entire natural-minor song.
+    mode = "major" if key_mode == "major" else "natural_minor"
 
     total_beats = score.total_beats
     if total_beats <= EPS:
@@ -328,6 +350,7 @@ def analyze_chords(
     previous_key: tuple[int, str] | None = None
     for index, (start, end) in enumerate(windows):
         local_tonic, local_mode = _local_key(segments, tonic, mode, start)
+        local_mode = _window_mode(notes, start, end, local_tonic, local_mode)
         same_key_as_previous = index > 0 and (local_tonic, local_mode) == previous_key
         states: list[tuple[float, int, int, ChordSpec, int, float]] = []
         for degree, spec, penalty in pool_for(local_tonic, local_mode):
@@ -396,6 +419,7 @@ def analyze_chords(
     previous_key = None
     for index, (start, end) in enumerate(windows):
         local_tonic, local_mode = _local_key(segments, tonic, mode, start)
+        local_mode = _window_mode(notes, start, end, local_tonic, local_mode)
         same_key_as_previous = previous_key == (local_tonic, local_mode)
         selected = layers[index][chosen[index]]
         _selected_score, _previous_index, selected_degree, selected_spec, selected_inversion, _ = selected

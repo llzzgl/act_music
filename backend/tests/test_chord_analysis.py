@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from backend.models.song_score import MusicNote
 from backend.music.chord_analysis import (
+    _bass_note,
+    _window_mode,
     analyze_chords,
     infer_chords,
     resolve_key,
@@ -157,3 +160,19 @@ def test_modulation_is_reported_with_the_new_key() -> None:
     assert result.key_segments[1].start_beat == 24.0
     assert result.warnings == ("modulation to G major at beat 24",)
 
+
+
+def test_short_passing_note_does_not_define_the_bass() -> None:
+    chord = MusicNote(pitch=60, start_beat=0.0, duration=4.0)
+    passing = MusicNote(pitch=55, start_beat=3.75, duration=0.25)
+    bass = _bass_note([chord, passing], 0.0, 4.0)
+    assert bass is not None
+    assert bass.pitch == 60
+
+
+def test_harmonic_minor_requires_a_sustained_leading_tone() -> None:
+    short = MusicNote(pitch=56, start_beat=1.0, duration=0.25)
+    sustained = MusicNote(pitch=56, start_beat=1.0, duration=1.0)
+    assert _window_mode([short], 0.0, 4.0, 9, "natural_minor") == "natural_minor"
+    assert _window_mode([sustained], 0.0, 4.0, 9, "natural_minor") == "harmonic_minor"
+    assert _window_mode([sustained], 0.0, 4.0, 9, "major") == "major"

@@ -68,11 +68,15 @@
   - Dev：Top-1 0.9125，Top-3 1.000
   - Held-out：Top-1 0.9091，Top-3 1.000
 - 新增 `backend/tests/test_chord_dataset.py` 的 dev/held-out Top-1 ≥ 0.90、Top-3 ≥ 0.99 门槛，防止 Viterbi 改动回退。
-- 仍未解决：每小节两个和弦、局部和声小调、低音声部过滤；这些需要自适应窗口和调式状态，另列 P1 后续。
+- 后续补丁（2026-11-29）：
+  - 局部和声小调：只有窗口内持续 ≥0.5 拍的导音才把该窗口切到 harmonic minor；短经过音不再翻转全曲。
+  - 低音过滤：窗口内至少 0.5 拍（或窗口 25%）的音才参与最低音判断，短经过低音不再改变转位。
+  - 结果：`minor_natural` 相关失败消失，Top-1 仍为 0.9125 / 0.9091；剩余失败全部是“每小节两个和弦”。
+- 仍未解决：每小节两个和弦需要自适应窗口；低音仍只按音高取最低，未使用声部标签。
 
 转调边界晚 2 小节的原因：切换需要“当前小节非当前调 + 后两小节都属于候选调”，而 D 大调的 V（A）与 I（D）在 A 大调里也都成立，直到第 7 小节 E 出现才满足切换条件。
 
-## 5. 复现
+## 6. 复现
 
 ```powershell
 $env:TMP="D:\LLMProject\MIDI\storage\worktmp"; $env:TEMP=$env:TMP
@@ -85,7 +89,7 @@ $env:MPLCONFIGDIR="D:\LLMProject\MIDI\storage\worktmp\mpl"
 
 自动化测试：`backend/tests/test_chord_dataset.py` 校验拆分规模、窗口总数 100–150、每个 MusicXML 可解析且窗口数与小节数一致、转调标注存在。
 
-## 6. 使用规则
+## 7. 使用规则
 
 1. **Held-out 只在功能冻结后跑**；调参只允许看 Dev。
 2. 修改标注必须说明音乐依据；不得为了让指标变好而删减样本。
