@@ -417,6 +417,9 @@ export default function Playback({
     return secondsToBeat(secondsTimeline, startSeconds + seconds);
   }, [positionBeat, secondsTimeline, baseTimeline]);
 
+  const startWavFromRef = useRef<(startBeat: number, onStarted?: () => void) => void>(() => {});
+  const scheduleSynthFromRef = useRef<(startBeat: number, onStarted?: () => void) => void>(() => {});
+
   const enterTargetNow = useCallback(
     (cue: SegueCue) => {
       if (!controller.isCurrentGeneration(cue.generationId)) return;
@@ -430,12 +433,11 @@ export default function Playback({
 
       controller.beginTransition(cue);
       if (sourceRef.current === "wav") {
-        startWavFrom(targetBeat, () => controller.completeTransition(cue.segment.name));
+        startWavFromRef.current(targetBeat, () => controller.completeTransition(cue.segment.name));
       } else {
-        scheduleSynthFrom(targetBeat, () => controller.completeTransition(cue.segment.name));
+        scheduleSynthFromRef.current(targetBeat, () => controller.completeTransition(cue.segment.name));
       }
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [controller, introBars],
   );
 
@@ -675,6 +677,14 @@ export default function Playback({
     [barToBeat, baseTimeline.total_beats, controller, launchCue, secondsTimeline, stopScheduler],
   );
 
+  useEffect(() => {
+    startWavFromRef.current = startWavFrom;
+  }, [startWavFrom]);
+
+  useEffect(() => {
+    scheduleSynthFromRef.current = scheduleSynthFrom;
+  }, [scheduleSynthFrom]);
+
   const stop = useCallback(
     (reset = true) => {
       controller.stop();
@@ -722,6 +732,7 @@ export default function Playback({
         notes: notesRef.current,
         lyricAlignments: arrangement.score.lyric_alignments,
         phraseBoundaries: arrangement.score.phrase_boundaries,
+        arrangementPhrases: arrangement.score.global_plan?.phrases,
         lyricPhraseEndBeat: ocrLyricEnd(fromBeat),
       });
 
@@ -870,6 +881,16 @@ export default function Playback({
 
   const playSegment = (segment: PlaybackSegment) => {
     if (playing) {
+      const currentCue = controller.peekCue();
+      if (
+        currentCue &&
+        currentCue.segment.name === segment.name &&
+        currentCue.segment.start_bar === segment.start_bar
+      ) {
+        const taken = controller.takeCue();
+        if (taken) launchCue(taken);
+        return;
+      }
       void requestSegue(segment);
       return;
     }

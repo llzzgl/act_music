@@ -83,6 +83,7 @@ export type TransitionInput = {
   notes?: TrackNoteEvent[];
   lyricAlignments?: LyricAlignmentDTO[];
   phraseBoundaries?: PhraseBoundaryDTO[];
+  arrangementPhrases?: { start_bar: number; end_bar: number; cadence?: string }[];
   lyricPhraseEndBeat?: number | null;
   protectUntilBeat?: number | null;
   minLeadBeats?: number;
@@ -172,10 +173,18 @@ export function detectSourcePhraseEnd(input: {
   melody: MelodySpan[];
   lyricAlignments?: LyricAlignmentDTO[];
   phraseBoundaries?: PhraseBoundaryDTO[];
+  arrangementPhrases?: { start_bar: number; end_bar: number; cadence?: string }[];
   lyricPhraseEndBeat?: number | null;
 }): SourcePhraseEnd {
-  const { fromBeat, timeline, melody, lyricAlignments, phraseBoundaries, lyricPhraseEndBeat } =
-    input;
+  const {
+    fromBeat,
+    timeline,
+    melody,
+    lyricAlignments,
+    phraseBoundaries,
+    arrangementPhrases,
+    lyricPhraseEndBeat,
+  } = input;
 
   // 1. Explicit word/syllable alignment
   if (lyricAlignments && lyricAlignments.length > 0) {
@@ -240,14 +249,39 @@ export function detectSourcePhraseEnd(input: {
     }
   }
 
-  // 4. Melody rest and long-note release (melody-role notes only)
+  const bar = barAtBeat(timeline, fromBeat);
+  const info = barInfo(timeline, bar.bar);
+
+  // 3. ArrangementPlan phrase & cadence boundaries
+  if (arrangementPhrases && arrangementPhrases.length > 0) {
+    const match = arrangementPhrases.find(
+      (p) => bar.bar >= p.start_bar && bar.bar <= p.end_bar,
+    );
+    if (match) {
+      const endBarInfo = barInfo(timeline, match.end_bar);
+      return {
+        phrase_id: `plan-${match.start_bar}-${match.end_bar}`,
+        end_beat: endBarInfo.end_beat,
+        last_melody_note_id: null,
+        note_release_beat: endBarInfo.end_beat,
+        pedal_release_beat: null,
+        cadence_type: match.cadence ?? "PAC",
+        confidence: 0.78,
+        source_priority: "arrangement_plan",
+        degraded_reason: "未找到可靠歌词字词对齐，已回退至编曲乐句边界",
+      };
+    }
+  }
+
+  // 4. Melody rest and long-note release (bounded to current bar so it never runs away)
   const activeIdx = melody.findIndex(
     (note) => fromBeat >= note.start_beat - EPS && fromBeat < note.end_beat - EPS,
   );
   if (activeIdx >= 0) {
     let release = melody[activeIdx].end_beat;
     for (let i = activeIdx + 1; i < melody.length; i += 1) {
-      if (melody[i].start_beat - release >= 0.5 - EPS) break;
+      if (melody[i].start_beat >= info.end_beat - EPS) break;
+      if (melody[i].start_beat - release >= 0.25 - EPS) break;
       release = Math.max(release, melody[i].end_beat);
     }
     return {
@@ -264,8 +298,6 @@ export function detectSourcePhraseEnd(input: {
   }
 
   // 5. Measure end fallback
-  const bar = barAtBeat(timeline, fromBeat);
-  const info = barInfo(timeline, bar.bar);
   return {
     phrase_id: `measure-${bar.bar}`,
     end_beat: info.end_beat,

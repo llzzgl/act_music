@@ -1257,9 +1257,9 @@ class JianpuParser:
 
                 events: list[tuple[_Glyph, float]] = []
                 for digit in sorted(digits, key=lambda item: item.cx):
-                    if digit.label == "?":
+                    if digit.label not in {"0", "1", "2", "3", "4", "5", "6", "7"}:
                         warnings.append(
-                            f"bar {bar_number}: unread digit at "
+                            f"bar {bar_number}: unread digit {digit.label!r} at "
                             f"x={digit.cx:.0f}; skipped"
                         )
                         continue
