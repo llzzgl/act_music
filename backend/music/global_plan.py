@@ -17,6 +17,7 @@ from backend.models.song_score import MusicNote, SongScore
 
 _SECTION_INTRO = "intro"
 _SECTION_BODY = "body"
+_SECTION_INTERLUDE = "interlude"
 _SECTION_OUTRO = "outro"
 
 
@@ -107,6 +108,12 @@ class GlobalArrangementPlan:
                 return section
         return None
 
+    def section_at_beat(self, beat: float) -> GlobalSection | None:
+        for section in self.sections:
+            if section.start_beat - 1e-9 <= beat < section.end_beat - 1e-9:
+                return section
+        return None
+
     def phrase_at_beat(self, beat: float) -> GlobalPhrase | None:
         for phrase in self.phrases:
             if phrase.start_beat - 1e-9 <= beat < phrase.end_beat - 1e-9:
@@ -164,7 +171,12 @@ class GlobalArrangementPlan:
 
 
 def _source_sequence(
-    source: SongScore, *, intro_bars: int, body_repeats: int, outro_bars: int
+    source: SongScore,
+    *,
+    intro_bars: int,
+    body_repeats: int,
+    interlude_bars: int,
+    outro_bars: int,
 ) -> list[tuple[int, float, float]]:
     """Return ``(source_bar, start_beat, duration)`` for every arrangement bar."""
     bars = source.timeline().bars
@@ -172,6 +184,9 @@ def _source_sequence(
         raise ValueError("the source score has no measures")
     n = len(bars)
     intro_source = [bars[i % n] for i in range(max(0, intro_bars))]
+    interlude_source = [
+        bars[(n - interlude_bars + i) % n] for i in range(max(0, interlude_bars))
+    ]
     outro_source = [bars[(n - outro_bars + i) % n] for i in range(max(0, outro_bars))]
     result: list[tuple[int, float, float]] = []
     cursor = 0.0
@@ -183,11 +198,14 @@ def _source_sequence(
         for bar in bars:
             result.append((bar.bar, cursor, bar.duration))
             cursor += bar.duration
+    for bar in interlude_source:
+        result.append((bar.bar, cursor, bar.duration))
+        cursor += bar.duration
     for index in range(max(0, outro_bars)):
         bar = outro_source[index]
         result.append((bar.bar, cursor, bar.duration))
         cursor += bar.duration
-    if len(result) != intro_bars + n * body_repeats + outro_bars:
+    if len(result) != intro_bars + n * body_repeats + interlude_bars + outro_bars:
         raise ValueError("internal bar sequence mismatch")
     return result
 
@@ -202,21 +220,25 @@ def build_global_plan(
     pattern: str,
     emotion: str,
     melody_mode: str,
+    interlude_bars: int = 0,
 ) -> GlobalArrangementPlan:
     """Build an arrangement-coordinate plan from the source phrase analysis."""
-    if intro_bars < 0 or outro_bars < 0:
-        raise ValueError("intro/outro bar counts must be >= 0")
+    if intro_bars < 0 or interlude_bars < 0 or outro_bars < 0:
+        raise ValueError("intro/interlude/outro bar counts must be >= 0")
     if body_repeats < 1:
         raise ValueError("body_repeats must be >= 1")
     source_bars = len(source.timeline().bars)
     if source_bars == 0:
         raise ValueError("the source score has no measures")
     body_bars = source_bars
-    total_bars = intro_bars + body_bars * body_repeats + outro_bars
+    total_bars = (
+        intro_bars + body_bars * body_repeats + interlude_bars + outro_bars
+    )
     sequence = _source_sequence(
         source,
         intro_bars=intro_bars,
         body_repeats=body_repeats,
+        interlude_bars=interlude_bars,
         outro_bars=outro_bars,
     )
 
@@ -262,6 +284,21 @@ def build_global_plan(
                 texture="phrase",
             )
         )
+    if interlude_bars:
+        start_bar = intro_bars + body_bars * body_repeats + 1
+        start_beat, end_beat = span(start_bar, start_bar + interlude_bars - 1)
+        sections.append(
+            GlobalSection(
+                name="interlude",
+                kind=_SECTION_INTERLUDE,
+                start_bar=start_bar,
+                end_bar=start_bar + interlude_bars - 1,
+                start_beat=start_beat,
+                end_beat=end_beat,
+                density=1.2,
+                texture="breakdown",
+            )
+        )
     if outro_bars:
         start_bar = total_bars - outro_bars + 1
         start_beat, end_beat = span(start_bar, total_bars)
@@ -283,6 +320,8 @@ def build_global_plan(
     phrases: list[GlobalPhrase] = []
     bar_to_source = {index + 1: item[0] for index, item in enumerate(sequence)}
     for section in sections:
+        if section.kind == _SECTION_INTERLUDE:
+            continue
         for source_phrase in phrase_plan.phrases:
             bars = [
                 bar
@@ -321,6 +360,8 @@ def build_global_plan(
         warnings.append("no phrases could be mapped to the arrangement")
     if intro_bars == 0:
         warnings.append("the arrangement has no intro")
+    if interlude_bars == 0:
+        warnings.append("the arrangement has no interlude")
     if outro_bars == 0:
         warnings.append("the arrangement has no outro")
     return GlobalArrangementPlan(
@@ -348,21 +389,23 @@ def apply_global_dynamics(
     result: list[MusicNote] = []
     for note in notes:
         phrase = plan.phrase_at_beat(note.start_beat)
-        section = plan.section_at_bar(
-            max(1, min(plan.total_bars, int(note.start_beat // plan.bar_beats) + 1))
-        )
+        section = plan.section_at_beat(note.start_beat)
         if phrase is not None:
             factor = 0.84 + 0.06 * min(3.0, phrase.density) / 3.0
         elif section is not None and section.kind == _SECTION_INTRO:
             factor = 0.82
         elif section is not None and section.kind == _SECTION_OUTRO:
             factor = 0.80
+        elif section is not None and section.kind == _SECTION_INTERLUDE:
+            factor = 0.88
         else:
             factor = 0.90
         if section is not None and section.kind == _SECTION_INTRO:
             factor = min(factor, 0.82)
         elif section is not None and section.kind == _SECTION_OUTRO:
             factor = min(factor, 0.80)
+        elif section is not None and section.kind == _SECTION_INTERLUDE:
+            factor = min(factor, 0.88)
         velocity = max(1, min(127, round(note.velocity * factor)))
         result.append(replace(note, velocity=velocity))
     return result

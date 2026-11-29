@@ -1137,3 +1137,8 @@ python tools/check.py --render
 
 - 新增 `test_interlude_bars_are_inserted_before_the_outro`、`test_texture_rejects_interlude_until_it_is_implemented`。
 - 全量 331 collected / 330 passed + 1 skipped。
+
+## M6.20 间奏全局计划
+
+- 新增 `test_global_plan_includes_the_instrumental_interlude`。
+- 全量 332 collected / 331 passed + 1 skipped。

@@ -11,7 +11,7 @@
 - 间奏使用通用 I–IV–V–I 和声模板，按真实 `ScoreTimeline` 小节时长生成，不复制主旋律。
 - 段落顺序：`intro` → `body`（可重复）→ `interlude` → `outro`。
 - `ArrangementConfig.interlude_bars` 记录配置；编曲摘要回显。
-- `global_density` 对间奏回退为默认密度，暂不单独计算。
+- `GlobalArrangementPlan` 将间奏作为独立 `interlude` 段，密度 `1.2`；`global_density` 对间奏使用 0.88 力度系数。
 - 间奏段的速度/调号/拍号使用主体末尾的事件。
 
 ## 接口

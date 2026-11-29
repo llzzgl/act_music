@@ -949,3 +949,8 @@ RMS 0.0970；45 秒处的前一音从 44.625 s 持续到 47.25 s，不再在 45.
 - 基础 `block`/`arpeggio`/`bass_chord` 新增 `interlude_bars`，在 body 与 outro 之间生成 I–IV–V–I 间奏。
 - API/CLI/UI 接入；`texture` 明确拒绝。
 - 测试 331 collected / 330 passed + 1 skipped。
+
+## M6.20 间奏纳入全局计划
+
+- `build_global_plan(..., interlude_bars)` 增加 `interlude` 段、真实小节/拍位与密度 1.2；`section_at_beat` 供力度弧线使用。
+- 测试 332 collected / 331 passed + 1 skipped。

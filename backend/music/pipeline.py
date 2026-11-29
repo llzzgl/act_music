@@ -668,6 +668,7 @@ def build_score_from_analysis(
         pattern=pattern,
         emotion=emotion,
         melody_mode=melody_mode,
+        interlude_bars=interlude_bars,
     )
     body_start = sum(bar.duration for bar in intro_bars_list)
     body: list[Chord] = []

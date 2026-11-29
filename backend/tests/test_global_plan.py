@@ -84,3 +84,37 @@ def test_arrangement_metadata_contains_the_global_plan() -> None:
         "outro",
     ]
     assert score.validate() is None
+
+
+def test_global_plan_includes_the_instrumental_interlude() -> None:
+    parsed = parse_musicxml(FIXTURES / "c_major_basic.musicxml").song_score
+    assert parsed is not None
+    analysis = analyze_chords(parsed)
+    phrase_plan = build_arrangement_plan(parsed, analysis=analysis)
+    plan = build_global_plan(
+        parsed,
+        phrase_plan,
+        intro_bars=2,
+        body_repeats=1,
+        interlude_bars=2,
+        outro_bars=2,
+        pattern="arpeggio",
+        emotion="neutral",
+        melody_mode="throughout",
+    )
+
+    assert [section.name for section in plan.sections] == [
+        "intro",
+        "body",
+        "interlude",
+        "outro",
+    ]
+    assert plan.total_bars == 8
+    assert plan.total_beats == 32.0
+    assert [s.start_bar for s in plan.sections] == [1, 3, 5, 7]
+    interlude = plan.section_at_bar(5)
+    assert interlude is not None and interlude.kind == "interlude"
+    assert interlude.density == 1.2
+    assert plan.section_at_beat(16.0).name == "interlude"
+    assert plan.sections[2].phrase_indices == ()
+    assert all(phrase.section != "interlude" for phrase in plan.phrases)
