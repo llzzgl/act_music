@@ -922,3 +922,10 @@ RMS 0.0970；45 秒处的前一音从 44.625 s 持续到 47.25 s，不再在 45.
 - 新增 `meter_changes.musicxml` 4/4→3/4 fixture 和重复 tempo 回归测试；
   旧的“弱起不支持”测试改为验证弱起被保留。
 - 限制：`texture` 仍要求全曲等长小节；P0-3 继续处理段落绝对拍位与播放控制器。
+
+
+## 2026-11-29 全局编曲计划
+
+- 新增 `backend/music/global_plan.py`，构建成品坐标 section/phrase 计划。
+- 基础 pattern 接入全局力度弧线；计划写入 metadata 和 API 摘要。
+- 新增 `backend/tests/test_global_plan.py` 3 个测试。

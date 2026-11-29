@@ -323,3 +323,8 @@ PUT /api/v1/songs/{song_id}/segments
 `trim_tail=true` 时，渲染完成并归一化后调用 `trim_wav_tail`，目标长度是
 `score.duration_seconds`；写入的 WAV 会比未裁剪版本短，最长不超过乐谱时长
 （误差 1 帧），并保留 80 ms 淡出以避免硬切。默认 `false`，不改变既有导出。
+
+
+### 编曲摘要中的 global_plan
+
+`POST /songs/{id}/arrangements` 返回的 `score.global_plan` 是成品坐标的全局计划，含 `sections`、`phrases`、`density_curve`；`score.timeline` 提供真实小节/速度轴。

@@ -405,6 +405,7 @@ def render_arrangement(
         "expression": bool(arrangement_score.metadata.get("expression", False)),
         "melody_mode": arrangement_score.metadata.get("melody_mode", "throughout"),
         "timeline": arrangement_score.timeline().as_dict(),
+        "global_plan": arrangement_score.metadata.get("global_plan"),
     }
     config = {
         "pattern": pattern,

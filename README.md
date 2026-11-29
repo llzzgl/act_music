@@ -98,7 +98,7 @@
 - M6.15（统一时间轴）：新增 `ScoreTimeline`，按真实 `measures` 和高低 tempo map 换算
   小节/拍/秒；播放器改用 `frontend/src/timeline.ts`，WAV 跳转、MIDI 调度、接段和
   歌词句尾不再使用固定 BPM × 小节数。
-- 321 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
+- 324 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
 
 ## 目录结构
 
@@ -386,7 +386,7 @@ OSMD，并提供“下载 MusicXML”；识别原稿仍可通过 `?source=recogn
 - 接口、版本链与状态机见 [`docs/phase5-data-model.md`](docs/phase5-data-model.md)，
   页面与校正范围见 [`docs/web-workbench-architecture.md`](docs/web-workbench-architecture.md)。
 
-统一检查（ruff + compileall + pytest，共 321 个测试）：
+统一检查（ruff + compileall + pytest，共 324 个测试）：
 
 ```powershell
 python tools\check.py

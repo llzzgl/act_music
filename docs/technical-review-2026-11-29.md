@@ -528,3 +528,4 @@
 - Dev/Held-out 回归保持 Top-1 0.9125 / 0.9091、Top-3 1.000；新增数据集准确率门槛测试。
 - 已完成局部和声小调、低音短经过音过滤、块状双和弦切分（取前半小节代表；dev/held-out Top-1 1.000）。
 - 未完成：真正输出每小节两个 ChordEvent；琶音/切分型双和弦检测；低音还未按声部过滤。
+- P1 智能编曲第一步：新增 `GlobalArrangementPlan`（成品坐标 section/phrase），基础 pattern 接入全局力度弧线；motif 前奏/间奏/尾奏、基础 pattern 的密度/声部协调仍未完成。

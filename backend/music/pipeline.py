@@ -45,6 +45,7 @@ from backend.music.chord_analysis import (
     analyze_chords,
 )
 from backend.music.emotion import EMOTION_KEYS, get_emotion, resolve_tempo, tempo_source
+from backend.music.global_plan import apply_global_dynamics, build_global_plan
 from backend.music.midi_generator import write_midi
 from backend.music.phrase_analysis import build_arrangement_plan
 from backend.music.piano_arranger import arrange_progression, split_by_hand
@@ -625,6 +626,17 @@ def build_score_from_analysis(
         outro_bars=outro_bars,
     )
     body_bars = len(body_bars_list) // body_repeats
+    phrase_plan = build_arrangement_plan(parsed, analysis=analysis)
+    global_plan = build_global_plan(
+        parsed,
+        phrase_plan,
+        intro_bars=intro_bars,
+        body_repeats=body_repeats,
+        outro_bars=outro_bars,
+        pattern=pattern,
+        emotion=emotion,
+        melody_mode=melody_mode,
+    )
     body_start = sum(bar.duration for bar in intro_bars_list)
     body: list[Chord] = []
     for repeat_index in range(body_repeats):
@@ -710,6 +722,7 @@ def build_score_from_analysis(
                     final_chord=True,
                 )
             )
+        notes = apply_global_dynamics(notes, global_plan)
 
     measures = _measures_from_bars(all_bars, notes)
     by_hand = split_by_hand(notes)
@@ -840,6 +853,7 @@ def build_score_from_analysis(
             "emotion_label": profile.label,
             "recommended_tempo": profile.recommended_tempo,
             "tempo_source": tempo_source(profile, tempo),
+            "global_plan": global_plan.as_dict(),
             **(
                 {
                     "texture": {

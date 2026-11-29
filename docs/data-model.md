@@ -409,3 +409,8 @@ RecognitionAssessment(
 - 前端 `frontend/src/timeline.ts` 只消费该 DTO；旧安排无 `timeline` 时才用
   `uniformTimeline()`。
 - 段落标注仍存识别谱面的 1-based 小节号；播放器用 `introBars` 映射到成品小节。
+
+
+## 编曲元数据
+
+`SongScore.metadata["global_plan"]` 保存成品坐标的 `GlobalArrangementPlan`（sections/phrases/density_curve），不影响 `SongScore.sections` 的小节级语义。
