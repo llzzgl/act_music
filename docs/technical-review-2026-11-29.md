@@ -505,7 +505,7 @@
 ### 2026-11-29：P0-2 编曲器时间轴（已完成）
 
 - 编曲器改用 `ScoreTimeline` 的小节窗口，支持弱起、不规则小节、多拍号和
-  body repeat 的 tempo/key/time 事件复制；`texture` 仍暂要求等长小节。
+  body repeat 的 tempo/key/time 事件复制；`texture` 已改为使用真实小节窗口（2026-11-29 修复）。
 - 测试 313 collected / 312 passed + 1 skipped。
 - 下一步：P0-3 段落存储按时间轴重算绝对拍位，并引入 PlaybackController。
 

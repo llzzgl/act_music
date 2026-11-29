@@ -318,3 +318,23 @@ def test_texture_supports_an_instrumental_interlude() -> None:
     ]
     assert score.arrangement.interlude_bars == 1
     assert score.validate() is None
+
+
+def test_texture_supports_pickup_and_meter_changes() -> None:
+    source = parsed("pickup.musicxml")
+    score = build_score_from_musicxml(
+        source,
+        pattern="texture",
+        intro_bars=0,
+        outro_bars=0,
+        body_repeats=1,
+        melody_mode="throughout",
+    )
+
+    assert [measure.duration for measure in source.measures] != [
+        source.time_signature.bar_beats
+    ] * len(source.measures)
+    assert [measure.duration for measure in score.measures] == [
+        measure.duration for measure in source.measures
+    ]
+    assert score.validate() is None

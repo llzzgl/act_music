@@ -98,7 +98,7 @@
 - M6.15（统一时间轴）：新增 `ScoreTimeline`，按真实 `measures` 和高低 tempo map 换算
   小节/拍/秒；播放器改用 `frontend/src/timeline.ts`，WAV 跳转、MIDI 调度、接段和
   歌词句尾不再使用固定 BPM × 小节数。
-- 332 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
+- 333 个 pytest 自动化测试，`tools/check.py` 统一执行 ruff + compileall + pytest。
 
 ## 目录结构
 
@@ -386,7 +386,7 @@ OSMD，并提供“下载 MusicXML”；识别原稿仍可通过 `?source=recogn
 - 接口、版本链与状态机见 [`docs/phase5-data-model.md`](docs/phase5-data-model.md)，
   页面与校正范围见 [`docs/web-workbench-architecture.md`](docs/web-workbench-architecture.md)。
 
-统一检查（ruff + compileall + pytest，共 332 个测试）：
+统一检查（ruff + compileall + pytest，共 333 个测试）：
 
 ```powershell
 python tools\check.py
@@ -463,8 +463,8 @@ MIDI 为 48.0 秒（16 小节 × 4 拍 @ 80 BPM）；WAV 比 MIDI 长约 2.9 秒
   转位只在低音有明确证据时才被选中。
 - 人工改和弦已接入 HTTP API 与工作台：候选替换、任意符号输入、拆分、恢复；简谱的
   谱面和弦 OCR 仍可能漏检/误检，必须在工作台确认后再作为最终伴奏依据。
-- 编曲器已支持弱起、不规则小节和同曲中途变拍号；`texture` 模式目前仍要求
-  全曲等长小节，可改用 `block` / `arpeggio` / `bass_chord`。
+- 编曲器已支持弱起、不规则小节和同曲中途变拍号；`texture` 模式也使用真实小节
+  窗口，旋律/乐句织体不再要求全曲等长。
 - 和弦类型包括大三、小三、减、增、挂二、挂四、属七、大七、小七、半减七；
   C 大调四个基础和弦已覆盖。
 - 和弦推断以自然音阶拟合 + 简单评分为主，可返回 Top-K 候选与人工修改/锁定结构；

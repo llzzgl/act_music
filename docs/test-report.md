@@ -1142,3 +1142,8 @@ python tools/check.py --render
 
 - 新增 `test_global_plan_includes_the_instrumental_interlude`。
 - 全量 332 collected / 331 passed + 1 skipped。
+
+## M6.21 texture 非均匀小节
+
+- 新增 `test_texture_supports_pickup_and_meter_changes`。
+- 全量 333 collected / 332 passed + 1 skipped。

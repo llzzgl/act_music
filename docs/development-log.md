@@ -954,3 +954,8 @@ RMS 0.0970；45 秒处的前一音从 44.625 s 持续到 47.25 s，不再在 45.
 
 - `build_global_plan(..., interlude_bars)` 增加 `interlude` 段、真实小节/拍位与密度 1.2；`section_at_beat` 供力度弧线使用。
 - 测试 332 collected / 331 passed + 1 skipped。
+
+## M6.21 texture 非均匀小节
+
+- `arrange_texture` 使用成品 `bar_windows` 与源谱 `ScoreTimeline`，支持弱起、变拍和不规则小节。
+- 测试 333 collected / 332 passed + 1 skipped。

@@ -34,6 +34,7 @@ from backend.music.expression import (
 from backend.music.motif import motif_notes
 from backend.music.phrase_analysis import build_arrangement_plan
 from backend.music.theory import CHORD_INTERVALS, midi_pitch, parse_key_name
+from backend.music.timeline import BarPosition
 
 TEXTURE_PATTERN = "texture"
 
@@ -315,24 +316,40 @@ def _melody_notes(
     bar_beats: float,
     melody_mode: str,
     guide_bars: Sequence[int],
+    source_windows: Sequence[BarPosition] | None = None,
 ) -> tuple[list[MusicNote], int]:
     melody: list[MusicNote] = []
     legato_notes = 0
     selected_bars = set(guide_bars)
+    source = parsed.timeline()
     for repeat_index in range(body_repeats):
-        offset = body_start_beat + repeat_index * body_bars * bar_beats
+        offset = body_start_beat + repeat_index * source.total_beats
         block: list[MusicNote] = []
         for index, note in enumerate(parsed.notes):
             note_start = note.start_beat
             note_end = note.start_beat + note.duration
-            body_bar = int(note_start // bar_beats) + 1
+            if source_windows is not None:
+                body_bar = next(
+                    (i + 1 for i, bar in enumerate(source_windows)
+                     if bar.start_beat - 1e-9 <= note_start < bar.end_beat - 1e-9),
+                    body_bars,
+                )
+            else:
+                body_bar = int(note_start // bar_beats) + 1
             body_bar = max(1, min(body_bars, body_bar))
             if melody_mode == "guide" and body_bar not in selected_bars:
                 # A long note may begin in the previous bar and still sound at
                 # the guide bar.  Keep its remaining part so a segment that
                 # starts on a tie does not begin with silence.
                 first_bar = body_bar
-                last_bar = int((note_end - 1e-9) // bar_beats) + 1
+                if source_windows is not None:
+                    last_bar = next(
+                        (i + 1 for i, bar in enumerate(source_windows)
+                         if bar.start_beat - 1e-9 <= note_end - 1e-9 < bar.end_beat),
+                        body_bars,
+                    )
+                else:
+                    last_bar = int((note_end - 1e-9) // bar_beats) + 1
                 last_bar = max(first_bar, min(body_bars, last_bar))
                 overlap = next(
                     (bar for bar in range(first_bar, last_bar + 1) if bar in selected_bars),
@@ -340,8 +357,13 @@ def _melody_notes(
                 )
                 if overlap is None:
                     continue
-                note_start = (overlap - 1) * bar_beats
-                note_end = max(note_end, note_start + 0.01)
+                if source_windows is not None:
+                    bar = source_windows[overlap - 1]
+                    note_start = bar.start_beat
+                    note_end = max(note_end, bar.end_beat)
+                else:
+                    note_start = (overlap - 1) * bar_beats
+                    note_end = max(note_end, note_start + 0.01)
                 body_bar = overlap
             phrase_expression = expression.at_beat(note_start) if expression else None
             dynamic = phrase_expression.dynamic if phrase_expression else 0.62
@@ -511,6 +533,7 @@ def arrange_texture(
     segments: Sequence[dict[str, object]] = (),
     emotion: str = "neutral",
     motif_sections: bool = False,
+    bar_windows: Sequence[BarPosition] | None = None,
 ) -> TextureArrangement:
     """Keep or guide the melody and add phrase-aware expression and accompaniment.
 
@@ -531,13 +554,19 @@ def arrange_texture(
         else None
     )
     guide_bars = _guide_bars(plan, body_bars=body_bars, segments=segments) if melody_mode == "guide" else ()
-    body_start = intro_bars * bar_beats
     repeated_body_bars = body_bars * body_repeats
-    body_end = body_start + repeated_body_bars * bar_beats
+    if bar_windows is None:
+        total_windows = intro_bars + repeated_body_bars + int(interlude_bars) + outro_bars
+        windows = [(index * bar_beats, (index + 1) * bar_beats) for index in range(total_windows)]
+    else:
+        windows = [(bar.start_beat, bar.end_beat) for bar in bar_windows]
+    body_start = windows[intro_bars][0] if intro_bars < len(windows) else 0.0
+    body_end = windows[intro_bars + repeated_body_bars - 1][1]
     interlude_start = body_end
-    outro_start = interlude_start + int(interlude_bars) * bar_beats
-    total_end = outro_start + outro_bars * bar_beats
+    outro_start = windows[intro_bars + repeated_body_bars + int(interlude_bars) - 1][1] if interlude_bars else body_end
+    total_end = windows[-1][1]
 
+    source_windows = parsed.timeline().bars
     melody, legato_notes = _melody_notes(
         parsed,
         plan,
@@ -548,6 +577,7 @@ def arrange_texture(
         bar_beats=bar_beats,
         melody_mode=melody_mode,
         guide_bars=guide_bars,
+        source_windows=source_windows,
     )
 
     motif_melody: list[MusicNote] = []
@@ -580,14 +610,24 @@ def arrange_texture(
 
     # Which (repeat, body bar) pairs already have a melody note.
     played: set[tuple[int, int]] = set()
+    source_total = parsed.total_beats
     for note in melody:
         relative = note.start_beat - body_start
-        repeat = int(relative // (body_bars * bar_beats))
-        first = int((relative % (body_bars * bar_beats)) // bar_beats) + 1
-        last = int(
-            ((relative % (body_bars * bar_beats)) + max(note.duration, 0.01) - 1e-9)
-            // bar_beats
-        ) + 1
+        if relative < -1e-9 or relative >= repeated_body_bars * source_total:
+            continue
+        repeat = int(relative // source_total)
+        in_body = relative - repeat * source_total
+        first = next(
+            (index + 1 for index, bar in enumerate(source_windows)
+             if bar.start_beat - 1e-9 <= in_body < bar.end_beat - 1e-9),
+            body_bars,
+        )
+        end = in_body + max(note.duration, 0.01) - 1e-9
+        last = next(
+            (index + 1 for index, bar in enumerate(source_windows)
+             if bar.start_beat - 1e-9 <= end < bar.end_beat),
+            body_bars,
+        )
         for bar in range(first, last + 1):
             played.add((repeat, max(1, min(body_bars, bar))))
 
@@ -609,8 +649,8 @@ def arrange_texture(
             for body_bar in range(1, body_bars + 1):
                 if (repeat, body_bar) in played:
                     continue
-                bar_start = body_start + repeat * body_bars * bar_beats + (body_bar - 1) * bar_beats
-                bar_end = bar_start + bar_beats
+                window_index = intro_bars + repeat * body_bars + body_bar - 1
+                bar_start, bar_end = windows[window_index]
                 phrase = _phrase_for_bar(plan, body_bar)
                 for chord in chords:
                     if chord.end_beat <= bar_start + EPS or chord.start_beat >= bar_end - EPS:
@@ -634,7 +674,7 @@ def arrange_texture(
             for phrase_expression in expression_plan.phrases:
                 if phrase_expression.fill == "none":
                     continue
-                fill_end = body_start + repeat * body_bars * bar_beats + phrase_expression.end_beat
+                fill_end = body_start + repeat * source_total + phrase_expression.end_beat
                 fill_start = fill_end - phrase_expression.fill_beats
                 chord = next(
                     (
@@ -677,7 +717,7 @@ def arrange_texture(
             tension = phrase.tension
             phrase_index = phrase.index
         expression_phrase = expression_plan.at_beat(
-            max(0.0, chord.start_beat - body_start) % (body_bars * bar_beats)
+            max(0.0, chord.start_beat - body_start) % source_total
         ) if expression_plan else None
         dynamic = expression_phrase.dynamic if expression_phrase else 0.55
         _add_accompaniment(
