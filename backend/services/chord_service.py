@@ -366,6 +366,9 @@ def render_arrangement(
     except ValueError as exc:
         raise ChordEditError(str(exc)) from exc
     revision, score = _current(store, song_id)
+    stored_segments = store.get_segments(song_id)
+    if stored_segments is not None:
+        score = replace(score, metadata={**score.metadata, "segments": stored_segments})
     row, analysis = load_analysis(store, song_id)
     arrangement_score = build_score_from_analysis(
         score,

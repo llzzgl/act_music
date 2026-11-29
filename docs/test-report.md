@@ -1103,3 +1103,15 @@ python tools/check.py --render
 - 旧测试 `test_pickup_measures_are_reported_as_unsupported` 改为
   `test_pickup_measures_are_preserved`，断言 10 小节、首小节 1 拍、后续 4 拍。
 - 限制：`texture` 仍要求全曲等长小节；段落存储的绝对拍位重算仍待 P0-3。
+
+## P0-3 段落独立存储与时间轴坐标
+
+- 新增 `playback_segments(song_id, segments_json, updated_at)`；`PUT /segments`
+  不再创建 `manual` score revision，旧伴奏不会因标注变化而 stale。
+- `normalize_segments` 使用 `ScoreTimeline` 的实际小节窗口：弱起小节按 1 拍解析，
+  `start_offset_beats < 起始小节实际时长`，`play_from_beat` 取目标段前 N 小节起点。
+- `render_arrangement` 从 `playback_segments` 注入段落后再编曲；旧
+  `metadata["segments"]` 作为兼容回退。
+- 前端 `Playback` 在 `stop()`/`seekToBar()` 时清除排队接段，避免停止/跳转后执行
+  过期队列。
+- 结果：315 collected / 314 passed + 1 skipped；`tools/check.py` 通过。

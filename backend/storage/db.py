@@ -109,6 +109,12 @@ CREATE TABLE IF NOT EXISTS arrangements (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS playback_segments (
+    song_id TEXT PRIMARY KEY REFERENCES songs(id) ON DELETE CASCADE,
+    segments_json TEXT NOT NULL DEFAULT '[]',
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS jobs (
     id TEXT PRIMARY KEY,
     song_id TEXT NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
@@ -383,6 +389,26 @@ class Store:
             return None
         revision = _row(row)
         return revision, score_from_dict(json.loads(revision["score_json"]))
+
+    # -- playback segments ---------------------------------------------
+    def get_segments(self, song_id: str) -> list[dict[str, Any]] | None:
+        row = self.conn.execute(
+            "SELECT segments_json FROM playback_segments WHERE song_id = ?", (song_id,)
+        ).fetchone()
+        if row is None:
+            return None
+        data = json.loads(row["segments_json"])
+        return data if isinstance(data, list) else []
+
+    def save_segments(self, song_id: str, segments: list[dict[str, Any]]) -> None:
+        self.conn.execute(
+            "INSERT INTO playback_segments(song_id, segments_json, updated_at)"
+            " VALUES (?,?,?)"
+            " ON CONFLICT(song_id) DO UPDATE SET"
+            " segments_json = excluded.segments_json, updated_at = excluded.updated_at",
+            (song_id, json.dumps(segments, ensure_ascii=False), _now()),
+        )
+        self.conn.commit()
 
     # -- chord analyses / arrangements --------------------------------
     def add_chord_analysis(

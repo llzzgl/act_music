@@ -129,7 +129,9 @@ def test_segments_round_trip_and_playback_lead_in(tmp_path: Path) -> None:
     assert segment["start_beat"] == 2.0
     assert segment["end_beat"] == 8.0
     assert segment["play_from_beat"] == 0.0
-    assert body["revision"]["revision_no"] == 2
+    assert body["revision"]["revision_no"] == 1
+    revisions = client.get(f"/api/v1/songs/{song['id']}/revisions").json()
+    assert len(revisions) == 1
 
     fetched = client.get(f"/api/v1/songs/{song['id']}/segments")
     assert fetched.status_code == 200
@@ -167,3 +169,25 @@ def test_arrangement_exposes_expression_guide_and_segments(tmp_path: Path) -> No
     assert segment["name"] == "全曲"
     assert segment["start_beat"] == 0.0
     assert segment["play_from_beat"] == 0.0
+
+
+def test_segments_survive_score_revision(tmp_path: Path) -> None:
+    client, song = _api(tmp_path)
+    client.put(
+        f"/api/v1/songs/{song['id']}/segments",
+        json={"segments": [{"name": "副歌", "start_bar": 1, "end_bar": 2}]},
+    )
+
+    document = client.get(f"/api/v1/songs/{song['id']}/score").json()
+    score = document["score"]
+    score["title"] = "edited title"
+    patched = client.patch(
+        f"/api/v1/songs/{song['id']}/score",
+        json={"score": score, "message": "rename"},
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["revision"]["revision_no"] == 2
+
+    fetched = client.get(f"/api/v1/songs/{song['id']}/segments")
+    assert fetched.status_code == 200
+    assert fetched.json()["segments"][0]["name"] == "副歌"

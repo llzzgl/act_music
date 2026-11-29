@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -15,6 +16,7 @@ from backend.models.song_score import (
     TimeSignature,
     TimeSignatureEvent,
 )
+from backend.music.musicxml_parser import parse_musicxml
 
 
 def _score(
@@ -118,3 +120,28 @@ def test_timeline_dto_is_json_ready_and_json_serialisable() -> None:
     assert payload["tempo_map"] == [{"beat": 0.0, "bpm": 120.0}]
     assert payload["total_beats"] == 4.0
     json.dumps(payload)
+
+
+def test_segment_positions_use_real_bar_windows() -> None:
+    from backend.services.segment_service import normalize_segments
+
+    fixture = Path(__file__).resolve().parent / "fixtures" / "musicxml" / "pickup.musicxml"
+    score = parse_musicxml(fixture).song_score
+    assert score is not None
+
+    segments = normalize_segments(
+        score,
+        [
+            {
+                "name": "副歌",
+                "start_bar": 2,
+                "end_bar": 2,
+                "start_offset_beats": 0,
+                "transition_bars": 1,
+            }
+        ],
+    )
+
+    assert segments[0]["start_beat"] == 1.0
+    assert segments[0]["end_beat"] == 5.0
+    assert segments[0]["play_from_beat"] == 0.0

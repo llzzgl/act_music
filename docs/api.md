@@ -293,11 +293,15 @@ PUT /api/v1/songs/{song_id}/segments
 }
 ```
 
-- `start_offset_beats` 是段落在起始小节内的弱起拍位，必须 `0 <= offset < bar_beats`。
-- `transition_bars` 为 0–2；播放时提前该数量的小节进入。
+- `start_offset_beats` 是段落在起始小节内的弱起拍位，必须
+  `0 <= offset < 该小节实际时长`（弱起小节只有 1 拍时上限就是 1）。
+- `transition_bars` 为 0–2；播放时从目标段落前该数量的小节进入。
 - 响应 `{"segments": [...], "revision": {...}}`，每个段落额外带计算出的
-  `start_beat` / `end_beat` / `play_from_beat`。
-- 写入会新增 `manual` 修订，并把旧和弦分析/伴奏标记为 stale。
+  `start_beat` / `end_beat` / `play_from_beat`；这些拍位基于
+  `ScoreTimeline` 的真实小节窗口。
+- 段落存储在独立的 `playback_segments` 表，**不会新增 score revision**，也不会
+  使旧伴奏 stale；`revision` 只是当前乐谱修订的摘要。旧版本的
+  `metadata["segments"]` 仍可读取，作为兼容回退。
 - 错误：小节超出范围、`start_bar > end_bar`、弱起拍位超出小节、过渡不在 0–2，
   均返回 400。
 

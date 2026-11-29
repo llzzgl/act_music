@@ -346,8 +346,16 @@ export default function Playback({
     if (reset) setPositionBeat(0);
   }, []);
 
+  const clearQueuedSegue = useCallback(() => {
+    queuedRef.current = null;
+    queuedAtBeatRef.current = null;
+    queuedTargetBeatRef.current = null;
+    setQueuedSegmentName(null);
+  }, []);
+
   const stop = useCallback(
     (reset = true) => {
+      clearQueuedSegue();
       if (source === "wav") {
         stopAudio(reset);
         return;
@@ -356,7 +364,7 @@ export default function Playback({
       setPlaying(false);
       if (reset) setPositionBeat(0);
     },
-    [source, stopAudio, stopScheduler],
+    [clearQueuedSegue, source, stopAudio, stopScheduler],
   );
 
   const scheduleFrom = useCallback(
@@ -559,6 +567,7 @@ export default function Playback({
   };
 
   const seekToBar = (bar: number) => {
+    clearQueuedSegue();
     const beat = barToBeat(Math.min(Math.max(bar, 1), totalBars));
     const loop = loopRef.current;
     if (loop.enabled) {

@@ -86,7 +86,8 @@ Tone.js 合成器仍允许变速，所以只对合成分支缩放 tempo。
 
 ## 限制
 
-- `segment_service` 仍按固定 `bar_beats` 计算 `start_beat/end_beat/play_from_beat`；
-  段落存储要等 P0-3。
+- `segment_service` 已改用 `ScoreTimeline` 的真实小节窗口计算
+  `start_beat/end_beat/play_from_beat`，段落保存在独立 `playback_segments` 表，
+  不随 score revision 变化。
 - MIDI 合成器的变速是「整体 tempo 缩放」，不是逐段 tempo 编辑。
 - `texture` 对非均匀小节的完整支持留到 P1 编曲层。
