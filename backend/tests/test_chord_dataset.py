@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from backend.music.chord_evaluation import load_annotation
+from backend.music.chord_evaluation import evaluate_annotation, load_annotation
 from backend.music.musicxml_parser import parse_musicxml
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "chords"
@@ -41,3 +41,17 @@ def test_modulation_phrase_declares_key_change() -> None:
     raw = json.loads((FIXTURES / "expected" / "heldout" / "held_modulation_D_to_A.json").read_text(encoding="utf-8"))
     assert raw["key_change_bar"] == 5
     assert raw["windows"][4]["acceptable"] == [[9, "maj"]]
+
+
+@pytest.mark.parametrize(("split", "min_top1"), [("dev", 0.90), ("heldout", 0.90)])
+def test_hidden_dataset_accuracy_floor(split: str, min_top1: float) -> None:
+    """Keep the Viterbi path from regressing the hand-checked hard dataset."""
+    evaluations = [
+        evaluate_annotation(path)
+        for path in sorted((FIXTURES / "expected" / split).glob("*.json"))
+    ]
+    windows = sum(item.windows for item in evaluations)
+    top1 = sum(item.top1_accuracy * item.windows for item in evaluations) / windows
+    top3 = sum(item.top3_recall * item.windows for item in evaluations) / windows
+    assert top1 >= min_top1
+    assert top3 >= 0.99

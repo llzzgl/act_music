@@ -518,3 +518,12 @@
   WAV 交叉淡化失败进入 error 并停住旧 deck。
 - 纯 TS 状态机测试：`cd frontend && npm run test:controller`。
 - 下一步进入 P1：和弦 Viterbi/转位/局部调式与自适应窗口。
+
+
+## P1-1 实施状态（2026-11-29）
+
+- `analyze_chords()` 已改为 Viterbi：状态为 `(root, quality, inversion)`，局部音高/低音为
+  emission，进行/首尾终止偏好为 transition/terminal；候选仍按 root/quality 去重。
+- 进行奖励缩放 0.5，首和弦主音加成提高，避免全局路径为 IV–I 牺牲局部明显证据。
+- Dev/Held-out 回归保持 Top-1 0.9125 / 0.9091、Top-3 1.000；新增数据集准确率门槛测试。
+- 未完成：局部和声小调状态、低音声部过滤、自适应窗口（一小节两和弦）。

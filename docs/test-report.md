@@ -1114,4 +1114,4 @@ python tools/check.py --render
   `metadata["segments"]` 作为兼容回退。
 - 前端 `Playback` 在 `stop()`/`seekToBar()` 时清除排队接段，避免停止/跳转后执行
   过期队列。
-- 结果：315 collected / 314 passed + 1 skipped；`tools/check.py` 通过。
+- 结果：317 collected / 316 passed + 1 skipped；`tools/check.py` 通过。

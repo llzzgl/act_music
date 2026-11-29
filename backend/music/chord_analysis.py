@@ -48,9 +48,9 @@ _STRONG_BEAT_WEIGHT = 1.6
 _BASS_MATCH_BONUS = 1.0
 #: Mild preference for root position; an inversion must be supported by the bass.
 _INVERSION_PENALTY = 0.35
-_FIRST_CHORD_TONIC_BONUS = 0.4
+_FIRST_CHORD_TONIC_BONUS = 1.0
 _FINAL_TONIC_BONUS = 1.5
-_FINAL_DOMINANT_BONUS = 0.5
+_FINAL_DOMINANT_BONUS = 0.9
 _DIMINISHED_PENALTY = 0.2
 #: Seventh chords must earn their extra tone; without it every triad would tie.
 _SEVENTH_PENALTY = 0.9
@@ -210,7 +210,7 @@ def _candidate_pool(tonic_pc: int, mode: str) -> list[tuple[int, ChordSpec, floa
         if seventh is not None:
             add(degree, seventh, 0.0)
 
-    parallel = "natural_minor" if mode == "major" else "major"
+    parallel = "natural_minor" if mode in ("major", "harmonic_minor") else "major"
     for triad in diatonic_triads(tonic_pc, mode=parallel):
         add(0, triad, _BORROWED_PENALTY)
     for seventh in diatonic_sevenths(tonic_pc, mode=parallel):
@@ -250,6 +250,23 @@ def _tonal_center_label(tonic_pc: int, mode: str) -> str:
     if mode == "major":
         return f"{PITCH_CLASS_NAMES[tonic_pc]} major"
     return f"{PITCH_CLASS_NAMES[tonic_pc]} minor"
+
+
+def _progression_bonus(previous_degree: int | None, degree: int) -> float:
+    if previous_degree is None:
+        return 0.0
+    return _PROGRESSION_BONUS.get((previous_degree, degree), 0.0)
+
+
+def _boundary_bonus(degree: int, *, first: bool, last: bool) -> float:
+    bonus = 0.0
+    if first and degree == 1:
+        bonus += _FIRST_CHORD_TONIC_BONUS
+    if last and degree == 1:
+        bonus += _FINAL_TONIC_BONUS
+    if last and degree == 5:
+        bonus += _FINAL_DOMINANT_BONUS
+    return bonus
 
 
 def analyze_chords(
@@ -304,44 +321,128 @@ def analyze_chords(
             windows.append((start, min(start + window_beats, total_beats)))
             start += window_beats
 
-    events: list[ChordEvent] = []
-    previous_degree: int | None = None
+    # Viterbi over chord/inversion states.  The local window evidence is the
+    # emission; progression and first/last tonic preferences are transitions /
+    # terminal terms so the whole progression is optimised, not each bar alone.
+    layers: list[list[tuple[float, int, int, ChordSpec, int, float]]] = []
     previous_key: tuple[int, str] | None = None
     for index, (start, end) in enumerate(windows):
         local_tonic, local_mode = _local_key(segments, tonic, mode, start)
-        if previous_key is not None and (local_tonic, local_mode) != previous_key:
-            # A modulation breaks the progression context; do not reward a
-            # cadence across the key change.
-            previous_degree = None
-        previous_key = (local_tonic, local_mode)
-
-        best_by_chord: dict[tuple[int, str], tuple[float, int, int, ChordSpec]] = {}
+        same_key_as_previous = index > 0 and (local_tonic, local_mode) == previous_key
+        states: list[tuple[float, int, int, ChordSpec, int, float]] = []
         for degree, spec, penalty in pool_for(local_tonic, local_mode):
             for inversion in range(len(spec.intervals)):
-                candidate_score = score_candidate(
+                emission = score_candidate(
                     notes,
                     start,
                     end,
                     degree,
                     spec,
-                    previous_degree=previous_degree,
-                    first_window=index == 0,
-                    last_window=index == len(windows) - 1,
+                    previous_degree=None,
+                    first_window=False,
+                    last_window=False,
                     inversion=inversion,
                     penalty=penalty,
                 )
-                chord_key = (spec.root_pc, spec.quality)
-                current = best_by_chord.get(chord_key)
-                if current is None or (candidate_score, -inversion) > (current[0], -current[2]):
-                    best_by_chord[chord_key] = (candidate_score, degree, inversion, spec)
+                if index == 0:
+                    state_score = emission + _boundary_bonus(
+                        degree, first=True, last=len(windows) == 1
+                    )
+                    states.append((state_score, -1, degree, spec, inversion, emission))
+                    continue
 
-        # Highest score wins; ties prefer the lower scale degree, then root position.
-        ranked = sorted(
-            best_by_chord.values(),
-            key=lambda item: (item[0], -item[1], -item[2]),
-            reverse=True,
+                best_score = float("-inf")
+                best_previous = -1
+                for previous_index, previous in enumerate(layers[index - 1]):
+                    previous_score = previous[0]
+                    bonus = (
+                        0.5 * _progression_bonus(previous[2], degree)
+                        if same_key_as_previous
+                        else 0.0
+                    )
+                    if index == len(windows) - 1:
+                        bonus += _boundary_bonus(
+                            degree, first=False, last=True
+                        )
+                    candidate_score = previous_score + emission + bonus
+                    # Prefer higher score, then lower degree, then root position.
+                    if candidate_score > best_score + 1e-12 or (
+                        abs(candidate_score - best_score) <= 1e-12
+                        and best_previous >= 0
+                        and (previous[2], -previous[4]) > (
+                            layers[index - 1][best_previous][2],
+                            -layers[index - 1][best_previous][4],
+                        )
+                    ):
+                        best_score = candidate_score
+                        best_previous = previous_index
+                states.append(
+                    (best_score, best_previous, degree, spec, inversion, emission)
+                )
+        layers.append(states)
+        previous_key = (local_tonic, local_mode)
+
+    # Pick the best final state, then backtrack the chosen progression.
+    final_index = max(
+        range(len(layers[-1])),
+        key=lambda i: (layers[-1][i][0], -layers[-1][i][2], -layers[-1][i][4]),
+    )
+    chosen: list[int] = [final_index]
+    for index in range(len(layers) - 1, 0, -1):
+        chosen.append(layers[index][chosen[-1]][1])
+    chosen.reverse()
+
+    events: list[ChordEvent] = []
+    previous_key = None
+    for index, (start, end) in enumerate(windows):
+        local_tonic, local_mode = _local_key(segments, tonic, mode, start)
+        same_key_as_previous = previous_key == (local_tonic, local_mode)
+        selected = layers[index][chosen[index]]
+        _selected_score, _previous_index, selected_degree, selected_spec, selected_inversion, _ = selected
+
+        # Candidate list: the path's chord first, then the best remaining
+        # root/quality pairs under the same transition context.  Keeping the
+        # selected inversion first makes the editor's default unambiguous.
+        ranked: list[tuple[float, int, int, ChordSpec]] = []
+        previous_degree = (
+            layers[index - 1][chosen[index - 1]][2]
+            if index > 0 and same_key_as_previous
+            else None
         )
-        _selected_score, selected_degree, selected_inversion, selected_spec = ranked[0]
+        for state in layers[index]:
+            _score, _prev, degree, spec, inversion, emission = state
+            candidate_score = emission + (
+                0.5 * _progression_bonus(previous_degree, degree)
+                if previous_degree is not None
+                else 0.0
+            )
+            ranked.append((candidate_score, degree, inversion, spec))
+        ranked.sort(key=lambda item: (item[0], -item[1], -item[2]), reverse=True)
+
+        candidates: list[tuple[float, int, int, ChordSpec]] = [
+            (
+                next(
+                    item[0]
+                    for item in ranked
+                    if item[3].root_pc == selected_spec.root_pc
+                    and item[3].quality == selected_spec.quality
+                    and item[2] == selected_inversion
+                ),
+                selected_degree,
+                selected_inversion,
+                selected_spec,
+            )
+        ]
+        for candidate_score, degree, inversion, spec in ranked:
+            if len(candidates) >= top_k:
+                break
+            if any(
+                item[3].root_pc == spec.root_pc and item[3].quality == spec.quality
+                for item in candidates
+            ):
+                continue
+            candidates.append((candidate_score, degree, inversion, spec))
+
         events.append(
             ChordEvent(
                 root_pc=selected_spec.root_pc,
@@ -361,7 +462,9 @@ def analyze_chords(
                         quality=candidate_spec.quality,
                         score=round(float(candidate_score), 6),
                         bass_pc=chord_bass_pc(
-                            candidate_spec.root_pc, candidate_spec.quality, candidate_inversion
+                            candidate_spec.root_pc,
+                            candidate_spec.quality,
+                            candidate_inversion,
                         ),
                         inversion=candidate_inversion,
                         symbol=chord_symbol(
@@ -370,13 +473,13 @@ def analyze_chords(
                             candidate_inversion,
                         ),
                     )
-                    for candidate_score, _, candidate_inversion, candidate_spec in ranked[:top_k]
+                    for candidate_score, _, candidate_inversion, candidate_spec in candidates
                 ),
                 confidence=None,
                 source=ChordSource.INFERRED,
             )
         )
-        previous_degree = selected_degree
+        previous_key = (local_tonic, local_mode)
 
     if not events:  # pragma: no cover - guarded by total_beats
         raise ValueError("chord inference produced no chords")
