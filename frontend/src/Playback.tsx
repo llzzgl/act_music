@@ -87,6 +87,8 @@ export default function Playback({
   const audioBRef = useRef<HTMLAudioElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const fadeRef = useRef<number | null>(null);
+  const fadePairRef = useRef<{ current: HTMLAudioElement; spare: HTMLAudioElement } | null>(null);
+  const fadeTokenRef = useRef(0);
   const queuedRef = useRef<PlaybackSegment | null>(null);
   const queuedAtBeatRef = useRef<number | null>(null);
   const queuedTargetBeatRef = useRef<number | null>(null);
@@ -128,10 +130,12 @@ export default function Playback({
     }
     audioRef.current = audioA;
     if (audioB) audioB.volume = 0;
+    fadeTokenRef.current += 1;
     if (fadeRef.current !== null) {
       cancelAnimationFrame(fadeRef.current);
       fadeRef.current = null;
     }
+    fadePairRef.current = null;
   }, [arrangement.id, arrangement.tempo, arrangement.wav_asset_id, totalBars]);
 
   useEffect(() => {
@@ -327,11 +331,22 @@ export default function Playback({
     }
   }, []);
 
-  const stopAudio = useCallback((reset = true) => {
+  const cancelFade = useCallback(() => {
+    fadeTokenRef.current += 1;
     if (fadeRef.current !== null) {
       cancelAnimationFrame(fadeRef.current);
       fadeRef.current = null;
     }
+    const pair = fadePairRef.current;
+    if (pair) {
+      pair.current.volume = 1;
+      pair.spare.volume = 0;
+      fadePairRef.current = null;
+    }
+  }, []);
+
+  const stopAudio = useCallback((reset = true) => {
+    cancelFade();
     for (const audio of [audioARef.current, audioBRef.current]) {
       if (!audio) continue;
       audio.pause();
@@ -453,16 +468,15 @@ export default function Playback({
       seekAudio(beat);
       return;
     }
-    if (fadeRef.current !== null) {
-      cancelAnimationFrame(fadeRef.current);
-      fadeRef.current = null;
-    }
+    cancelFade();
     const targetTime = Math.max(0, beatToSeconds(timeline, beat));
     spare.pause();
     spare.currentTime = targetTime;
     // Keep the incoming downbeat/pickup audible immediately; the old section
     // fades out underneath it instead of making the new phrase start quiet.
     spare.volume = 0.25;
+    fadePairRef.current = { current, spare };
+    const token = fadeTokenRef.current;
     setPositionBeat(beat);
     const started = performance.now();
     const fade = () => {
@@ -478,13 +492,18 @@ export default function Playback({
       current.volume = 1;
       spare.volume = 1;
       audioRef.current = spare;
+      fadePairRef.current = null;
       fadeRef.current = null;
       setPositionBeat(beat);
     };
     void spare.play().then(() => {
+      if (token !== fadeTokenRef.current) return;
       fadeRef.current = requestAnimationFrame(fade);
     }).catch(() => {
+      if (token !== fadeTokenRef.current) return;
+      fadePairRef.current = null;
       seekAudio(beat);
+      setPlaying(false);
     });
     setPlaying(true);
   };
