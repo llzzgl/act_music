@@ -1071,6 +1071,20 @@ export default function App() {
                       </div>
                     ))}
                   </div>
+                  {arrangement.score.global_plan.phrases?.length ? (
+                    <div className="plan-phrases">
+                      {arrangement.score.global_plan.phrases.map((phrase) => (
+                        <span
+                          className="plan-phrase"
+                          key={phrase.index}
+                          title={`${phrase.section} · ${phrase.cadence} · 张力 ${(phrase.tension ?? 0).toFixed(2)}`}
+                        >
+                          P{phrase.index} · {phrase.start_bar}–{phrase.end_bar} ·{" "}
+                          {phrase.cadence} · {(phrase.tension ?? 0).toFixed(2)}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
                 </div>
               )}
             </>

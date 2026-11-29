@@ -1193,3 +1193,8 @@ python tools/check.py --render
 
 - 新增 `test_basic_pattern_expression_applies_phrase_dynamics`：expression 开关会改变 block 的力度。
 - 全量 340 collected / 339 passed + 1 skipped。
+
+## M6.32 乐句级计划展示
+
+- `test_global_plan` 增加乐句张力范围断言。
+- 前端 build 通过；后端 340 collected / 339 passed + 1 skipped。

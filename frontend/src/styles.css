@@ -905,3 +905,19 @@ body {
   color: #1f2430;
   font-weight: 600;
 }
+
+
+.plan-phrases {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.plan-phrase {
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 11px;
+}

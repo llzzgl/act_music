@@ -33,6 +33,7 @@ class GlobalPhrase:
     density: float
     texture: str
     cadence: str
+    tension: float = 0.0
 
     @property
     def bar_count(self) -> int:
@@ -347,6 +348,7 @@ def build_global_plan(
                     density=float(source_phrase.suggested_hd),
                     texture=source_phrase.suggested_texture,
                     cadence=source_phrase.cadence,
+                    tension=float(source_phrase.tension),
                 )
             )
     linked_sections: list[GlobalSection] = []

@@ -56,5 +56,5 @@ GlobalArrangementPlan(
 ## 工作台展示
 
 生成伴奏后，“和弦与伴奏”面板显示编曲计划：段落、成品小节范围、密度和织体，
-并显示 pattern、BPM、段落数与乐句数。数据直接来自 `ArrangementOut.score.global_plan`，
+并显示 pattern、BPM、段落数与乐句数；生成新伴奏后还会列出各乐句的起止小节、终止式与张力。数据直接来自 `ArrangementOut.score.global_plan`，
 没有额外请求；旧伴奏若没有该字段则自动隐藏。

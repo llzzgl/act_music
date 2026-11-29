@@ -238,7 +238,15 @@ export interface GlobalPlan {
   emotion: string;
   melody_mode: string;
   sections: GlobalPlanSection[];
-  phrases?: { index: number; section: string; start_bar: number; end_bar: number; density: number }[];
+  phrases?: {
+    index: number;
+    section: string;
+    start_bar: number;
+    end_bar: number;
+    density: number;
+    cadence: string;
+    tension: number;
+  }[];
 }
 
 export async function getChords(songId: string): Promise<ChordDoc> {

@@ -777,3 +777,9 @@ feat: add M5.5 browser playback with tempo, loop and export controls
 
 - `block`/`arpeggio`/`bass_chord` 在 `expression=True` 时按源乐句 dynamic 调整力度，staccato 乐句缩短音符。
 - 新增 `test_basic_pattern_expression_applies_phrase_dynamics`；全量 340 collected / 339 passed + 1 skipped。
+
+### M6.32 乐句级计划展示（2026-11-29）
+
+- `GlobalPhrase` 增加 `tension`；API 摘要的计划乐句带终止式/张力。
+- 工作台计划面板增加乐句标签（P1 · 小节 · 终止式 · 张力），旧伴奏缺字段时按 0 显示。
+- bundle `index-DimflCNp.js`、CSS `index-D1e4mQHE.css`；全量 340 collected / 339 passed + 1 skipped。
