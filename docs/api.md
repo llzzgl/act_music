@@ -232,7 +232,7 @@ PATCH /api/v1/songs/{song_id}/score
 ```
 
 `emotion` 为 `neutral|passionate|solemn|reverent|joyful`（默认 `neutral`）。非中性预设会推荐速度并调整织体/表情；`tempo` 显式传入时永远优先，`tempo=null` 时使用该情绪推荐速度。`expression` 缺省 true，控制力度/踏板/终止加花；`melody_mode` 为 `throughout`（全程旋律）或 `guide`（只在乐句/段落起点与终止处放旋律，其余右手
-用和弦/琶音织体）；`motif_sections`（默认 false）仅在 `texture` 下生效，前奏/尾奏引用源谱开头/结尾最多 2 小节。`trim_tail` 缺省 false；为 true 时把 WAV 裁到乐谱时长（`duration_seconds`），并加
+用和弦/琶音织体）；`motif_sections`（默认 false）仅在 `texture` 下生效，前奏/尾奏引用源谱开头/结尾最多 2 小节；`global_density`（默认 false）让基础 pattern 按段落密度减少音型音符。`trim_tail` 缺省 false；为 true 时把 WAV 裁到乐谱时长（`duration_seconds`），并加
 80 ms 淡出，去掉 FluidSynth 的混响尾音。`body_repeats` 缺省 1，重复主体和弦/音符；`song_sections` 缺省 false，为 true 时前奏取
 歌曲开头和弦、尾奏取结尾和弦并把最后一小节强制回主和弦。简谱 CLI 默认开启 2 遍主体
 与歌曲自身前奏/尾奏；MusicXML 路径保持旧默认。

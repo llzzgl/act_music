@@ -936,3 +936,9 @@ RMS 0.0970；45 秒处的前一音从 44.625 s 持续到 47.25 s，不再在 45.
 - 尾音归主音；动机裁剪到段落边界；默认关闭，保持旧行为。
 - API/CLI/工作台接入；新增 `docs/motif-sections.md` 与集成测试。
 - 测试 325 collected / 324 passed + 1 skipped。
+
+## M6.18 全局密度伴奏
+
+- 基础 `block`/`arpeggio` 新增 `global_density`，按 GlobalSection 密度减少音型。
+- API/CLI/UI 接入；默认关闭；texture 忽略。
+- 测试 326 collected / 325 passed + 1 skipped。

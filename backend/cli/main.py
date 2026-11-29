@@ -148,6 +148,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="skip the automated music quality report",
     )
     parser.add_argument(
+        "--global-density",
+        action="store_true",
+        help="basic patterns: thin low-density sections using the global plan",
+    )
+    parser.add_argument(
         "--motif-sections",
         action="store_true",
         help="texture: quote the opening and closing melody in intro/outro",
@@ -254,6 +259,7 @@ def _musicxml_results(
             melody_mode=args.melody_mode,
             emotion=args.emotion,
             motif_sections=args.motif_sections,
+            global_density=args.global_density,
             tempo=args.tempo,
         )
         payload = _result_payload(pattern, build.score, build.midi_path, build.wav_path)
@@ -288,6 +294,7 @@ def _image_results(
             melody_mode=args.melody_mode,
             emotion=args.emotion,
             motif_sections=args.motif_sections,
+            global_density=args.global_density,
             tempo=args.tempo,
         )
         payload = _result_payload(pattern, build.score, build.midi_path, build.wav_path)
@@ -335,6 +342,7 @@ def _jianpu_results(
             melody_mode=args.melody_mode,
             emotion=args.emotion,
             motif_sections=args.motif_sections,
+            global_density=args.global_density,
         )
         payload = _result_payload(pattern, build.score, build.midi_path, build.wav_path)
         payload["recognition"] = build.score.metadata.get("recognition")

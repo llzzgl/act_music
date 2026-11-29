@@ -65,6 +65,7 @@ export default function App() {
   const [expressionOn, setExpressionOn] = useState(true);
   const [melodyMode, setMelodyMode] = useState<"throughout" | "guide">("throughout");
   const [motifSections, setMotifSections] = useState(false);
+  const [globalDensity, setGlobalDensity] = useState(false);
   const [segments, setSegments] = useState<api.PlaybackSegment[]>([]);
   const [segmentDraft, setSegmentDraft] = useState({
     name: "",
@@ -367,6 +368,7 @@ export default function App() {
         expression: expressionOn,
         melody_mode: melodyMode,
         motif_sections: motifSections,
+        global_density: globalDensity,
         trim_tail: trimTail,
         render_audio: true,
       });
@@ -935,6 +937,14 @@ export default function App() {
                     onChange={(event) => setMotifSections(event.target.checked)}
                   />
                   动机前奏/尾奏
+                </label>
+                <label className="checkbox">
+                  <input
+                    type="checkbox"
+                    checked={globalDensity}
+                    onChange={(event) => setGlobalDensity(event.target.checked)}
+                  />
+                  按段落密度增减伴奏
                 </label>
                 <label className="checkbox">
                   <input

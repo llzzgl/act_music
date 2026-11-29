@@ -348,6 +348,7 @@ def render_arrangement(
     melody_mode: str = "throughout",
     emotion: str = "neutral",
     motif_sections: bool = False,
+    global_density: bool = False,
     trim_tail: bool = False,
     render_audio: bool = True,
     soundfont: str | Path | None = None,
@@ -384,6 +385,7 @@ def render_arrangement(
         melody_mode=melody_mode,
         emotion=emotion,
         motif_sections=motif_sections,
+        global_density=global_density,
     )
     root = Path(asset_root) if asset_root else DEFAULT_ASSET_ROOT
     out_dir = root / song_id
@@ -407,6 +409,7 @@ def render_arrangement(
         "expression": bool(arrangement_score.metadata.get("expression", False)),
         "melody_mode": arrangement_score.metadata.get("melody_mode", "throughout"),
         "motif_sections": bool(arrangement_score.metadata.get("motif_sections", False)),
+        "global_density": bool(arrangement_score.metadata.get("global_density", False)),
         "timeline": arrangement_score.timeline().as_dict(),
         "global_plan": arrangement_score.metadata.get("global_plan"),
     }
@@ -422,6 +425,7 @@ def render_arrangement(
         "emotion": emotion,
         "emotion_label": profile.label,
         "motif_sections": motif_sections,
+        "global_density": global_density,
         "recommended_tempo": profile.recommended_tempo,
         "tempo_source": tempo_source(profile, tempo),
         "soundfont": str(soundfont) if soundfont else None,

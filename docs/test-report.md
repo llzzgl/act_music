@@ -1127,3 +1127,8 @@ python tools/check.py --render
 - 新增 `test_texture_motif_quotes_source_in_intro_and_outro`。
 - 2 小节前奏 + 2 小节尾奏引用 16 个动机音符，尾音为主音，score validate 通过。
 - 全量 325 collected / 324 passed + 1 skipped；ruff/compileall 通过。
+
+## M6.18 全局密度伴奏
+
+- 新增 `test_global_density_thins_low_density_accompaniment`：开启后音符数减少且 validate 通过。
+- 全量 326 collected / 325 passed + 1 skipped。

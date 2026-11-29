@@ -463,6 +463,7 @@ def create_arrangement(
             melody_mode=payload.melody_mode,
             emotion=payload.emotion,
             motif_sections=payload.motif_sections,
+            global_density=payload.global_density,
             trim_tail=payload.trim_tail,
             render_audio=payload.render_audio,
         )

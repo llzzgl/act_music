@@ -335,6 +335,7 @@ def build_score_from_musicxml(
     emotion: str = "neutral",
     tempo: float | None = None,
     motif_sections: bool = False,
+    global_density: bool = False,
 ) -> SongScore:
     """Turn a parsed MusicXML score into a performable accompaniment.
 
@@ -569,6 +570,7 @@ def build_score_from_analysis(
     melody_mode: str = "throughout",
     emotion: str = "neutral",
     motif_sections: bool = False,
+    global_density: bool = False,
 ) -> SongScore:
     """Arrange an explicit chord analysis (automatic or manually corrected).
 
@@ -675,6 +677,21 @@ def build_score_from_analysis(
         melody_mode=melody_mode,
         emotion=emotion,
     )
+    density_by_chord: list[float] | None = None
+    if global_density and pattern != TEXTURE_PATTERN:
+        density_by_chord = []
+        for chord in chords:
+            bar = next(
+                (
+                    item.bar
+                    for item in all_bars
+                    if item.start_beat - EPS <= chord.start_beat < item.end_beat - EPS
+                ),
+                None,
+            )
+            section = global_plan.section_at_bar(bar) if bar is not None else None
+            density_by_chord.append(float(section.density) if section else 1.0)
+
     texture = None
     if pattern == TEXTURE_PATTERN:
         if any(abs(bar.duration - bar_beats) > EPS for bar in all_bars):
@@ -706,6 +723,7 @@ def build_score_from_analysis(
                     intro,
                     arrangement,
                     velocity_scale=_INTRO_VELOCITY_SCALE * profile.velocity_scale,
+                    densities=density_by_chord,
                 )
             )
         notes.extend(
@@ -714,6 +732,7 @@ def build_score_from_analysis(
                 arrangement,
                 velocity_scale=_BODY_VELOCITY_SCALE * profile.velocity_scale,
                 final_chord=outro_bars == 0,
+                densities=density_by_chord,
             )
         )
         if outro:
@@ -723,6 +742,7 @@ def build_score_from_analysis(
                     arrangement,
                     velocity_scale=_OUTRO_VELOCITY_SCALE,
                     final_chord=True,
+                    densities=density_by_chord,
                 )
             )
         notes = apply_global_dynamics(notes, global_plan)
@@ -855,6 +875,7 @@ def build_score_from_analysis(
             "emotion": emotion,
             "emotion_label": profile.label,
             "motif_sections": motif_sections,
+            "global_density": global_density,
             "recommended_tempo": profile.recommended_tempo,
             "tempo_source": tempo_source(profile, tempo),
             "global_plan": global_plan.as_dict(),
@@ -984,6 +1005,7 @@ def generate_from_musicxml(
     emotion: str = "neutral",
     tempo: float | None = None,
     motif_sections: bool = False,
+    global_density: bool = False,
     render: bool = True,
     midi_dir: str | Path = DEFAULT_MIDI_DIR,
     wav_dir: str | Path = DEFAULT_AUDIO_DIR,
@@ -1018,6 +1040,7 @@ def generate_from_musicxml(
         emotion=emotion,
         tempo=tempo,
         motif_sections=motif_sections,
+        global_density=global_density,
     )
     score.metadata["source_warnings"] = list(parsed.warnings)
     score.metadata["source_statistics"] = {
@@ -1066,6 +1089,7 @@ def generate_from_image(
     emotion: str = "neutral",
     tempo: float | None = None,
     motif_sections: bool = False,
+    global_density: bool = False,
     render: bool = True,
     midi_dir: str | Path = DEFAULT_MIDI_DIR,
     wav_dir: str | Path = DEFAULT_AUDIO_DIR,
@@ -1174,6 +1198,7 @@ def generate_from_jianpu(
     melody_mode: str = "throughout",
     emotion: str = "neutral",
     motif_sections: bool = False,
+    global_density: bool = False,
 ) -> ScoreBuildResult:
     """Jianpu image -> SongScore -> accompaniment -> MIDI (-> WAV)."""
     from backend.omr.jianpu_recognition import JianpuRecognitionError, recognize_jianpu
@@ -1250,6 +1275,7 @@ def generate_from_jianpu(
         melody_mode=melody_mode,
         emotion=emotion,
         motif_sections=motif_sections,
+        global_density=global_density,
     )
     score.metadata["final_bar_repaired"] = repaired
     score.metadata["source_image"] = str(recognition.source_path)

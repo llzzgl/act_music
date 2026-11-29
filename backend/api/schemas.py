@@ -186,6 +186,7 @@ class ArrangeRequest(BaseModel):
     melody_mode: Literal["throughout", "guide"] = "throughout"
     emotion: Literal["neutral", "passionate", "solemn", "reverent", "joyful"] = "neutral"
     motif_sections: bool = False
+    global_density: bool = False
     trim_tail: bool = False
     render_audio: bool = True
 

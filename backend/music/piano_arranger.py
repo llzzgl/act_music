@@ -57,18 +57,21 @@ def _bass_pitch(chord: Chord, octave: int) -> int:
     return midi_pitch(root_pc, octave)
 
 
-def _block(chord: Chord, config: ArrangementConfig, scale: float) -> list[MusicNote]:
+def _block(
+    chord: Chord, config: ArrangementConfig, scale: float, density: float = 1.0
+) -> list[MusicNote]:
     bar = chord.duration
     half = bar / 2.0
     notes: list[MusicNote] = []
 
-    for offset in (0.0, half):
+    offsets = (0.0, half) if density >= 1.05 else (0.0,)
+    for offset in offsets:
         for pitch in chord_pitches(chord.root_pc, chord.quality, config.right_hand_octave):
             notes.append(
                 MusicNote(
                     pitch=pitch,
                     start_beat=chord.start_beat + offset,
-                    duration=half * _ARTICULATION,
+                    duration=(half if density >= 1.05 else bar) * _ARTICULATION,
                     velocity=_rh_velocity(config, scale),
                     voice=VOICE_RIGHT,
                 )
@@ -86,9 +89,12 @@ def _block(chord: Chord, config: ArrangementConfig, scale: float) -> list[MusicN
     return notes
 
 
-def _arpeggio(chord: Chord, config: ArrangementConfig, scale: float) -> list[MusicNote]:
+def _arpeggio(
+    chord: Chord, config: ArrangementConfig, scale: float, density: float = 1.0
+) -> list[MusicNote]:
     bar = chord.duration
-    slot = bar / 8.0
+    count = 8 if density >= 1.35 else 4
+    slot = bar / count
     root = chord_pitches(chord.root_pc, chord.quality, config.right_hand_octave)[0]
     # Root, third, fifth, octave —the classic one-octave broken chord.
     from backend.music.theory import CHORD_INTERVALS
@@ -97,7 +103,7 @@ def _arpeggio(chord: Chord, config: ArrangementConfig, scale: float) -> list[Mus
     shape = [0, intervals[1], intervals[2], 12]
 
     notes: list[MusicNote] = []
-    for index in range(8):
+    for index in range(count):
         pitch = root + shape[index % len(shape)]
         if pitch > 127:
             raise ValueError(
@@ -126,7 +132,9 @@ def _arpeggio(chord: Chord, config: ArrangementConfig, scale: float) -> list[Mus
     return notes
 
 
-def _bass_chord(chord: Chord, config: ArrangementConfig, scale: float) -> list[MusicNote]:
+def _bass_chord(
+    chord: Chord, config: ArrangementConfig, scale: float, density: float = 1.0
+) -> list[MusicNote]:
     bar = chord.duration
     half = bar / 2.0
     quarter = bar / 4.0
@@ -169,6 +177,7 @@ def arrange_chord(
     config: ArrangementConfig,
     *,
     velocity_scale: float = 1.0,
+    density: float = 1.5,
 ) -> list[MusicNote]:
     """Arrange one chord bar with the configured pattern.
 
@@ -181,7 +190,7 @@ def arrange_chord(
         pattern = _PATTERN_FUNCTIONS[config.pattern]
     except KeyError as exc:  # pragma: no cover - guarded by ArrangementConfig
         raise ValueError(f"unsupported pattern {config.pattern!r}") from exc
-    return pattern(chord, config, max(0.0, velocity_scale))
+    return pattern(chord, config, max(0.0, velocity_scale), density)
 
 
 def arrange_final_chord(
@@ -226,14 +235,28 @@ def arrange_progression(
     *,
     velocity_scale: float = 1.0,
     final_chord: bool = False,
+    densities: Sequence[float] | None = None,
 ) -> list[MusicNote]:
-    """Arrange a chord sequence; optionally sustain the last chord as an ending."""
+    """Arrange a chord sequence; optionally sustain the last chord as an ending.
+
+    ``densities`` (one value per chord) thins low-density sections and keeps the
+    full pattern at energetic ones.
+    """
     notes: list[MusicNote] = []
     for index, chord in enumerate(chords):
+        density = (
+            densities[index]
+            if densities is not None and index < len(densities)
+            else 1.5
+        )
         if final_chord and index == len(chords) - 1:
             notes.extend(arrange_final_chord(chord, config, velocity_scale=velocity_scale))
         else:
-            notes.extend(arrange_chord(chord, config, velocity_scale=velocity_scale))
+            notes.extend(
+                arrange_chord(
+                    chord, config, velocity_scale=velocity_scale, density=density
+                )
+            )
     return notes
 
 

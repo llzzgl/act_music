@@ -249,3 +249,24 @@ def test_texture_motif_quotes_source_in_intro_and_outro() -> None:
     last = max(built.notes, key=lambda note: (note.start_beat, note.pitch))
     assert last.pitch % 12 == 0
     assert built.validate() is None
+
+
+def test_global_density_thins_low_density_accompaniment() -> None:
+    source = parsed("c_major_basic.musicxml")
+    analysis = analyze_chords(source)
+
+    full = build_score_from_analysis(
+        source, analysis, pattern="arpeggio", intro_bars=2, outro_bars=2
+    )
+    sparse = build_score_from_analysis(
+        source,
+        analysis,
+        pattern="arpeggio",
+        intro_bars=2,
+        outro_bars=2,
+        global_density=True,
+    )
+
+    assert sparse.metadata["global_density"] is True
+    assert len(sparse.notes) < len(full.notes)
+    assert sparse.validate() is None
