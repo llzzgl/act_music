@@ -52,6 +52,7 @@ from backend.music.global_plan import (
     build_global_plan,
 )
 from backend.music.midi_generator import write_midi
+from backend.music.motif import has_explicit_intro, select_closing_intro_window
 from backend.music.phrase_analysis import build_arrangement_plan
 from backend.music.piano_arranger import arrange_progression, split_by_hand
 from backend.music.section_generator import build_intro, build_outro
@@ -421,6 +422,49 @@ def _song_intro(
     )
 
 
+def _closing_phrase_intro_chords(
+    body: Sequence[Chord],
+    *,
+    source_start: float,
+    source_end: float,
+    window_beats: float,
+) -> list[Chord]:
+    """Extract intro chords matching the closing 1-2 phrases aligned to ``window_beats``."""
+    if not body or window_beats <= 0 or source_end <= source_start:
+        return []
+    src_dur = source_end - source_start
+    if src_dur >= window_beats - EPS:
+        start = max(source_start, source_end - window_beats)
+        return _repeat_window(
+            body,
+            pattern_beats=max(source_end, sum(c.duration for c in body)),
+            window_start=start,
+            window_beats=window_beats,
+        )
+    lead_pad = window_beats - src_dur
+    result: list[Chord] = []
+    first_chord = next(
+        (c for c in body if c.end_beat > source_start + EPS),
+        body[0],
+    )
+    if lead_pad > EPS:
+        result.append(replace(first_chord, start_beat=0.0, duration=lead_pad))
+    for chord in body:
+        if chord.end_beat <= source_start + EPS or chord.start_beat >= source_end - EPS:
+            continue
+        clipped_start = max(chord.start_beat, source_start)
+        clipped_end = min(chord.end_beat, source_end)
+        if clipped_end > clipped_start + EPS:
+            result.append(
+                replace(
+                    chord,
+                    start_beat=lead_pad + (clipped_start - source_start),
+                    duration=clipped_end - clipped_start,
+                )
+            )
+    return result
+
+
 def _song_outro(
     body: Sequence[Chord],
     *,
@@ -480,6 +524,7 @@ def _arrangement_bars(
     body_repeats: int,
     outro_bars: int,
     interlude_bars: int = 0,
+    intro_source_bars: tuple[int, int] | None = None,
 ) -> tuple[
     list[BarPosition],
     list[BarPosition],
@@ -501,7 +546,19 @@ def _arrangement_bars(
             for index in range(count)
         ]
 
-    intro_source = take(intro_bars)
+    if intro_source_bars is not None and intro_bars > 0:
+        s_bar, e_bar = intro_source_bars
+        selected = [b for b in source if s_bar <= b.bar <= e_bar]
+        if selected:
+            if len(selected) >= intro_bars:
+                intro_source = selected[-intro_bars:]
+            else:
+                pad = [selected[0]] * (intro_bars - len(selected))
+                intro_source = [*pad, *selected]
+        else:
+            intro_source = take(intro_bars)
+    else:
+        intro_source = take(intro_bars)
     outro_source = take(outro_bars, from_end=True)
     body_source = source
 
@@ -684,6 +741,17 @@ def build_score_from_analysis(
     body_source = analysis.to_chords()
     if not body_source:
         raise ValueError("chord inference produced no bars")
+    phrase_plan = build_arrangement_plan(parsed, analysis=analysis)
+    use_closing_phrase_intro = (
+        intro_bars > 0
+        and not has_explicit_intro(parsed)
+        and (song_sections or parsed.metadata.get("source_type") == "jianpu")
+    )
+    closing_intro_window = (
+        select_closing_intro_window(parsed, phrase_plan, target_bars=intro_bars)
+        if use_closing_phrase_intro
+        else None
+    )
     (
         intro_bars_list,
         body_bars_list,
@@ -696,9 +764,13 @@ def build_score_from_analysis(
         body_repeats=body_repeats,
         outro_bars=outro_bars,
         interlude_bars=interlude_bars,
+        intro_source_bars=(
+            (closing_intro_window[0], closing_intro_window[1])
+            if closing_intro_window is not None
+            else None
+        ),
     )
     body_bars = len(body_bars_list) // body_repeats
-    phrase_plan = build_arrangement_plan(parsed, analysis=analysis)
     global_plan = build_global_plan(
         parsed,
         phrase_plan,
@@ -722,12 +794,22 @@ def build_score_from_analysis(
         tonic, bars=interlude_bars_list, intro=False, mode=mode
     )
     outro_start = interlude_start + sum(bar.duration for bar in interlude_bars_list)
-    if song_sections:
+    if closing_intro_window is not None:
+        intro = _closing_phrase_intro_chords(
+            body_source,
+            source_start=closing_intro_window[2],
+            source_end=closing_intro_window[3],
+            window_beats=body_start,
+        )
+    elif song_sections:
         intro = _song_intro(
             body_source,
             pattern_beats=parsed.total_beats,
             window_beats=body_start,
         )
+    else:
+        intro = _generic_section(tonic, bars=intro_bars_list, intro=True, mode=mode)
+    if song_sections:
         outro = _song_outro(
             body_source,
             pattern_beats=parsed.total_beats,
@@ -738,7 +820,6 @@ def build_score_from_analysis(
             tonic_quality="min" if key_mode == "minor" else "maj",
         )
     else:
-        intro = _generic_section(tonic, bars=intro_bars_list, intro=True, mode=mode)
         outro = _generic_section(tonic, bars=outro_bars_list, intro=False, mode=mode)
     chords = [*intro, *body, *interlude, *outro]
 
@@ -786,6 +867,7 @@ def build_score_from_analysis(
             emotion=emotion,
             motif_sections=motif_sections,
             interlude_development=interlude_development,
+            song_sections=song_sections,
         )
         notes = list(texture.notes)
     else:
@@ -1011,6 +1093,7 @@ def build_score_from_analysis(
                         "pedal_events": len(texture.pedal_events),
                         "emotion": texture.emotion,
                         "motif_notes": len(texture.motif_notes),
+                        "intro_source": texture.intro_source,
                         "interlude_source": texture.interlude_source,
                         "expression": (
                             [

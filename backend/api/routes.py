@@ -357,8 +357,19 @@ def get_score_musicxml(
     if not run_id:
         raise HTTPException(status_code=404, detail="current revision has no recognition run")
     run = store.get_recognition_run(run_id)
-    if run is None or not run.get("mxl_asset_id"):
-        raise HTTPException(status_code=404, detail="recognition run has no MusicXML asset")
+    if run is None:
+        raise HTTPException(status_code=404, detail="recognition run not found")
+    if not run.get("mxl_asset_id"):
+        # Jianpu recognisers produce a SongScore directly without a .mxl file;
+        # render MusicXML from the stored SongScore so the score viewer works.
+        try:
+            exported = export_musicxml(score, title=song["title"] or score.title)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        headers["X-Export-Warnings"] = str(len(exported.warnings))
+        return PlainTextResponse(
+            exported.xml, media_type=MUSICXML_MEDIA_TYPE, headers=headers
+        )
     asset = store.get_asset(run["mxl_asset_id"])
     if asset is None:
         raise HTTPException(status_code=404, detail="MusicXML asset not found")

@@ -1,0 +1,207 @@
+from __future__ import annotations
+
+from pathlib import Path
+import pytest
+
+from backend.omr.dolce_jianpu import (
+    DOLCE_JIANPU_ENGINE,
+    build_score_from_dolce_musicxml,
+    find_dolce_binary,
+    recognize_jianpu_with_dolce,
+)
+
+
+def test_build_score_from_dolce_musicxml_merges_ties_and_builds_segments(tmp_path: Path) -> None:
+    xml_path = tmp_path / "sample.musicxml"
+    xml_path.write_text(
+        """<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="3.1">
+  <work><work-title>测试诗歌</work-title></work>
+  <part-list><score-part id="P1"><part-name>Melody</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes>
+        <divisions>48</divisions>
+        <key><fifths>3</fifths></key>
+        <time><beats>4</beats><beat-type>4</beat-type></time>
+      </attributes>
+      <direction placement="above"><direction-type><words>【Verse】</words></direction-type></direction>
+      <barline location="left"><repeat direction="forward"/></barline>
+      <harmony><root><root-step>A</root-step></root><kind text="">major</kind></harmony>
+      <note><pitch><step>C</step><alter>1</alter><octave>5</octave></pitch><duration>48</duration><type>quarter</type></note>
+      <note><pitch><step>E</step><octave>5</octave></pitch><duration>48</duration><type>quarter</type></note>
+      <note><pitch><step>E</step><octave>5</octave></pitch><duration>48</duration><type>quarter</type><tie type="start"/></note>
+      <note><pitch><step>E</step><octave>5</octave></pitch><duration>48</duration><type>quarter</type><tie type="stop"/></note>
+    </measure>
+    <measure number="2">
+      <barline location="left"><ending number="1" type="start"/></barline>
+      <harmony><root><root-step>D</root-step></root><kind text="">major</kind></harmony>
+      <harmony><root><root-step>E</root-step></root><kind text="">major</kind><offset>96</offset></harmony>
+      <note><pitch><step>F</step><alter>1</alter><octave>5</octave></pitch><duration>192</duration><type>whole</type><tie type="start"/></note>
+      <barline location="right"><ending number="1" type="stop"/><repeat direction="backward"/></barline>
+    </measure>
+    <measure number="3">
+      <barline location="left"><ending number="2" type="start"/></barline>
+      <direction placement="above"><direction-type><words>【Chorus】</words></direction-type></direction>
+      <harmony><root><root-step>A</root-step></root><kind text="">major</kind></harmony>
+      <note><pitch><step>F</step><alter>1</alter><octave>5</octave></pitch><duration>96</duration><type>half</type><tie type="stop"/></note>
+      <note><pitch><step>A</step><octave>5</octave></pitch><duration>96</duration><type>half</type></note>
+      <barline location="right"><ending number="2" type="stop"/></barline>
+    </measure>
+  </part>
+</score-partwise>
+""",
+        encoding="utf-8",
+    )
+    res = build_score_from_dolce_musicxml(xml_path)
+    sc = res.song_score
+    assert res.engine == DOLCE_JIANPU_ENGINE
+    assert sc.title == "测试诗歌"
+    assert sc.key == "A major"
+    assert len(sc.measures) == 3
+    # Intra-bar tie in bar 1 merged (48+48 -> 2.0 beats)
+    assert sc.notes[2].duration == pytest.approx(2.0)
+    assert sc.metadata["tied_notes"] == 2
+    assert sc.metadata["playback_order"] == [1, 2, 1, 3]
+    assert [s["name"] for s in sc.metadata["segments"]] == [
+        "Verse",
+        "Verse（第2遍）",
+        "Chorus",
+    ]
+
+
+def test_build_score_from_dolce_musicxml_multibar_volta_interlude_and_lyric_pickup(tmp_path: Path) -> None:
+    xml_path = tmp_path / "multibar_volta.musicxml"
+    xml_path.write_text(
+        """<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="3.1">
+  <part-list><score-part id="P1"><part-name>Melody</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes>
+        <divisions>48</divisions>
+        <key><fifths>3</fifths></key>
+        <time><beats>4</beats><beat-type>4</beat-type></time>
+      </attributes>
+      <direction placement="above"><direction-type><words>Verse</words></direction-type></direction>
+      <barline location="left"><repeat direction="forward"/></barline>
+      <note><pitch><step>E</step><octave>4</octave></pitch><duration>48</duration><type>quarter</type><lyric><text>献</text></lyric></note>
+      <note><pitch><step>A</step><octave>4</octave></pitch><duration>144</duration><type>half</type><dot/><lyric><text>上</text></lyric></note>
+    </measure>
+    <measure number="2">
+      <direction placement="above"><direction-type><words>Chorus</words></direction-type></direction>
+      <note><pitch><step>E</step><octave>4</octave></pitch><duration>72</duration><type>quarter</type><dot/></note>
+      <note><pitch><step>A</step><octave>4</octave></pitch><duration>24</duration><type>eighth</type><lyric><text>我</text></lyric></note>
+      <note><pitch><step>B</step><octave>4</octave></pitch><duration>96</duration><type>half</type><lyric><text>的</text></lyric></note>
+    </measure>
+    <measure number="3">
+      <barline location="left"><ending number="1" type="start"/></barline>
+      <note><pitch><step>A</step><octave>4</octave></pitch><duration>192</duration><type>whole</type><lyric><text>你。</text></lyric></note>
+    </measure>
+    <measure number="4">
+      <note><pitch><step>C</step><alter>1</alter><octave>5</octave></pitch><duration>192</duration><type>whole</type><lyric><text>间奏</text></lyric></note>
+      <barline location="right"><ending number="1" type="stop"/><repeat direction="backward"/></barline>
+    </measure>
+    <measure number="5">
+      <barline location="left"><ending number="2" type="start"/></barline>
+      <direction placement="above"><direction-type><words>Bridge</words></direction-type></direction>
+      <note><rest/><duration>192</duration><type>whole</type></note>
+      <barline location="right"><ending number="2" type="stop"/></barline>
+    </measure>
+    <measure number="6">
+      <note><rest/><duration>144</duration><type>half</type><dot/></note>
+      <note><pitch><step>E</step><octave>4</octave></pitch><duration>48</duration><type>quarter</type><lyric><text>赐</text></lyric></note>
+    </measure>
+  </part>
+</score-partwise>
+""",
+        encoding="utf-8",
+    )
+    res = build_score_from_dolce_musicxml(xml_path)
+    sc = res.song_score
+    # Pass 1 plays bars 1,2,3,4 -> repeats to 1,2 -> skips bars 3,4 (volta=1) -> plays 5,6
+    assert sc.metadata["playback_order"] == [1, 2, 3, 4, 1, 2, 5, 6]
+    segs = sc.metadata["segments"]
+    assert [s["name"] for s in segs] == [
+        "Verse",
+        "Chorus",
+        "间奏",
+        "Verse（第2遍）",
+        "Chorus（第2遍）",
+        "间奏（第2遍）",
+        "Bridge",
+    ]
+    chorus_seg = next(s for s in segs if s["name"] == "Chorus")
+    assert chorus_seg["start_offset_beats"] == pytest.approx(1.5)
+    bridge_seg = next(s for s in segs if s["name"] == "Bridge")
+    assert bridge_seg["start_bar"] == 6
+    assert bridge_seg["start_offset_beats"] == pytest.approx(3.0)
+
+
+def test_recognize_jianpu_with_dolce_on_sample_image() -> None:
+    sample_img = Path("/Users/mac/LLM_porject/曲谱/微信图片_20261129214817_13_46.jpg")
+    if find_dolce_binary() is None or not sample_img.is_file():
+        pytest.skip("dolce CLI binary or sample score image not present")
+    res = recognize_jianpu_with_dolce(sample_img)
+    sc = res.song_score
+    assert res.engine == DOLCE_JIANPU_ENGINE
+    assert len(sc.measures) == 45
+    assert sc.metadata["playback_order"][:10] == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    # Multi-bar volta=1 (bars 26..29) skipped cleanly on pass 2 (25 -> 30)
+    order = sc.metadata["playback_order"]
+    second_25_idx = [i for i, b in enumerate(order) if b == 25][1]
+    assert order[second_25_idx + 1] == 30
+    # Dolce native SVG generated and stored
+    assert "<svg" in sc.metadata.get("dolce_svg", "")
+    # Lyric-driven pickup offset on Chorus (bar 18) and Bridge (bar 33)
+    segs = {s["name"]: s for s in sc.metadata["segments"]}
+    assert segs["Chorus"]["start_offset_beats"] == pytest.approx(1.5)
+    assert segs["Bridge"]["start_offset_beats"] == pytest.approx(3.0)
+    assert any(abs(n.duration - 0.25) < 1e-4 for n in sc.notes)
+    assert sc.metadata["tied_notes"] > 0
+
+
+def test_split_merged_measure_and_recover_underlined_low_octave(tmp_path: Path) -> None:
+    xml_path = tmp_path / "merged_and_low_dot.musicxml"
+    xml_path.write_text(
+        """<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="3.1">
+  <part-list><score-part id="P1"><part-name>Melody</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes>
+        <divisions>48</divisions>
+        <key><fifths>0</fifths></key>
+        <time><beats>4</beats><beat-type>4</beat-type></time>
+      </attributes>
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>24</duration></note>
+      <note><pitch><step>B</step><octave>4</octave></pitch><duration>12</duration></note>
+      <note><pitch><step>B</step><octave>4</octave></pitch><duration>12</duration></note>
+      <note><pitch><step>D</step><octave>4</octave></pitch><duration>144</duration></note>
+    </measure>
+    <measure number="2">
+      <note><pitch><step>E</step><octave>4</octave></pitch><duration>144</duration></note>
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>24</duration></note>
+      <note><pitch><step>D</step><octave>4</octave></pitch><duration>24</duration></note>
+      <note><pitch><step>E</step><octave>4</octave></pitch><duration>96</duration></note>
+      <note><pitch><step>C</step><octave>5</octave></pitch><duration>48</duration></note>
+      <note><pitch><step>B</step><octave>4</octave></pitch><duration>24</duration></note>
+      <note><pitch><step>A</step><octave>4</octave></pitch><duration>24</duration></note>
+    </measure>
+  </part>
+</score-partwise>
+""",
+        encoding="utf-8",
+    )
+    res = build_score_from_dolce_musicxml(xml_path)
+    sc = res.song_score
+    # Merged 8-beat measure 2 splits into measures 2 and 3 (4 beats each), zero warnings
+    assert len(sc.measures) == 3
+    assert [m.duration for m in sc.measures] == [4.0, 4.0, 4.0]
+    assert not res.warnings
+    # Underlined B4 B4 between C4 and D4 in bar 1 recovered to B3 (59)
+    assert sc.measures[0].notes[1].pitch == 59
+    assert sc.measures[0].notes[2].pitch == 59
+    # Legitimate C5 -> B4 -> A4 in bar 3 stays B4 (71)
+    assert sc.measures[2].notes[2].pitch == 71
+

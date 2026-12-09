@@ -307,3 +307,106 @@ def test_extract_lyrics_maps_text_to_global_bars() -> None:
         {"bar": 1, "text": "第一句歌词", "confidence": 0.98, "line": 0},
         {"bar": 2, "text": "第二句", "confidence": 0.91, "line": 0},
     ]
+
+
+def test_double_barline_clusters_into_single_boundary() -> None:
+    system = _System(
+        barlines=[_bar(200), _bar(205), _bar(450)],
+        digits=[_digit(80, "5"), _digit(260, "1")],
+        dots=[],
+        lines=[],
+        cy=110.0,
+        bar_height=45.0,
+        width=500,
+    )
+    spans = system.spans
+    assert len(spans) == 2
+    assert spans[0].x0 == 0.0
+    assert 200.0 <= spans[0].x1 <= 206.0
+    assert spans[1].x1 == pytest.approx(451.0)
+
+
+def test_find_systems_filters_short_lyric_stroke_groups() -> None:
+    from backend.omr.jianpu_recognition import _find_systems
+
+    real1 = [_Glyph(kind="barline", x=x, y=100, w=2, h=45) for x in (50, 200, 350)]
+    fake_lyric = [_Glyph(kind="barline", x=x, y=160, w=2, h=22) for x in (80, 180, 280)]
+    real2 = [_Glyph(kind="barline", x=x, y=220, w=2, h=45) for x in (50, 200, 350)]
+    groups = _find_systems(real1 + fake_lyric + real2, image_width=500)
+    assert len(groups) == 2
+
+
+def test_narrow_digit_one_gets_duration_dot() -> None:
+    from backend.omr.jianpu_recognition import _assign_dots
+
+    narrow_one = _Glyph(kind="digit", x=100, y=100, w=7, h=22, label="1")
+    dot = _Glyph(kind="small", x=119, y=110, w=5, h=5)
+    system = _System(
+        barlines=[_bar(50), _bar(300)],
+        digits=[narrow_one],
+        dots=[dot],
+        lines=[],
+        cy=110.0,
+        bar_height=45.0,
+        width=400,
+    )
+    warnings: list[str] = []
+    _assign_dots(system, warnings)
+    assert narrow_one.dotted is True
+    assert warnings == []
+
+
+def test_score_issues_ignores_tied_rest_and_pickup_bars() -> None:
+    from backend.models.song_score import (
+        ArrangementConfig,
+        Measure,
+        Rest,
+        Section,
+        SongScore,
+        TempoMark,
+        TimeSignature,
+    )
+    from backend.services.recognition_service import _score_issues
+
+    score = SongScore(
+        song_id="test",
+        title="test",
+        key="A major",
+        tempo=66.0,
+        time_signature=TimeSignature(4, 4),
+        tempo_map=(TempoMark(0.0, 66.0),),
+        measures=(
+            Measure(1, 0.0, 4.0, notes=(MusicNote(pitch=69, start_beat=0.0, duration=8.0),)),
+            Measure(2, 4.0, 4.0, notes=()),  # tied-over from bar 1
+            Measure(3, 8.0, 1.5, notes=(MusicNote(pitch=64, start_beat=8.0, duration=1.5),)),
+            Measure(4, 9.5, 4.0, notes=()),  # whole-bar rest
+        ),
+        sections=(Section("melody", 1, 4),),
+        chords=(),
+        tracks=(),
+        arrangement=ArrangementConfig(pattern="none", body_bars=4, intro_bars=0, outro_bars=0),
+        notes=(
+            MusicNote(pitch=69, start_beat=0.0, duration=8.0),
+            MusicNote(pitch=64, start_beat=8.0, duration=1.5),
+        ),
+        rests=(Rest(start_beat=9.5, duration=4.0),),
+        metadata={"pickup_bars": [{"bar": 3, "beats": 1.5}]},
+    )
+    assert _score_issues(score) == []
+
+
+def test_merge_tied_notes_supports_intra_bar_arc_ties() -> None:
+    from backend.omr.jianpu_recognition import _merge_tied_notes
+
+    notes = (
+        MusicNote(pitch=66, start_beat=0.0, duration=0.5),
+        MusicNote(pitch=66, start_beat=0.5, duration=2.0),  # tied inside bar 1
+        MusicNote(pitch=62, start_beat=2.5, duration=0.5),
+        MusicNote(pitch=66, start_beat=3.0, duration=1.0),
+    )
+    merged, joined = _merge_tied_notes(notes, bar_beats=4.0, arc_tie_starts=(0.0,))
+    assert joined == 1
+    assert len(merged) == 3
+    assert merged[0].duration == pytest.approx(2.5)
+
+

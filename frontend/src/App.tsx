@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { DragEvent } from "react";
+import type { DragEvent, PointerEvent as ReactPointerEvent } from "react";
 import { OpenSheetMusicDisplay } from "opensheetmusicdisplay";
 import * as api from "./api";
 import type { Recognition, ScoreDoc, ScoreNote } from "./api";
@@ -89,7 +89,22 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [kind, setKind] = useState<"staff" | "jianpu" | "auto">("auto");
-  const isJianpu = run?.engine === "rule_based_jianpu";
+  const [selectedNoteIndex, setSelectedNoteIndex] = useState<number | null>(null);
+  const [hasUnsavedEdits, setHasUnsavedEdits] = useState(false);
+  const [playbackPos, setPlaybackPos] = useState<{
+    arrangementBar: number;
+    beatInBar: number;
+    playing: boolean;
+  } | null>(null);
+  const [scoreFloating, setScoreFloating] = useState(false);
+  const [scoreCollapsed, setScoreCollapsed] = useState(false);
+  const [scoreFloatPos, setScoreFloatPos] = useState<{ x: number; y: number } | null>(null);
+  const prevPlayingRef = useRef(false);
+  const userDockedDuringPlayRef = useRef(false);
+  const isJianpu =
+    run?.engine === "rule_based_jianpu" ||
+    run?.engine === "gemini_jianpu" ||
+    run?.engine === "dolce_jianpu";
   const emotionProfile = EMOTIONS.find((item) => item.value === emotion) ?? EMOTIONS[0];
 
   useEffect(() => {
@@ -171,6 +186,9 @@ export default function App() {
     setAssetId(null);
     setScoreDoc(null);
     setNotes([]);
+    setSelectedNoteIndex(null);
+    setHasUnsavedEdits(false);
+    setPlaybackPos(null);
     setSaveNote(null);
     try {
       const title = file.name.replace(/\.[^.]+$/, "");
@@ -195,7 +213,10 @@ export default function App() {
         const doc = await api.getScoreDoc(created.id);
         setRevision(doc.revision);
         const needsRenderedScore =
-          doc.revision.source === "manual" || current.engine === "rule_based_jianpu";
+          doc.revision.source === "manual" ||
+          current.engine === "rule_based_jianpu" ||
+          current.engine === "gemini_jianpu" ||
+          current.engine === "dolce_jianpu";
         setXml(
           await api.getMusicXml(
             created.id,
@@ -204,6 +225,8 @@ export default function App() {
         );
         setScoreDoc(doc.score);
         setNotes(doc.score.notes.map((note) => ({ ...note })));
+        setSelectedNoteIndex(null);
+        setHasUnsavedEdits(false);
         setChords(await api.getChords(created.id));
         setSegments(await api.getSegments(created.id));
       }
@@ -229,6 +252,9 @@ export default function App() {
     setScoreDoc(null);
     setRevision(null);
     setNotes([]);
+    setSelectedNoteIndex(null);
+    setHasUnsavedEdits(false);
+    setPlaybackPos(null);
     setSaveNote(null);
     setChords(null);
     setSegments([]);
@@ -249,30 +275,61 @@ export default function App() {
     setNotes((current) =>
       current.map((note, position) => (position === index ? { ...note, [field]: value } : note)),
     );
+    setHasUnsavedEdits(true);
+    setSaveNote(null);
+  };
+
+  const patchNote = (index: number, patch: Partial<ScoreNote>) => {
+    setNotes((current) =>
+      current.map((note, position) => (position === index ? { ...note, ...patch } : note)),
+    );
+    setHasUnsavedEdits(true);
+    setSaveNote(null);
+  };
+
+  const insertNote = (afterIndex: number, note: ScoreNote) => {
+    setNotes((current) => [
+      ...current.slice(0, afterIndex + 1),
+      note,
+      ...current.slice(afterIndex + 1),
+    ]);
+    setSelectedNoteIndex(afterIndex + 1);
+    setHasUnsavedEdits(true);
     setSaveNote(null);
   };
 
   const removeNote = (index: number) => {
     setNotes((current) => current.filter((_, position) => position !== index));
+    setSelectedNoteIndex((prev) => {
+      if (prev === null) return null;
+      if (prev === index) return null;
+      return prev > index ? prev - 1 : prev;
+    });
+    setHasUnsavedEdits(true);
     setSaveNote(null);
   };
 
   const addNote = () => {
     const measure = scoreDoc?.measures.at(-1);
-    setNotes((current) => [
-      ...current,
-      {
-        pitch: 60,
-        start_beat: measure?.start_beat ?? 0,
-        duration: 1,
-        velocity: 80,
-        voice: 0,
-        part_id: "P1",
-        staff_id: 1,
-        voice_id: 1,
-        tie: "none",
-      },
-    ]);
+    setNotes((current) => {
+      const next = [
+        ...current,
+        {
+          pitch: 60,
+          start_beat: measure?.start_beat ?? 0,
+          duration: 1,
+          velocity: 80,
+          voice: 0,
+          part_id: "P1",
+          staff_id: 1,
+          voice_id: 1,
+          tie: "none",
+        },
+      ];
+      setSelectedNoteIndex(next.length - 1);
+      return next;
+    });
+    setHasUnsavedEdits(true);
     setSaveNote(null);
   };
 
@@ -283,6 +340,7 @@ export default function App() {
     try {
       const result = await api.patchScore(song.id, { ...scoreDoc, notes }, editMessage);
       setSaveNote(`已保存为修订 v${result.revision.revision_no}（${result.revision.note_count} 个音符）`);
+      setHasUnsavedEdits(false);
       const [detail, doc, exported] = await Promise.all([
         api.getSong(song.id),
         api.getScoreDoc(song.id),
@@ -496,6 +554,83 @@ export default function App() {
     }
   };
 
+  useEffect(() => {
+    const isPlaying = Boolean(playbackPos?.playing);
+    if (isPlaying && !prevPlayingRef.current) {
+      userDockedDuringPlayRef.current = false;
+      if (!scoreFloating && !userDockedDuringPlayRef.current) {
+        setScoreFloating(true);
+        setScoreCollapsed(false);
+        setScoreFloatPos((prev) =>
+          prev ?? {
+            x: Math.max(16, (typeof window !== "undefined" ? window.innerWidth : 1280) - 620),
+            y: 16,
+          },
+        );
+      }
+    }
+    prevPlayingRef.current = isPlaying;
+  }, [playbackPos?.playing, scoreFloating]);
+
+  const toggleFloating = () => {
+    setScoreFloating((prev) => {
+      const next = !prev;
+      if (next) {
+        setScoreFloatPos((pos) =>
+          pos ?? {
+            x: Math.max(16, (typeof window !== "undefined" ? window.innerWidth : 1280) - 620),
+            y: 16,
+          },
+        );
+      } else if (playbackPos?.playing) {
+        userDockedDuringPlayRef.current = true;
+      }
+      return next;
+    });
+  };
+
+  const startScoreDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!scoreFloating) return;
+    const target = event.target as HTMLElement | null;
+    if (target && target.closest("button, a, input, select")) return;
+    event.preventDefault();
+    const originX = scoreFloatPos?.x ?? Math.max(16, window.innerWidth - 620);
+    const originY = scoreFloatPos?.y ?? 16;
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const onMove = (moveEvent: PointerEvent) => {
+      const nextX = Math.min(Math.max(8, originX + moveEvent.clientX - startX), Math.max(8, window.innerWidth - 280));
+      const nextY = Math.min(Math.max(8, originY + moveEvent.clientY - startY), Math.max(8, window.innerHeight - 60));
+      setScoreFloatPos({ x: nextX, y: nextY });
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  const activeIntroBars = Number(arrangement?.config?.intro_bars ?? 0);
+  let activeScoreBar: number | null = null;
+  let activeScoreBeat: number | null = null;
+  if (
+    playbackPos &&
+    scoreDoc &&
+    scoreDoc.measures.length > 0 &&
+    (playbackPos.playing || playbackPos.arrangementBar > 1 || playbackPos.beatInBar > 0)
+  ) {
+    const bodyBar = playbackPos.arrangementBar - activeIntroBars;
+    if (bodyBar >= 1) {
+      const scoreBar = ((bodyBar - 1) % scoreDoc.measures.length) + 1;
+      const m = scoreDoc.measures[scoreBar - 1];
+      activeScoreBar = scoreBar;
+      activeScoreBeat = m
+        ? m.start_beat + Math.min(playbackPos.beatInBar, Math.max(0, m.duration - 0.01))
+        : null;
+    }
+  }
+
   const grade = run?.grade ?? song?.latest_recognition?.grade ?? null;
   const warnings = run?.warnings ?? song?.latest_recognition?.warnings ?? [];
   const issues = run?.issues ?? song?.latest_recognition?.issues ?? [];
@@ -665,53 +800,122 @@ export default function App() {
             )}
           </section>
 
-          <section className="panel score-panel">
-            <div className="panel-title">
-              <h2>
-                {revision?.source === "manual"
-                  ? `修正后的乐谱（v${revision.revision_no}）`
-                  : isJianpu
-                    ? "简谱识别结果"
-                    : "识别后的乐谱"}
-              </h2>
-              <span className="muted">只读预览</span>
-              <div className="score-tabs">
-                <button
-                  className={scoreView === "staff" ? "active" : ""}
-                  onClick={() => setScoreView("staff")}
-                >
-                  五线谱
-                </button>
-                <button
-                  className={scoreView === "jianpu" ? "active" : ""}
-                  onClick={() => setScoreView("jianpu")}
-                >
-                  简谱
+          {scoreFloating && (
+            <section className="panel score-panel-docked-placeholder">
+              <div className="panel-title">
+                <h2>乐谱预览已浮动</h2>
+                <button className="link" onClick={toggleFloating}>
+                  停回此处
                 </button>
               </div>
-              {song && revision && (
-                <a className="muted" href={api.musicXmlDownloadUrl(song.id)}>
-                  下载 MusicXML
-                </a>
-              )}
-            </div>
-            {isJianpu && (
-              <p className="hint">
-                简谱视图由当前 SongScore 近似重排，歌词来自图片 OCR，仅作分段参考；音高与时值以“音符校对”表为准。
-              </p>
-            )}
-            {busy && !xml && <div className="placeholder">正在识别，请稍候…</div>}
-            {!busy && !xml && status !== "queued" && status !== "processing" && (
-              <div className="placeholder">还没有可显示的乐谱</div>
-            )}
+              <p className="hint">当前预览窗口正在页面上方浮动显示，可自由拖动或收起。</p>
+            </section>
+          )}
+
+          <section
+            className={`panel score-panel${scoreFloating ? " is-floating" : ""}${scoreCollapsed ? " is-collapsed" : ""}`}
+            style={
+              scoreFloating && scoreFloatPos
+                ? { left: scoreFloatPos.x, top: scoreFloatPos.y }
+                : undefined
+            }
+          >
             <div
-              ref={scoreRef}
-              className="osmd"
-              style={{ display: scoreView === "staff" ? "block" : "none" }}
-            />
-            {scoreView === "jianpu" && scoreDoc && <JianpuView score={scoreDoc} />}
-            {scoreView === "jianpu" && !scoreDoc && (
-              <div className="placeholder">识别完成后可查看简谱</div>
+              className={`panel-title${scoreFloating ? " score-panel-drag-handle" : ""}`}
+              onPointerDown={startScoreDrag}
+              title={scoreFloating ? "按住标题栏可拖动预览窗口位置" : undefined}
+            >
+              <div className="score-panel-heading">
+                {scoreFloating && <span className="drag-grip" aria-hidden="true">⋮⋮</span>}
+                <h2>
+                  {revision?.source === "manual"
+                    ? `修正后的乐谱（v${revision.revision_no}）`
+                    : isJianpu
+                      ? "简谱识别结果"
+                      : "识别后的乐谱"}
+                </h2>
+                {activeScoreBar !== null && (
+                  <span className="playing-bar-badge">
+                    播放中 · 第 {activeScoreBar} 小节
+                  </span>
+                )}
+              </div>
+              <div className="score-panel-actions">
+                <div className="score-tabs">
+                  <button
+                    className={scoreView === "staff" ? "active" : ""}
+                    onClick={() => setScoreView("staff")}
+                  >
+                    五线谱
+                  </button>
+                  <button
+                    className={scoreView === "jianpu" ? "active" : ""}
+                    onClick={() => setScoreView("jianpu")}
+                  >
+                    简谱
+                  </button>
+                </div>
+                {song && revision && (
+                  <a className="muted" href={api.musicXmlDownloadUrl(song.id)}>
+                    MusicXML
+                  </a>
+                )}
+                <button
+                  type="button"
+                  className="window-btn"
+                  onClick={toggleFloating}
+                  title={scoreFloating ? "停回页面网格布局" : "设为可拖动浮动窗口"}
+                >
+                  {scoreFloating ? "停回页面" : "浮动窗口"}
+                </button>
+                <button
+                  type="button"
+                  className="window-btn"
+                  onClick={() => setScoreCollapsed((prev) => !prev)}
+                >
+                  {scoreCollapsed ? "展开" : "收起"}
+                </button>
+              </div>
+            </div>
+            {!scoreCollapsed && (
+              <div className="score-panel-body">
+                {isJianpu && (
+                  <p className="hint">
+                    可直接点击下方简谱中的任意音符，按唱名（1–7）、升降号、八度与拍数修改，修改会即时反映在预览中；播放时红框会随小节和音符移动。
+                  </p>
+                )}
+                {busy && !xml && <div className="placeholder">正在识别，请稍候…</div>}
+                {!busy && !xml && status !== "queued" && status !== "processing" && (
+                  <div className="placeholder">还没有可显示的乐谱</div>
+                )}
+                <div
+                  ref={scoreRef}
+                  className="osmd"
+                  style={{ display: scoreView === "staff" ? "block" : "none" }}
+                />
+                {scoreView === "jianpu" && scoreDoc && (
+                  <JianpuView
+                    score={scoreDoc}
+                    notes={notes}
+                    isManualRevision={revision?.source === "manual"}
+                    selectedNoteIndex={selectedNoteIndex}
+                    onSelectNote={setSelectedNoteIndex}
+                    onUpdateNote={patchNote}
+                    onRemoveNote={removeNote}
+                    onInsertNote={insertNote}
+                    onSaveEdits={() => void saveEdits()}
+                    saving={saving}
+                    hasUnsavedEdits={hasUnsavedEdits}
+                    saveNote={saveNote}
+                    activeBar={activeScoreBar}
+                    activeBeat={activeScoreBeat}
+                    playing={Boolean(playbackPos?.playing)}
+                  />
+                )}
+                {scoreView === "jianpu" && !scoreDoc && (
+                  <div className="placeholder">识别完成后可查看简谱</div>
+                )}
+              </div>
             )}
           </section>
         </main>
@@ -757,7 +961,11 @@ export default function App() {
                   </thead>
                   <tbody>
                     {notes.map((note, index) => (
-                      <tr key={index}>
+                      <tr
+                        key={index}
+                        className={selectedNoteIndex === index ? "is-selected" : ""}
+                        onClick={() => setSelectedNoteIndex(index)}
+                      >
                         <td>{index + 1}</td>
                         <td>{measureOf(note.start_beat)}</td>
                         <td>
@@ -1362,6 +1570,7 @@ export default function App() {
             sections={arrangement.score.sections ?? []}
             segments={arrangement.score.segments ?? segments}
             lyrics={lyricHints}
+            onPositionChange={setPlaybackPos}
           />
         )}
         </>

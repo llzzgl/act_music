@@ -35,6 +35,7 @@ type Props = {
   sections: { name: string; start_bar: number; end_bar: number }[];
   segments?: PlaybackSegment[];
   lyrics?: LyricLine[];
+  onPositionChange?: (pos: { arrangementBar: number; beatInBar: number; playing: boolean }) => void;
 };
 
 const SECTION_TEXT: Record<string, string> = {
@@ -77,6 +78,7 @@ export default function Playback({
   sections,
   segments = [],
   lyrics = [],
+  onPositionChange,
 }: Props) {
   const [midiTempoMap, setMidiTempoMap] = useState<{ beat: number; bpm: number }[]>([]);
   const baseTimeline = useMemo(() => {
@@ -121,6 +123,17 @@ export default function Playback({
   const [loopEndBar, setLoopEndBar] = useState(Math.max(1, totalBars));
   const [jumpBar, setJumpBar] = useState("1");
   const [nextSegmentId, setNextSegmentId] = useState("");
+  const [vampActive, setVampActive] = useState(false);
+  const [vampPreparing, setVampPreparing] = useState(false);
+  const vampActiveRef = useRef(false);
+  const vampPayloadRef = useRef<{
+    audioBuffer: AudioBuffer | null;
+    notes: BridgeNotePayload[];
+    durationBeats: number;
+  } | null>(null);
+  const vampStartTimeRef = useRef(0);
+  const vampLoopTimerRef = useRef<number | null>(null);
+  const vampExitTimerRef = useRef<number | null>(null);
 
   const secondsTimeline = useMemo(
     () =>
@@ -207,6 +220,16 @@ export default function Playback({
       window.clearTimeout(bridgeTimerRef.current);
       bridgeTimerRef.current = null;
     }
+    if (vampLoopTimerRef.current !== null) {
+      window.clearTimeout(vampLoopTimerRef.current);
+      vampLoopTimerRef.current = null;
+    }
+    if (vampExitTimerRef.current !== null) {
+      window.clearTimeout(vampExitTimerRef.current);
+      vampExitTimerRef.current = null;
+    }
+    vampActiveRef.current = false;
+    setVampActive(false);
   }, []);
 
   const stopScheduler = useCallback(() => {
@@ -881,7 +904,241 @@ export default function Playback({
     }
   };
 
+  const startVampLoopAudio = useCallback(
+    (vamp: { audioBuffer: AudioBuffer | null; notes: BridgeNotePayload[]; durationBeats: number }) => {
+      vampPayloadRef.current = vamp;
+      vampActiveRef.current = true;
+      setVampActive(true);
+      setVampPreparing(false);
+      controller.beginBridge();
+
+      if (sourceRef.current === "wav" && vamp.audioBuffer) {
+        stopWebAudioNodes(MICRO_FADE_SEC);
+        vampActiveRef.current = true;
+        setVampActive(true);
+        const ctx = audioCtxRef.current;
+        if (ctx) {
+          const src = ctx.createBufferSource();
+          const gain = ctx.createGain();
+          src.buffer = vamp.audioBuffer;
+          src.loop = true;
+          gain.gain.setValueAtTime(0, ctx.currentTime);
+          gain.gain.linearRampToValueAtTime(1, ctx.currentTime + MICRO_FADE_SEC);
+          src.connect(gain);
+          gain.connect(ctx.destination);
+          bridgeSourceRef.current = src;
+          bridgeGainRef.current = gain;
+          vampStartTimeRef.current = ctx.currentTime + MICRO_FADE_SEC;
+          src.start(vampStartTimeRef.current);
+          return;
+        }
+      }
+
+      if (vamp.notes.length > 0 && vamp.durationBeats > 0) {
+        stopScheduler();
+        if (vampLoopTimerRef.current !== null) {
+          window.clearTimeout(vampLoopTimerRef.current);
+          vampLoopTimerRef.current = null;
+        }
+        const bSynth = new Tone.PolySynth(Tone.FMSynth).toDestination();
+        bSynth.volume.value = -12;
+        bridgeSynthRef.current = bSynth;
+        const durSec = Math.max(0.5, beatToSeconds(secondsTimeline, vamp.durationBeats));
+        const schedulePass = () => {
+          if (!vampActiveRef.current || bridgeSynthRef.current !== bSynth) return;
+          const start = Tone.now() + 0.02;
+          vampStartTimeRef.current = start;
+          vamp.notes.forEach((note) => {
+            const nStart = beatToSeconds(secondsTimeline, note.beat);
+            const nEnd = beatToSeconds(secondsTimeline, note.beat + note.beats);
+            bSynth.triggerAttackRelease(
+              Tone.Frequency(note.midi, "midi").toFrequency(),
+              Math.max(0.06, nEnd - nStart),
+              start + nStart,
+              Math.min(1, Math.max(0.08, note.velocity)),
+            );
+          });
+          vampLoopTimerRef.current = window.setTimeout(schedulePass, durSec * 1000);
+        };
+        schedulePass();
+      }
+    },
+    [controller, secondsTimeline, stopScheduler, stopWebAudioNodes],
+  );
+
+  const startInterludeVamp = useCallback(async () => {
+    const curBeat = playingRef.current ? currentBeat() : positionBeat;
+    const curBar = beatToBar(baseTimeline, Math.min(curBeat, baseTimeline.total_beats)).bar;
+    const anchorSeg: PlaybackSegment = segments[0] ?? {
+      name: "间奏支撑",
+      start_bar: Math.max(1, curBar - introBars),
+      end_bar: Math.max(1, curBar - introBars),
+      start_offset_beats: 0,
+      transition_bars: 0,
+      start_beat: curBeat,
+      end_beat: curBeat + barBeats,
+      play_from_beat: curBeat,
+    };
+
+    setVampPreparing(true);
+    try {
+      const fromBeat = playingRef.current ? currentBeat() : positionBeat;
+      const requestId = `vamp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const res = await createTransitionPlan(arrangement.song_id, {
+        request_id: requestId,
+        source_segment_id: controller.getSnapshot().activeSegmentName ?? "current",
+        target_segment: {
+          name: anchorSeg.name,
+          start_bar: anchorSeg.start_bar,
+          end_bar: anchorSeg.end_bar,
+          start_offset_beats: 0,
+          transition_bars: 0,
+        },
+        requested_at_beat: fromBeat,
+        strategy: segueTiming,
+        bridge_choice: "4",
+        intro_offset_beats: segmentOffsetBeats,
+        render_bridge: sourceRef.current === "wav",
+      });
+
+      let bridgeBuffer: AudioBuffer | null = null;
+      if (sourceRef.current === "wav" && res.bridge_audio_url) {
+        const ctx = await ensureAudioContext();
+        const audioRes = await fetch(res.bridge_audio_url);
+        if (audioRes.ok) {
+          bridgeBuffer = await ctx.decodeAudioData(await audioRes.arrayBuffer());
+        }
+      }
+      const durationBeats = res.bridge_timeline?.total_beats ?? barBeats * 4;
+      const vampData = {
+        audioBuffer: bridgeBuffer,
+        notes: res.bridge_notes,
+        durationBeats,
+      };
+
+      if (!playingRef.current) {
+        if (sourceRef.current === "wav") await ensureAudioContext();
+        else await Tone.start();
+        startVampLoopAudio(vampData);
+        return;
+      }
+
+      // Wait until current phrase/bar finishes according to segueTiming
+      const localPlan = planTransition({
+        requestId,
+        sourceSegmentId: controller.getSnapshot().activeSegmentName ?? "current",
+        targetSegmentId: "串词间奏",
+        strategy: segueTiming,
+        bridgeChoice: "direct",
+        fromBeat: currentBeat(),
+        targetBeat: fromBeat,
+        targetOffsetBeats: 0,
+        timeline: baseTimeline,
+        melodySpans: arrangement.score.melody_spans,
+        notes: notesRef.current,
+        lyricAlignments: arrangement.score.lyric_alignments,
+        phraseBoundaries: arrangement.score.phrase_boundaries,
+        arrangementPhrases: arrangement.score.global_plan?.phrases,
+        lyricPhraseEndBeat: ocrLyricEnd(fromBeat),
+      });
+      const waitBeats = Math.max(0, localPlan.source_stop_beat - currentBeat());
+      const waitMs = Math.max(0, beatToSeconds(secondsTimeline, waitBeats) * 1000);
+      if (vampExitTimerRef.current !== null) {
+        window.clearTimeout(vampExitTimerRef.current);
+      }
+      vampExitTimerRef.current = window.setTimeout(() => {
+        vampExitTimerRef.current = null;
+        startVampLoopAudio(vampData);
+      }, waitMs);
+    } catch {
+      setVampPreparing(false);
+    }
+  }, [
+    arrangement.score.global_plan?.phrases,
+    arrangement.score.lyric_alignments,
+    arrangement.score.melody_spans,
+    arrangement.score.phrase_boundaries,
+    arrangement.song_id,
+    barBeats,
+    baseTimeline,
+    controller,
+    currentBeat,
+    ensureAudioContext,
+    introBars,
+    ocrLyricEnd,
+    positionBeat,
+    secondsTimeline,
+    segmentOffsetBeats,
+    segments,
+    segueTiming,
+    startVampLoopAudio,
+  ]);
+
+  const exitVampToSegment = useCallback(
+    (segment: PlaybackSegment) => {
+      const targetBeat = segment.start_beat + segmentOffsetBeats;
+      const pickup = Math.max(0, segment.start_offset_beats);
+      const vampDurBeats = Math.max(barBeats, vampPayloadRef.current?.durationBeats ?? barBeats * 4);
+      const secPerBeat = Math.max(0.1, beatToSeconds(secondsTimeline, 1));
+      const nowSec = sourceRef.current === "wav" ? audioCtxRef.current?.currentTime ?? 0 : Tone.now();
+      const elapsedBeats = Math.max(0, (nowSec - vampStartTimeRef.current) / secPerBeat) % vampDurBeats;
+      const barInVamp = Math.floor(elapsedBeats / barBeats);
+      const barStartInVamp = barInVamp * barBeats;
+      let waitBeats = 0;
+
+      if (segueTiming === "immediate" && pickup <= 1e-6) {
+        waitBeats = 0;
+      } else {
+        const candidate = barStartInVamp + pickup;
+        if (candidate >= elapsedBeats + 0.12 && candidate < barStartInVamp + barBeats - 1e-6) {
+          waitBeats = candidate - elapsedBeats;
+        } else {
+          waitBeats = barStartInVamp + barBeats + pickup - elapsedBeats;
+        }
+      }
+
+      const waitMs = Math.max(0, waitBeats * secPerBeat * 1000);
+      if (vampExitTimerRef.current !== null) {
+        window.clearTimeout(vampExitTimerRef.current);
+      }
+      vampExitTimerRef.current = window.setTimeout(() => {
+        vampExitTimerRef.current = null;
+        vampActiveRef.current = false;
+        setVampActive(false);
+        if (vampLoopTimerRef.current !== null) {
+          window.clearTimeout(vampLoopTimerRef.current);
+          vampLoopTimerRef.current = null;
+        }
+        const requestId = `vamp-exit-${Date.now()}`;
+        const generationId = controller.beginRequest(requestId);
+        const startBar = segment.start_bar + introBars;
+        const endBar = segment.end_bar + introBars;
+        setLoopStartBar(startBar);
+        setLoopEndBar(endBar);
+        loopRef.current = { enabled: loopRef.current.enabled, startBar, endBar };
+        controller.beginTransition({
+          requestId,
+          generationId,
+          segment,
+          atBeat: targetBeat,
+          targetBeat,
+          bridgeStatus: "none",
+        });
+        if (sourceRef.current === "wav") {
+          startWavFromRef.current(targetBeat, () => controller.completeTransition(segment.name));
+        } else {
+          scheduleSynthFromRef.current(targetBeat, () => controller.completeTransition(segment.name));
+        }
+      }, waitMs);
+    },
+    [barBeats, controller, introBars, secondsTimeline, segmentOffsetBeats, segueTiming],
+  );
+
   const playSegment = (segment: PlaybackSegment) => {
+    if (vampActiveRef.current) {
+      exitVampToSegment(segment);
+      return;
+    }
     if (playing) {
       const currentCue = controller.peekCue();
       if (
@@ -909,6 +1166,11 @@ export default function Playback({
   const queueSegment = () => {
     const segment = segments[Number(nextSegmentId)];
     if (!segment) return;
+    if (vampActiveRef.current) {
+      exitVampToSegment(segment);
+      setNextSegmentId("");
+      return;
+    }
     void requestSegue(segment);
   };
 
@@ -966,6 +1228,14 @@ export default function Playback({
   const bar = barPosition.bar;
   const beatInBar = (barPosition.beatInBar + 1).toFixed(1);
   const cue = playback.cue;
+
+  useEffect(() => {
+    onPositionChange?.({
+      arrangementBar: barPosition.bar,
+      beatInBar: barPosition.beatInBar,
+      playing,
+    });
+  }, [barPosition.bar, barPosition.beatInBar, playing, onPositionChange]);
 
   return (
     <section className="panel playback">
@@ -1180,6 +1450,24 @@ export default function Playback({
               现在接
             </button>
           </label>
+          <button
+            className={vampActive ? "active" : ""}
+            disabled={vampPreparing}
+            onClick={() => {
+              if (vampActive) {
+                stop(false);
+              } else {
+                void startInterludeVamp();
+              }
+            }}
+            title="等待当前乐句结束进入 4 小节钢琴间奏循环以支撑串词；串词结束后点击任意段落即可按弱起/正拍规则自然切入"
+          >
+            {vampPreparing
+              ? "准备串词间奏…"
+              : vampActive
+                ? "串词间奏循环中（点段落切入 / 点此停止）"
+                : "进入串词间奏（循环支撑）"}
+          </button>
         </div>
       )}
       {sections.length > 0 && (

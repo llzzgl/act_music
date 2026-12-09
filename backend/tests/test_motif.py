@@ -92,3 +92,109 @@ def test_sequence_interval_uses_a_diatonic_third() -> None:
     assert sequence_interval("C major") == 4
     assert sequence_interval("A minor") == 3
     assert sequence_interval("not a key") == 3
+
+
+def test_closing_phrase_woven_intro_when_score_has_no_intro() -> None:
+    from backend.models.song_score import (
+        ArrangementConfig,
+        Chord,
+        Measure,
+        Section,
+        SongScore,
+        TimeSignature,
+    )
+    from backend.music.chord_analysis import analyze_chords
+    from backend.music.motif import has_explicit_intro
+    from backend.music.pipeline import build_score_from_analysis
+
+    measures = tuple(
+        Measure(measure_number=i, start_beat=(i - 1) * 4.0, duration=4.0)
+        for i in range(1, 9)
+    )
+    notes = (
+        MusicNote(pitch=60, start_beat=0.0, duration=2.0),
+        MusicNote(pitch=62, start_beat=2.0, duration=2.0),
+        MusicNote(pitch=60, start_beat=4.0, duration=4.0),
+        MusicNote(pitch=62, start_beat=8.0, duration=4.0),
+        MusicNote(pitch=60, start_beat=12.0, duration=4.0),
+        MusicNote(pitch=67, start_beat=16.0, duration=2.0),
+        MusicNote(pitch=69, start_beat=18.0, duration=2.0),
+        MusicNote(pitch=71, start_beat=20.0, duration=4.0),
+        MusicNote(pitch=72, start_beat=24.0, duration=4.0),
+        MusicNote(pitch=72, start_beat=28.0, duration=4.0),
+    )
+    score = SongScore(
+        song_id="no-intro-test",
+        title="No Intro Song",
+        key="C major",
+        tempo=80.0,
+        time_signature=TimeSignature(4, 4),
+        tempo_map=(),
+        measures=measures,
+        sections=(Section("Verse", 1, 4), Section("Chorus", 5, 8)),
+        chords=(Chord("C", 0, "maj", 0.0, 16.0), Chord("F", 5, "maj", 16.0, 16.0)),
+        tracks=(),
+        arrangement=ArrangementConfig(pattern="none", body_bars=8, intro_bars=0, outro_bars=0),
+        notes=notes,
+        metadata={
+            "source_type": "jianpu",
+            "segments": [
+                {"name": "Verse", "start_bar": 1, "end_bar": 4},
+                {"name": "Chorus", "start_bar": 5, "end_bar": 8},
+            ],
+        },
+    )
+    assert has_explicit_intro(score) is False
+
+    analysis = analyze_chords(score)
+    built = build_score_from_analysis(
+        score,
+        analysis,
+        pattern="texture",
+        intro_bars=4,
+        outro_bars=2,
+        song_sections=True,
+    )
+    intro_meta = built.metadata["texture"]["intro_source"]
+    assert intro_meta is not None
+    assert intro_meta["reason"] == "closing_phrase_melody"
+    assert intro_meta["end_bar"] == 8
+
+    intro_rh = [
+        n for n in built.tracks[0].notes if n.start_beat < 16.0 - 1e-6 and n.role == "intro"
+    ]
+    assert {n.pitch for n in intro_rh} >= {67, 69, 71, 72}
+    intro_lh = [n for n in built.tracks[1].notes if n.start_beat < 16.0 - 1e-6]
+    assert len(intro_lh) >= 12
+
+    with_intro = SongScore(
+        song_id="has-intro-test",
+        title="Has Intro Song",
+        key="C major",
+        tempo=80.0,
+        time_signature=TimeSignature(4, 4),
+        tempo_map=(),
+        measures=measures,
+        sections=(Section("前奏", 1, 4), Section("Verse", 5, 8)),
+        chords=score.chords,
+        tracks=(),
+        arrangement=score.arrangement,
+        notes=notes,
+        metadata={
+            "source_type": "jianpu",
+            "segments": [
+                {"name": "前奏", "start_bar": 1, "end_bar": 4},
+                {"name": "Verse", "start_bar": 5, "end_bar": 8},
+            ],
+        },
+    )
+    assert has_explicit_intro(with_intro) is True
+    built_explicit = build_score_from_analysis(
+        with_intro,
+        analysis,
+        pattern="texture",
+        intro_bars=4,
+        outro_bars=2,
+        song_sections=True,
+    )
+    assert built_explicit.metadata["texture"]["intro_source"] is None

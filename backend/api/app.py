@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from backend.api.routes import router
+from backend.config.env import load_project_env
 from backend.storage.db import Store, connect
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -25,6 +26,7 @@ def create_app(
     db_path: str | Path | None = None,
 ) -> FastAPI:
     """Build the app; tests inject a store backed by a temporary database."""
+    load_project_env()
     resolved_db = Path(db_path) if db_path else Path(
         os.environ.get("MIDI_DB_PATH", DEFAULT_DB_PATH)
     )

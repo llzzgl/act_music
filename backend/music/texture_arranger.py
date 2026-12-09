@@ -33,7 +33,9 @@ from backend.music.expression import (
 )
 from backend.music.motif import (
     develop_motif,
+    has_explicit_intro,
     motif_notes,
+    select_closing_intro_window,
     select_interlude_phrase,
     sequence_interval,
 )
@@ -67,6 +69,7 @@ class TextureArrangement:
     guide_bars: tuple[int, ...] = ()
     emotion: str = "neutral"
     motif_notes: tuple[MusicNote, ...] = ()
+    intro_source: dict[str, object] | None = None
     interlude_source: dict[str, object] | None = None
 
 
@@ -697,6 +700,7 @@ def arrange_texture(
     interlude_development: str = "quote",
     sequence_semitones: int | None = None,
     bar_windows: Sequence[BarPosition] | None = None,
+    song_sections: bool = False,
 ) -> TextureArrangement:
     """Keep or guide the melody and add phrase-aware expression and accompaniment.
 
@@ -757,9 +761,49 @@ def arrange_texture(
     )
 
     motif_melody: list[MusicNote] = []
+    intro_source: dict[str, object] | None = None
+    use_closing_phrase_intro = (
+        intro_bars > 0
+        and not has_explicit_intro(parsed)
+        and (song_sections or parsed.metadata.get("source_type") == "jianpu")
+    )
+    if use_closing_phrase_intro:
+        closing = select_closing_intro_window(parsed, plan, target_bars=intro_bars)
+        if closing is not None:
+            src_start_bar, src_end_bar, _sb, _eb = closing
+            src_count = src_end_bar - src_start_bar + 1
+            closing_notes = list(
+                motif_notes(
+                    parsed,
+                    bars=src_count,
+                    start_beat=0.0,
+                    max_end=body_start,
+                    from_end=True,
+                    source_start_bar=src_start_bar,
+                )
+            )
+            closing_notes, intro_legato = _apply_legato(closing_notes)
+            legato_notes += intro_legato
+            motif_melody.extend(
+                replace(
+                    n,
+                    velocity=_clamp(n.velocity * 0.85, 64, 88),
+                    voice=VOICE_RIGHT,
+                    voice_id=1,
+                    role="intro",
+                    source="score",
+                )
+                for n in closing_notes
+            )
+            intro_source = {
+                "start_bar": src_start_bar,
+                "end_bar": src_end_bar,
+                "bars": src_count,
+                "reason": "closing_phrase_melody",
+            }
     if motif_sections:
         tonic, _mode = parse_key_name(parsed.key)
-        if intro_bars > 0:
+        if intro_bars > 0 and not use_closing_phrase_intro:
             motif_melody.extend(
                 motif_notes(
                     parsed,
@@ -931,7 +975,10 @@ def arrange_texture(
         if chord.start_beat >= interlude_start - EPS:
             style, hd, tension, phrase_index = "outro_sustain", 1.0, 0.3, 0
         elif chord.end_beat <= body_start + EPS:
-            style, hd, tension, phrase_index = "intro_hymn", 0.9, 0.25, 0
+            if use_closing_phrase_intro:
+                style, hd, tension, phrase_index = "ballad_arpeggio", 1.5, 0.25, 0
+            else:
+                style, hd, tension, phrase_index = "intro_hymn", 0.9, 0.25, 0
         elif outro_bars == 0 and chord.start_beat >= body_end - bar_beats - EPS:
             style, hd, tension, phrase_index = "outro_sustain", 1.0, 0.3, 0
         else:
@@ -978,5 +1025,6 @@ def arrange_texture(
         melody_mode=melody_mode,
         guide_bars=guide_bars,
         motif_notes=tuple((*motif_melody, *interlude_motif)),
+        intro_source=intro_source,
         interlude_source=interlude_source,
     )

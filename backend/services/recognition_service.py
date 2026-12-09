@@ -8,9 +8,12 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
+from backend.config.env import get_gemini_omr_model, is_gemini_omr_enabled
 from backend.evaluation.recognition_validator import assess_recognition
 from backend.music.pipeline import _extend_incomplete_final_bar
 from backend.omr.audiveris_engine import AudiverisError, audiveris_version
+from backend.omr.dolce_jianpu import is_dolce_omr_available, recognize_jianpu_with_dolce
+from backend.omr.gemini_jianpu import recognize_jianpu_with_gemini
 from backend.omr.jianpu_recognition import recognize_jianpu
 from backend.omr.recognition import RecognitionStatus, recognize_score
 from backend.storage.db import Store, connect
@@ -57,8 +60,22 @@ def start_recognition(
     if kind not in {"staff", "jianpu", "auto"}:
         raise RecognitionStartError(f"unsupported recognition kind: {kind}")
 
-    engine = "rule_based_jianpu" if kind == "jianpu" else "audiveris" if kind == "staff" else "auto"
-    version = "0.1.0" if kind == "jianpu" else _engine_version() if kind == "staff" else "auto"
+    if kind == "jianpu":
+        if is_dolce_omr_available():
+            engine = "dolce_jianpu"
+            version = "0.9.0"
+        elif is_gemini_omr_enabled():
+            engine = "gemini_jianpu"
+            version = get_gemini_omr_model()
+        else:
+            engine = "rule_based_jianpu"
+            version = "0.1.0"
+    elif kind == "staff":
+        engine = "audiveris"
+        version = _engine_version()
+    else:
+        engine = "auto"
+        version = "auto"
     job = store.create_job(
         song_id, "recognize", {"asset_id": asset["id"], "kind": kind}
     )
@@ -138,6 +155,14 @@ def _run_recognition(
                 recognition_run_id=run_id,
                 validation={"ok": True, "warnings": list(result.warnings)},
             )
+            auto_segments = stored_score.metadata.get("segments")
+            if isinstance(auto_segments, list) and auto_segments:
+                try:
+                    from backend.services.segment_service import replace_segments
+
+                    replace_segments(store, song_id, auto_segments)
+                except Exception:  # noqa: BLE001 - auto segments are best-effort
+                    pass
 
         issues = _score_issues(result.song_score) if result.song_score is not None else []
         if repaired:
@@ -201,10 +226,41 @@ def _run_recognition(
         store.close()
 
 
+def _recognize_jianpu_best(image_path: str, *, work_dir: str):
+    """Use local Dolce CLI OMR first, then Gemini Vision, then rule-based fallback."""
+    fallback_warnings: list[str] = []
+    if is_dolce_omr_available():
+        try:
+            dolce_result = recognize_jianpu_with_dolce(image_path, work_dir=work_dir)
+            if dolce_result.song_score is not None:
+                return dolce_result
+        except Exception as exc:  # noqa: BLE001 - fall back cleanly
+            fallback_warnings.append(f"Dolce 本地识谱暂不可用（{exc}），已自动切换备用引擎")
+    if is_gemini_omr_enabled():
+        try:
+            gemini_result = recognize_jianpu_with_gemini(image_path, work_dir=work_dir)
+            if gemini_result.song_score is not None:
+                if fallback_warnings:
+                    return replace(
+                        gemini_result,
+                        warnings=(*fallback_warnings, *gemini_result.warnings),
+                    )
+                return gemini_result
+        except Exception as exc:  # noqa: BLE001 - network/quota errors fall back cleanly
+            fallback_warnings.append(f"Gemini 视觉识谱暂不可用（{exc}），已自动切换为本地简谱引擎")
+    local_result = recognize_jianpu(image_path, work_dir=work_dir)
+    if fallback_warnings:
+        return replace(
+            local_result,
+            warnings=(*fallback_warnings, *local_result.warnings),
+        )
+    return local_result
+
+
 def _recognize(image_path: str, *, work_dir: str, kind: str):
     """Run the requested engine, with a jianpu fallback for auto mode."""
     if kind == "jianpu":
-        return recognize_jianpu(image_path, work_dir=work_dir)
+        return _recognize_jianpu_best(image_path, work_dir=work_dir)
     if kind == "staff":
         result = recognize_score(image_path, work_dir=work_dir)
         if result.song_score is None:
@@ -220,7 +276,7 @@ def _recognize(image_path: str, *, work_dir: str, kind: str):
     staff = recognize_score(image_path, work_dir=work_dir)
     if staff.song_score is not None and staff.status is not RecognitionStatus.FAILED:
         return staff
-    jianpu = recognize_jianpu(image_path, work_dir=work_dir)
+    jianpu = _recognize_jianpu_best(image_path, work_dir=work_dir)
     if jianpu.song_score is None:
         return replace(
             staff,
@@ -241,10 +297,18 @@ def _recognize(image_path: str, *, work_dir: str, kind: str):
 def _score_issues(score) -> list[dict]:
     """Bar-level problems a non-expert should look at before arranging."""
     issues: list[dict] = []
+    pickup_bars = {
+        int(item["bar"])
+        for item in (score.metadata.get("pickup_bars") or [])
+        if isinstance(item, dict) and item.get("bar") is not None
+    }
+    all_notes = getattr(score, "all_notes", None) or getattr(score, "notes", ()) or ()
+    all_rests = getattr(score, "rests", ()) or ()
     for measure in score.measures:
         signature = measure.time_signature or score.time_signature
         expected = signature.bar_beats
-        if abs(float(measure.duration) - float(expected)) > 1e-6:
+        is_pickup = measure.measure_number in pickup_bars
+        if not is_pickup and abs(float(measure.duration) - float(expected)) > 1e-6:
             issues.append(
                 {
                     "measure": measure.measure_number,
@@ -255,7 +319,17 @@ def _score_issues(score) -> list[dict]:
                     ),
                 }
             )
-        if not measure.notes:
+        has_note = bool(measure.notes) or any(
+            note.start_beat < measure.end_beat - 1e-6
+            and note.end_beat > measure.start_beat + 1e-6
+            for note in all_notes
+        )
+        has_rest = any(
+            rest.start_beat < measure.end_beat - 1e-6
+            and rest.end_beat > measure.start_beat + 1e-6
+            for rest in all_rests
+        )
+        if not has_note and not has_rest:
             issues.append(
                 {
                     "measure": measure.measure_number,

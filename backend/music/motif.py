@@ -7,12 +7,119 @@ song instead of falling back to an unrelated stock cadence.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import replace
 
 from backend.models.arrangement_plan import ArrangementPlan
 from backend.models.song_score import MusicNote, SongScore
 from backend.music.theory import parse_key_name
+
+_EXPLICIT_INTRO_NAMES = {"前奏", "序奏", "prelude", "引子"}
+_GENERIC_INTRO_NAMES = {"intro", *_EXPLICIT_INTRO_NAMES}
+
+
+def _bar_has_singing_lyrics(score: SongScore, bar_number: int) -> bool:
+    lyrics = score.metadata.get("lyrics") or ()
+    if not isinstance(lyrics, list):
+        return False
+    for item in lyrics:
+        if not isinstance(item, dict):
+            continue
+        if item.get("bar") != bar_number:
+            continue
+        text = re.sub(r"[\s，。、！？；：“”‘’（）()【】\[\]\.,!?:\-]+", "", str(item.get("text") or ""))
+        if text and text.lower() not in _GENERIC_INTRO_NAMES and "间奏" not in text:
+            return True
+    return False
+
+
+def has_explicit_intro(score: SongScore) -> bool:
+    """Return True when the source score already contains an explicit intro section."""
+    markers = score.metadata.get("structure_markers") or ()
+    if isinstance(markers, list):
+        for marker in markers:
+            if not isinstance(marker, dict):
+                continue
+            if marker.get("kind") == "section" and marker.get("bar") == 1:
+                label = str(marker.get("label") or "").strip().lower()
+                if label in _GENERIC_INTRO_NAMES:
+                    return True
+
+    segments = score.metadata.get("segments") or ()
+    if isinstance(segments, list):
+        for seg in segments:
+            if not isinstance(seg, dict):
+                continue
+            if seg.get("start_bar") == 1:
+                name = str(seg.get("name") or "").strip().lower()
+                if name in _EXPLICIT_INTRO_NAMES:
+                    return True
+                if name == "intro" and not _bar_has_singing_lyrics(score, 1):
+                    return True
+
+    for sec in score.sections:
+        if sec.start_bar == 1:
+            name = sec.name.strip().lower()
+            if name in _EXPLICIT_INTRO_NAMES:
+                return True
+            if name == "intro" and not _bar_has_singing_lyrics(score, 1):
+                return True
+    return False
+
+
+def select_closing_intro_window(
+    score: SongScore,
+    plan: ArrangementPlan,
+    *,
+    target_bars: int,
+) -> tuple[int, int, float, float] | None:
+    """Pick the closing 1–2 phrases of ``score`` that fit into ``target_bars``.
+
+    Returns ``(start_bar, end_bar, source_start_beat, source_end_beat)`` in
+    1-based measure coordinates, or ``None`` if no bars are available.
+    """
+    measures = list(score.measures)
+    if target_bars <= 0 or not measures:
+        return None
+    total = len(measures)
+    start_bar = max(1, total - target_bars + 1)
+    end_bar = total
+
+    def _has_melody(sb: int, eb: int) -> bool:
+        s_beat = float(measures[sb - 1].start_beat)
+        e_beat = float(measures[eb - 1].end_beat)
+        count = sum(1 for n in score.notes if s_beat - 1e-9 <= n.start_beat < e_beat - 1e-9)
+        return count >= 2
+
+    if plan.phrases:
+        last_one = plan.phrases[-1]
+        one_count = max(1, last_one.end_bar - last_one.start_bar + 1)
+        min_phrase_bars = 2 if target_bars >= 2 and total >= 2 else 1
+        if len(plan.phrases) >= 2:
+            prev_phrase = plan.phrases[-2]
+            two_count = max(1, last_one.end_bar - prev_phrase.start_bar + 1)
+            if two_count <= target_bars and _has_melody(prev_phrase.start_bar, last_one.end_bar):
+                start_bar = max(1, prev_phrase.start_bar)
+                end_bar = min(total, last_one.end_bar)
+            elif (
+                min_phrase_bars <= one_count <= target_bars
+                and _has_melody(last_one.start_bar, last_one.end_bar)
+            ):
+                start_bar = max(1, last_one.start_bar)
+                end_bar = min(total, last_one.end_bar)
+        elif (
+            min_phrase_bars <= one_count <= target_bars
+            and _has_melody(last_one.start_bar, last_one.end_bar)
+        ):
+            start_bar = max(1, last_one.start_bar)
+            end_bar = min(total, last_one.end_bar)
+
+    src_start_beat = float(measures[start_bar - 1].start_beat)
+    src_end_beat = float(measures[end_bar - 1].end_beat)
+    if src_end_beat <= src_start_beat:
+        return None
+    return start_bar, end_bar, src_start_beat, src_end_beat
 
 
 def _nearest_pitch_class(pitch: int, pitch_class: int) -> int:
