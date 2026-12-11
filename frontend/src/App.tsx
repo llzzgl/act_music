@@ -36,6 +36,38 @@ const EMOTIONS = [
   { value: "joyful", label: "欢乐", tempo: 112 },
 ] as const;
 
+const KEY_PC_MAP: Record<string, number> = {
+  C: 0, "C#": 1, Db: 1, D: 2, "D#": 3, Eb: 3, E: 4, F: 5,
+  "F#": 6, Gb: 6, G: 7, "G#": 8, Ab: 8, A: 9, "A#": 10, Bb: 10, B: 11,
+};
+
+const THREE_ACCIDENTAL_KEYS = [
+  { key: "Eb", minorKey: "Cm", label: "3降 · 1=E♭", minorLabel: "3降 · Cm", pc: 3 },
+  { key: "Bb", minorKey: "Gm", label: "2降 · 1=B♭", minorLabel: "2降 · Gm", pc: 10 },
+  { key: "F", minorKey: "Dm", label: "1降 · 1=F", minorLabel: "1降 · Dm", pc: 5 },
+  { key: "C", minorKey: "Am", label: "无升降 · 1=C", minorLabel: "无升降 · Am", pc: 0 },
+  { key: "G", minorKey: "Em", label: "1升 · 1=G", minorLabel: "1升 · Em", pc: 7 },
+  { key: "D", minorKey: "Bm", label: "2升 · 1=D", minorLabel: "2升 · Bm", pc: 2 },
+  { key: "A", minorKey: "F#m", label: "3升 · 1=A", minorLabel: "3升 · F#m", pc: 9 },
+] as const;
+
+function parseKeyTonic(keyLabel: string | undefined): { pc: number; isMinor: boolean } | null {
+  if (!keyLabel) return null;
+  const m = keyLabel.trim().match(/^([A-Ga-g][#b]?)\s*(major|maj|minor|min|m)?$/i);
+  if (!m) return null;
+  const raw = m[1].charAt(0).toUpperCase() + m[1].slice(1);
+  const pc = KEY_PC_MAP[raw];
+  if (pc === undefined) return null;
+  const suffix = (m[2] ?? "").toLowerCase();
+  return { pc, isMinor: suffix === "m" || suffix === "min" || suffix === "minor" };
+}
+
+function shortestSemitoneDelta(fromPc: number, toPc: number): number {
+  let delta = ((toPc - fromPc) % 12 + 12) % 12;
+  if (delta > 6) delta -= 12;
+  return delta;
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -85,6 +117,8 @@ export default function App() {
   const [compareA, setCompareA] = useState("");
   const [compareB, setCompareB] = useState("");
   const [trimTail, setTrimTail] = useState(false);
+  const [targetKey, setTargetKey] = useState("");
+  const [transposeSemitones, setTransposeSemitones] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -227,18 +261,23 @@ export default function App() {
           current.engine === "rule_based_jianpu" ||
           current.engine === "gemini_jianpu" ||
           current.engine === "dolce_jianpu";
-        setXml(
-          await api.getMusicXml(
-            created.id,
-            needsRenderedScore ? "revision" : "recognition",
-          ),
-        );
         setScoreDoc(doc.score);
         setNotes(doc.score.notes.map((note) => ({ ...note })));
         setSelectedNoteIndex(null);
         setHasUnsavedEdits(false);
         setChords(await api.getChords(created.id));
         setSegments(await api.getSegments(created.id));
+        try {
+          setXml(
+            await api.getMusicXml(
+              created.id,
+              needsRenderedScore ? "revision" : "recognition",
+            ),
+          );
+        } catch (xmlCause) {
+          setXml(null);
+          setError(xmlCause instanceof Error ? xmlCause.message : String(xmlCause));
+        }
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -269,6 +308,8 @@ export default function App() {
     setChords(null);
     setSegments([]);
     setArrangement(null);
+    setTargetKey("");
+    setTransposeSemitones(0);
     setSplitBeats({});
     setError(null);
   };
@@ -354,7 +395,7 @@ export default function App() {
       const [detail, doc, exported] = await Promise.all([
         api.getSong(song.id),
         api.getScoreDoc(song.id),
-        api.getMusicXml(song.id, "revision"),
+        api.getMusicXml(song.id, "revision").catch(() => null),
       ]);
       setSong(detail);
       setRevision(doc.revision);
@@ -486,6 +527,8 @@ export default function App() {
         soundfont: soundfont || null,
         trim_tail: trimTail,
         render_audio: true,
+        transpose_semitones: transposeSemitones,
+        target_key: targetKey || null,
       });
       setArrangement(created);
       setCompareB(created.id);
@@ -1268,6 +1311,55 @@ export default function App() {
                       : "留空使用乐谱速度"}
                   </span>
                 </label>
+                <label title="在三升三降内选择目标调性，自动移调主旋律与和弦后再编配生成">
+                  升降调（三升三降）
+                  <select
+                    value={targetKey}
+                    onChange={(event) => {
+                      const nextKey = event.target.value;
+                      setTargetKey(nextKey);
+                      if (!nextKey) {
+                        setTransposeSemitones(0);
+                        return;
+                      }
+                      const orig = parseKeyTonic(scoreDoc?.key);
+                      const picked = parseKeyTonic(nextKey);
+                      if (orig && picked) {
+                        setTransposeSemitones(shortestSemitoneDelta(orig.pc, picked.pc));
+                      }
+                    }}
+                  >
+                    <option value="">
+                      原调（{scoreDoc?.key ?? chords.key_signature}）
+                    </option>
+                    {THREE_ACCIDENTAL_KEYS.map((item) => {
+                      const orig = parseKeyTonic(scoreDoc?.key);
+                      const isMinor = Boolean(orig?.isMinor);
+                      const value = isMinor ? item.minorKey : `${item.key} major`;
+                      const label = isMinor ? item.minorLabel : item.label;
+                      const isOrig = orig && orig.pc === item.pc;
+                      return (
+                        <option key={item.key} value={value}>
+                          {label}{isOrig ? "（当前原调）" : ""}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </label>
+                <label title="可在 -12 到 +12 半音内微调或调整八度">
+                  半音偏移
+                  <input
+                    type="number"
+                    min={-12}
+                    max={12}
+                    value={transposeSemitones}
+                    onChange={(event) => {
+                      const val = Math.max(-12, Math.min(12, Number(event.target.value) || 0));
+                      setTransposeSemitones(val);
+                      setTargetKey("");
+                    }}
+                  />
+                </label>
                 <label>
                   前奏
                   <input
@@ -1373,7 +1465,11 @@ export default function App() {
                       {arrangement.score.global_plan.sections.length} 段 ·{" "}
                       {arrangement.score.global_plan.phrases?.length ?? 0} 乐句 ·{" "}
                       {arrangement.score.global_plan.pattern} ·{" "}
+                      {String(arrangement.config?.key ?? scoreDoc?.key ?? "")} ·{" "}
                       {Math.round(Number(arrangement.config?.tempo ?? arrangement.tempo))} BPM
+                      {Number(arrangement.config?.transpose_semitones ?? 0) !== 0
+                        ? `（移调 ${Number(arrangement.config.transpose_semitones) > 0 ? "+" : ""}${arrangement.config.transpose_semitones} 半音）`
+                        : ""}
                     </span>
                   </div>
                   <div className="plan-sections">

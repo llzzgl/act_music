@@ -508,6 +508,8 @@ def create_arrangement(
             soundfont=sf_path,
             trim_tail=payload.trim_tail,
             render_audio=payload.render_audio,
+            transpose_semitones=payload.transpose_semitones,
+            target_key=payload.target_key,
         )
     except (chord_service.ChordEditError, AudioRenderError, ValueError) as exc:
         raise _chord_error(exc) from exc

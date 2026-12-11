@@ -35,6 +35,11 @@ from backend.music.emotion import get_emotion, tempo_source
 from backend.music.midi_generator import write_midi
 from backend.music.pipeline import build_score_from_analysis
 from backend.music.theory import CHORD_INTERVALS
+from backend.music.transpose import (
+    resolve_transpose,
+    transpose_chord_analysis,
+    transpose_score,
+)
 from backend.services.segment_service import normalize_segments
 from backend.storage.db import Store
 
@@ -370,6 +375,8 @@ def render_arrangement(
     interlude_development: str = "quote",
     trim_tail: bool = False,
     render_audio: bool = True,
+    transpose_semitones: int = 0,
+    target_key: str | None = None,
     soundfont: str | Path | None = None,
     sample_rate: int = DEFAULT_SAMPLE_RATE,
     gain: float = DEFAULT_GAIN,
@@ -391,6 +398,16 @@ def render_arrangement(
     if stored_segments is not None:
         score = replace(score, metadata={**score.metadata, "segments": stored_segments})
     row, analysis = load_analysis(store, song_id)
+    original_key = score.key
+    try:
+        resolved_semitones, resolved_key, _fifths = resolve_transpose(
+            original_key, target_key=target_key, transpose_semitones=transpose_semitones
+        )
+    except ValueError as exc:
+        raise ChordEditError(str(exc)) from exc
+    if resolved_semitones != 0 or resolved_key != original_key:
+        score = transpose_score(score, resolved_semitones, target_key=resolved_key)
+        analysis = transpose_chord_analysis(analysis, resolved_semitones, target_key=resolved_key)
     arrangement_score = build_score_from_analysis(
         score,
         analysis,
@@ -448,11 +465,17 @@ def render_arrangement(
         "global_density": bool(arrangement_score.metadata.get("global_density", False)),
         "interlude_bars": int(arrangement_score.arrangement.interlude_bars),
         "interlude_development": interlude_development,
+        "key": arrangement_score.key,
+        "original_key": original_key,
+        "transpose_semitones": resolved_semitones,
         "timeline": arrangement_score.timeline().as_dict(),
         "global_plan": arrangement_score.metadata.get("global_plan"),
     }
     config = {
         "pattern": pattern,
+        "key": arrangement_score.key,
+        "original_key": original_key,
+        "transpose_semitones": resolved_semitones,
         "tempo": arrangement_score.tempo,
         "intro_bars": intro_bars,
         "outro_bars": outro_bars,

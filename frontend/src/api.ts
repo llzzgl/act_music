@@ -358,6 +358,8 @@ export async function createArrangement(
     soundfont?: string | null;
     trim_tail?: boolean;
     render_audio: boolean;
+    transpose_semitones?: number;
+    target_key?: string | null;
   },
 ): Promise<Arrangement> {
   return request<Arrangement>(`/songs/${songId}/arrangements`, {

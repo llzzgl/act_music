@@ -297,9 +297,10 @@ def _add_accompaniment(
         return
 
     # ballad_arpeggio: quarter notes in low-density phrases, eighths when the
-    # plan asks for a fuller phrase.  6/8 compound meter uses 6 eighth-note slots.
-    if is_compound_68 and duration >= bar_beats - 0.1:
-        count = 6
+    # plan asks for a fuller phrase.  6/8 compound meter uses eighth-note slots
+    # (6 for a full bar, or 3 per compound half-bar on mid-bar chord changes).
+    if is_compound_68:
+        count = 6 if duration >= bar_beats - 0.1 else max(1, min(6, round(duration / 0.5)))
     elif hd >= 1.5 and duration >= bar_beats - 0.1:
         count = 8
     elif duration >= bar_beats - 0.1:
@@ -314,7 +315,8 @@ def _add_accompaniment(
     pattern = patterns[phrase_index % 2]
     for step in range(count):
         tone = tones[pattern[step % len(pattern)] % len(tones)]
-        accent = 3 if step in (0, count // 2) else -2
+        is_strong = (step % 3 == 0) if is_compound_68 else (step in (0, count // 2))
+        accent = 3 if is_strong else -2
         _add(
             notes,
             tone,
@@ -579,6 +581,7 @@ def _add_right_comp(
     bar_end: float,
     bar_beats: float,
     note_index: int,
+    is_compound_68: bool = False,
 ) -> None:
     """Right-hand chord/arpeggio texture for bars without a melody note."""
     start = max(chord.start_beat, bar_start)
@@ -613,13 +616,17 @@ def _add_right_comp(
                 )
         return
 
-    count = 4 if duration >= bar_beats - 0.1 else 2
+    if is_compound_68:
+        count = 6 if duration >= bar_beats - 0.1 else max(1, min(6, round(duration / 0.5)))
+    else:
+        count = 4 if duration >= bar_beats - 0.1 else 2
     slot = duration / count
     patterns = ((0, 1, 2, 1, 0, 2, 1, 2), (0, 2, 1, 2, 0, 1, 2, 1))
     pattern = patterns[phrase_index % 2]
     for step in range(count):
         tone = tones[pattern[step % len(pattern)] % len(tones)]
-        accent = 3 if step in (0, count // 2) else -2
+        is_strong = (step % 3 == 0) if is_compound_68 else (step in (0, count // 2))
+        accent = 3 if is_strong else -2
         _add(
             notes,
             tone,
@@ -945,6 +952,10 @@ def arrange_texture(
                         bar_end=bar_end,
                         bar_beats=bar_beats,
                         note_index=body_bar + repeat,
+                        is_compound_68=(
+                            parsed.time_signature.numerator == 6
+                            and parsed.time_signature.denominator == 8
+                        ),
                     )
 
     fills = 0

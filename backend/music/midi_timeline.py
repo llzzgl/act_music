@@ -39,13 +39,18 @@ _TICK_PRIORITY = {
 }
 
 _SHARP_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+_FLAT_NAMES = ("C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B")
 
 
-def key_name(tonic_pc: int, mode: str) -> str:
-    """MIDI key-signature name (``'C'``, ``'F#'``, ``'Am'``, ...)."""
+def key_name(tonic_pc: int, mode: str, fifths: int | None = None) -> str:
+    """MIDI key-signature name (``'C'``, ``'F#'``, ``'Bb'``, ``'Am'``, ...)."""
     if mode not in ("major", "minor"):
         raise ValueError(f"mode must be 'major' or 'minor', got {mode!r}")
-    name = _SHARP_NAMES[int(tonic_pc) % 12]
+    from backend.music.theory import key_fifths
+
+    resolved_fifths = key_fifths(int(tonic_pc) % 12, mode) if fifths is None else fifths
+    names = _FLAT_NAMES if resolved_fifths < 0 else _SHARP_NAMES
+    name = names[int(tonic_pc) % 12]
     return f"{name}m" if mode == "minor" else name
 
 
@@ -93,7 +98,7 @@ def _conductor_track(score: SongScore, tempo_map: TempoMap, ppq: int) -> MidiTra
         events.append(
             (
                 beat_to_tick(event.beat, ppq),
-                MetaMessage("key_signature", key=key_name(event.tonic, event.mode)),
+                MetaMessage("key_signature", key=key_name(event.tonic, event.mode, event.fifths)),
             )
         )
     _flush(track, events)

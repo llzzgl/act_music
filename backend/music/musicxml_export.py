@@ -418,18 +418,37 @@ def _duration_parts(quarter_length: float) -> list[float]:
 
     With ``makeNotation=False`` music21 refuses durations whose single symbol
     does not exist; splitting them into components keeps the export valid and
-    the ties/rests continuous.
+    the ties/rests continuous.  Unrepresentable OMR-normalized floats (such as
+    ``3 / 4.25``) are quantized to the nearest 1/8 beat (32nd note) so export
+    never fails with a 500 error.
     """
     if quarter_length <= EPS:
         return []
-    parsed = m21duration.Duration(quarter_length)
+    try:
+        parsed = m21duration.Duration(quarter_length)
+        if parsed.type == "inexpressible" or any(
+            c.type == "inexpressible" for c in parsed.components
+        ):
+            raise m21duration.DurationException("inexpressible duration")
+    except m21duration.DurationException:
+        quantized = max(0.125, round(quarter_length * 8.0) / 8.0)
+        parsed = m21duration.Duration(quantized)
+        if parsed.type == "complex":
+            return [float(component.quarterLength) for component in parsed.components]
+        return [quantized]
     if parsed.type == "complex":
-        return [component.quarterLength for component in parsed.components]
+        return [float(component.quarterLength) for component in parsed.components]
     return [quarter_length]
 
 
 def _set_duration(element: stream.Music21Object, quarter_length: float) -> None:
-    element.duration = m21duration.Duration(quarter_length)
+    try:
+        dur = m21duration.Duration(quarter_length)
+        if dur.type == "inexpressible":
+            raise m21duration.DurationException("inexpressible duration")
+        element.duration = dur
+    except m21duration.DurationException:
+        element.duration = m21duration.Duration(max(0.125, round(quarter_length * 8.0) / 8.0))
 
 
 def _apply_tie(element: stream.Music21Object, tie_start: bool, tie_stop: bool) -> None:

@@ -61,3 +61,8 @@ frontend/node_modules/
 release/
 MANIFEST.sha256
 PACKAGE_INFO.json
+
+# macOS / linter / local CLI binaries
+.DS_Store
+.ruff_cache/
+bin/

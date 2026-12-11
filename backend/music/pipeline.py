@@ -224,6 +224,10 @@ def build_score(config: PocConfig) -> SongScore:
 
     chords: list[Chord] = []
     notes: list[MusicNote] = []
+    is_compound_68 = (
+        config.time_signature.numerator == 6
+        and config.time_signature.denominator == 8
+    )
     for segment in segments:
         chords.extend(segment.chords)
         notes.extend(
@@ -232,6 +236,7 @@ def build_score(config: PocConfig) -> SongScore:
                 arrangement,
                 velocity_scale=segment.velocity_scale,
                 final_chord=segment.final,
+                is_compound_68=is_compound_68,
             )
         )
 
@@ -871,6 +876,10 @@ def build_score_from_analysis(
         )
         notes = list(texture.notes)
     else:
+        is_compound_68 = (
+            parsed.time_signature.numerator == 6
+            and parsed.time_signature.denominator == 8
+        )
         notes = []
         if intro:
             notes.extend(
@@ -880,6 +889,7 @@ def build_score_from_analysis(
                     arrangement,
                     velocity_scale=_INTRO_VELOCITY_SCALE * profile.velocity_scale,
                     densities=density_by_chord,
+                    is_compound_68=is_compound_68,
                 )
             )
         notes.extend(
@@ -890,6 +900,7 @@ def build_score_from_analysis(
                 velocity_scale=_BODY_VELOCITY_SCALE * profile.velocity_scale,
                 final_chord=outro_bars == 0 and not interlude,
                 densities=density_by_chord,
+                is_compound_68=is_compound_68,
             )
         )
         if interlude:
@@ -900,6 +911,7 @@ def build_score_from_analysis(
                     arrangement,
                     velocity_scale=_BODY_VELOCITY_SCALE * profile.velocity_scale,
                     densities=density_by_chord,
+                    is_compound_68=is_compound_68,
                 )
             )
         if outro:
@@ -911,6 +923,7 @@ def build_score_from_analysis(
                     velocity_scale=_OUTRO_VELOCITY_SCALE,
                     final_chord=True,
                     densities=density_by_chord,
+                    is_compound_68=is_compound_68,
                 )
             )
         notes = apply_global_dynamics(notes, global_plan)

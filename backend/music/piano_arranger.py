@@ -58,13 +58,29 @@ def _bass_pitch(chord: Chord, octave: int) -> int:
 
 
 def _block(
-    chord: Chord, config: ArrangementConfig, scale: float, density: float = 1.0
+    chord: Chord,
+    config: ArrangementConfig,
+    scale: float,
+    density: float = 1.0,
+    *,
+    is_compound_68: bool = False,
 ) -> list[MusicNote]:
     bar = chord.duration
     half = bar / 2.0
     notes: list[MusicNote] = []
 
-    if density >= 2.2:
+    if is_compound_68:
+        if density >= 2.2:
+            count = max(1, min(6, round(bar / 0.5)))
+            slot = bar / count
+            offsets = tuple(slot * index for index in range(count))
+        elif density >= 1.05 and bar >= 2.5:
+            offsets = (0.0, half)
+            slot = half
+        else:
+            offsets = (0.0,)
+            slot = bar
+    elif density >= 2.2:
         offsets = tuple(bar * index / 4.0 for index in range(4))
         slot = bar / 4.0
     elif density >= 1.05:
@@ -98,17 +114,35 @@ def _block(
 
 
 def _arpeggio(
-    chord: Chord, config: ArrangementConfig, scale: float, density: float = 1.0
+    chord: Chord,
+    config: ArrangementConfig,
+    scale: float,
+    density: float = 1.0,
+    *,
+    is_compound_68: bool = False,
 ) -> list[MusicNote]:
     bar = chord.duration
-    count = 16 if density >= 2.2 else (8 if density >= 1.35 else 4)
-    slot = bar / count
-    root = chord_pitches(chord.root_pc, chord.quality, config.right_hand_octave)[0]
-    # Root, third, fifth, octave —the classic one-octave broken chord.
     from backend.music.theory import CHORD_INTERVALS
 
     intervals = CHORD_INTERVALS[chord.quality]
-    shape = [0, intervals[1], intervals[2], 12]
+    if is_compound_68:
+        eighths = max(1, min(6, round(bar / 0.5)))
+        if density >= 2.2:
+            count = eighths * 2
+            accent_period = 6
+        elif density >= 1.05:
+            count = eighths
+            accent_period = 3
+        else:
+            count = 2 if bar >= 2.5 else 1
+            accent_period = 1
+        shape = [0, intervals[1], intervals[2], 12, intervals[2], intervals[1]]
+    else:
+        count = 16 if density >= 2.2 else (8 if density >= 1.35 else 4)
+        accent_period = 4
+        shape = [0, intervals[1], intervals[2], 12]
+    slot = bar / count
+    root = chord_pitches(chord.root_pc, chord.quality, config.right_hand_octave)[0]
 
     notes: list[MusicNote] = []
     for index in range(count):
@@ -118,12 +152,13 @@ def _arpeggio(
                 f"arpeggio on {chord.symbol} exceeds the MIDI range at octave "
                 f"{config.right_hand_octave}"
             )
+        is_strong = index % accent_period == 0
         notes.append(
             MusicNote(
                 pitch=pitch,
                 start_beat=chord.start_beat + index * slot,
                 duration=slot * _ARTICULATION,
-                velocity=_rh_velocity(config, scale if index % 4 else scale * 1.05),
+                velocity=_rh_velocity(config, scale * 1.05 if is_strong else scale),
                 voice=VOICE_RIGHT,
             )
         )
@@ -141,36 +176,67 @@ def _arpeggio(
 
 
 def _bass_chord(
-    chord: Chord, config: ArrangementConfig, scale: float, density: float = 1.0
+    chord: Chord,
+    config: ArrangementConfig,
+    scale: float,
+    density: float = 1.0,
+    *,
+    is_compound_68: bool = False,
 ) -> list[MusicNote]:
     bar = chord.duration
     half = bar / 2.0
-    quarter = bar / 4.0
     notes: list[MusicNote] = []
 
-    for offset in (0.0, half):
-        notes.append(
-            MusicNote(
-                pitch=_bass_pitch(chord, config.left_hand_octave),
-                start_beat=chord.start_beat + offset,
-                duration=half * _ARTICULATION,
-                velocity=_lh_velocity(config, scale),
-                voice=VOICE_LEFT,
+    if is_compound_68:
+        eighths = max(1, min(6, round(bar / 0.5)))
+        slot = bar / eighths
+        bass_offsets = (0.0, half) if bar >= 2.5 else (0.0,)
+        bass_dur = (half if bar >= 2.5 else bar) * _ARTICULATION
+        for offset in bass_offsets:
+            notes.append(
+                MusicNote(
+                    pitch=_bass_pitch(chord, config.left_hand_octave),
+                    start_beat=chord.start_beat + offset,
+                    duration=bass_dur,
+                    velocity=_lh_velocity(config, scale),
+                    voice=VOICE_LEFT,
+                )
             )
+        if density >= 2.2:
+            rh_offsets = tuple(slot * index for index in range(eighths))
+        else:
+            rh_offsets = tuple(
+                slot * index for index in range(eighths) if index % 3 != 0
+            )
+            if not rh_offsets:
+                rh_offsets = (0.0,)
+        rh_dur = slot * _ARTICULATION
+    else:
+        quarter = bar / 4.0
+        for offset in (0.0, half):
+            notes.append(
+                MusicNote(
+                    pitch=_bass_pitch(chord, config.left_hand_octave),
+                    start_beat=chord.start_beat + offset,
+                    duration=half * _ARTICULATION,
+                    velocity=_lh_velocity(config, scale),
+                    voice=VOICE_LEFT,
+                )
+            )
+        rh_offsets = (
+            (0.0, quarter, quarter * 2.0, quarter * 3.0)
+            if density >= 2.2
+            else (quarter, 3 * quarter)
         )
+        rh_dur = quarter * _ARTICULATION
 
-    offsets = (
-        (0.0, quarter, quarter * 2.0, quarter * 3.0)
-        if density >= 2.2
-        else (quarter, 3 * quarter)
-    )
-    for offset in offsets:
+    for offset in rh_offsets:
         for pitch in chord_pitches(chord.root_pc, chord.quality, config.right_hand_octave):
             notes.append(
                 MusicNote(
                     pitch=pitch,
                     start_beat=chord.start_beat + offset,
-                    duration=quarter * _ARTICULATION,
+                    duration=rh_dur,
                     velocity=_rh_velocity(config, scale),
                     voice=VOICE_RIGHT,
                 )
@@ -191,6 +257,7 @@ def arrange_chord(
     *,
     velocity_scale: float = 1.0,
     density: float = 1.5,
+    is_compound_68: bool = False,
 ) -> list[MusicNote]:
     """Arrange one chord bar with the configured pattern.
 
@@ -203,7 +270,13 @@ def arrange_chord(
         pattern = _PATTERN_FUNCTIONS[config.pattern]
     except KeyError as exc:  # pragma: no cover - guarded by ArrangementConfig
         raise ValueError(f"unsupported pattern {config.pattern!r}") from exc
-    return pattern(chord, config, max(0.0, velocity_scale), density)
+    return pattern(
+        chord,
+        config,
+        max(0.0, velocity_scale),
+        density,
+        is_compound_68=is_compound_68,
+    )
 
 
 def arrange_final_chord(
@@ -249,6 +322,7 @@ def arrange_progression(
     velocity_scale: float = 1.0,
     final_chord: bool = False,
     densities: Sequence[float] | None = None,
+    is_compound_68: bool = False,
 ) -> list[MusicNote]:
     """Arrange a chord sequence; optionally sustain the last chord as an ending.
 
@@ -267,7 +341,11 @@ def arrange_progression(
         else:
             notes.extend(
                 arrange_chord(
-                    chord, config, velocity_scale=velocity_scale, density=density
+                    chord,
+                    config,
+                    velocity_scale=velocity_scale,
+                    density=density,
+                    is_compound_68=is_compound_68,
                 )
             )
     return notes

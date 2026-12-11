@@ -193,6 +193,8 @@ class ArrangeRequest(BaseModel):
     soundfont: str | None = Field(default=None, max_length=120)
     trim_tail: bool = False
     render_audio: bool = True
+    transpose_semitones: int = Field(default=0, ge=-12, le=12)
+    target_key: str | None = Field(default=None, max_length=32)
 
 
 class ArrangementOut(BaseModel):

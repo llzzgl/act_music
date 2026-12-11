@@ -39,6 +39,11 @@ from backend.music.phrase_analysis import analyze_bar_pickup
 from backend.music.theory import key_fifths, parse_chord_symbol, parse_key_name
 from backend.omr.gemini_jianpu import unroll_repeat_bars
 from backend.omr.jianpu_recognition import DEFAULT_TEMPO, DEFAULT_TIME_SIGNATURE
+from backend.omr.rhythm_repair import (
+    VerifiedRhythmLibrary,
+    extract_cv_bar_features,
+    repair_bar_durations,
+)
 
 DOLCE_JIANPU_ENGINE = "dolce_jianpu"
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -417,6 +422,9 @@ def build_score_from_dolce_musicxml(
     total_bars = len(xml_measures)
     bar_no = 0
 
+    # Pass 1: parse all XML measures into flat bar entries so we can build a
+    # song-level verified rhythm library and run targeted CV verification.
+    parsed_bars: list[dict[str, Any]] = []
     for xml_idx, m_el in enumerate(xml_measures, start=1):
         div_text = m_el.findtext("attributes/divisions")
         if div_text:
@@ -478,19 +486,7 @@ def build_score_from_dolce_musicxml(
                 local_cursor += dur_beats
 
         if not events:
-            bar_no += 1
-            rests.append(
-                Rest(
-                    start_beat=start_beat,
-                    duration=bar_beats,
-                    part_id="P1",
-                    staff_id=1,
-                    voice_id=1,
-                )
-            )
-            measures.append(Measure(measure_number=bar_no, start_beat=start_beat, duration=bar_beats))
-            unroll_bars.append({"bar_number": bar_no})
-            start_beat += bar_beats
+            parsed_bars.append({"empty": True})
             continue
 
         # Parse directions, repeats, endings once for the XML measure
@@ -529,171 +525,255 @@ def build_score_from_dolce_musicxml(
             sub_measures = [(events, bar_chords)]
 
         for sub_idx, (sub_events, sub_chords) in enumerate(sub_measures):
-            bar_no += 1
-            total_dur = sum(ev[2] for ev in sub_events)
-            is_final_bar = xml_idx == total_bars and sub_idx == len(sub_measures) - 1
-            is_clean_pickup = (
-                not is_final_bar
-                and 0.25 <= total_dur <= bar_beats - 0.5 + 1e-6
-                and abs(total_dur * 2.0 - round(total_dur * 2.0)) <= 1e-4
+            parsed_bars.append(
+                {
+                    "empty": False,
+                    "sub_events": sub_events,
+                    "sub_chords": sub_chords,
+                    "sub_idx": sub_idx,
+                    "sub_count": len(sub_measures),
+                    "is_final_bar": xml_idx == total_bars and sub_idx == len(sub_measures) - 1,
+                    "xml_sec_name": xml_sec_name,
+                    "xml_nav_marker": xml_nav_marker,
+                    "xml_rep_start": xml_rep_start,
+                    "xml_rep_end": xml_rep_end,
+                    "xml_volta": xml_volta,
+                    "xml_end_types": xml_end_types,
+                }
             )
-            actual_bar_dur = float(total_dur) if is_clean_pickup else bar_beats
-            if is_clean_pickup:
-                pickup_bars.append({"bar": bar_no, "beats": round(actual_bar_dur, 4)})
-            elif abs(total_dur - bar_beats) > 0.05:
+
+    rhythm_lib = VerifiedRhythmLibrary(
+        [ev[2] for ev in entry["sub_events"]]  # type: ignore[index]
+        for entry in parsed_bars
+        if not entry.get("empty")
+        and abs(sum(ev[2] for ev in entry["sub_events"]) - bar_beats) <= 0.05
+    )
+    needs_repair = any(
+        not entry.get("empty")
+        and abs(sum(ev[2] for ev in entry["sub_events"]) - bar_beats) > 0.05
+        for entry in parsed_bars
+    )
+    cv_features = (
+        extract_cv_bar_features(
+            image_path,
+            [0 if entry.get("empty") else len(entry["sub_events"]) for entry in parsed_bars],
+        )
+        if needs_repair and image_path is not None
+        else {}
+    )
+
+    for entry in parsed_bars:
+        bar_no += 1
+        if entry.get("empty"):
+            rests.append(
+                Rest(
+                    start_beat=start_beat,
+                    duration=bar_beats,
+                    part_id="P1",
+                    staff_id=1,
+                    voice_id=1,
+                )
+            )
+            measures.append(Measure(measure_number=bar_no, start_beat=start_beat, duration=bar_beats))
+            unroll_bars.append({"bar_number": bar_no})
+            start_beat += bar_beats
+            continue
+
+        sub_events = entry["sub_events"]
+        sub_chords = entry["sub_chords"]
+        sub_idx = entry["sub_idx"]
+        sub_count = entry["sub_count"]
+        is_final_bar = entry["is_final_bar"]
+        xml_sec_name = entry["xml_sec_name"]
+        xml_nav_marker = entry["xml_nav_marker"]
+        xml_rep_start = entry["xml_rep_start"]
+        xml_rep_end = entry["xml_rep_end"]
+        xml_volta = entry["xml_volta"]
+        xml_end_types = entry["xml_end_types"]
+
+        total_dur = sum(ev[2] for ev in sub_events)
+        is_clean_pickup = (
+            not is_final_bar
+            and 0.25 <= total_dur <= bar_beats - 0.5 + 1e-6
+            and abs(total_dur * 2.0 - round(total_dur * 2.0)) <= 1e-4
+        )
+        actual_bar_dur = float(total_dur) if is_clean_pickup else bar_beats
+        if is_clean_pickup:
+            pickup_bars.append({"bar": bar_no, "beats": round(actual_bar_dur, 4)})
+            repaired_durs = tuple(float(ev[2]) for ev in sub_events)
+        elif abs(total_dur - bar_beats) > 0.05:
+            repair = repair_bar_durations(
+                [float(ev[2]) for ev in sub_events],
+                time_sig,
+                bar_beats=actual_bar_dur,
+                template_library=rhythm_lib,
+                cv_evidence=cv_features.get(bar_no),
+            )
+            repaired_durs = repair.durations
+            if repair.method == "proportional_fallback":
                 warnings.append(
                     f"bar {bar_no}: Dolce durations summed to {total_dur:g} beats; normalized to {bar_beats:g}"
                 )
+            elif repair.ambiguous:
+                warnings.append(
+                    f"bar {bar_no}: Dolce durations summed to {total_dur:g} beats; repaired ({repair.method}, please verify) to {bar_beats:g}"
+                )
+            else:
+                warnings.append(
+                    f"bar {bar_no}: Dolce durations summed to {total_dur:g} beats; repaired ({repair.method}) to {bar_beats:g}"
+                )
+        else:
+            repaired_durs = tuple(float(ev[2]) for ev in sub_events)
 
-            scale_factor = (
-                actual_bar_dur / total_dur
-                if (not is_clean_pickup and total_dur > 0 and abs(total_dur - actual_bar_dur) > 1e-4)
-                else 1.0
-            )
+        scale_factor = (
+            actual_bar_dur / total_dur
+            if (not is_clean_pickup and total_dur > 0 and abs(total_dur - actual_bar_dur) > 1e-4)
+            else 1.0
+        )
 
-            cursor = start_beat
-            bar_notes: list[MusicNote] = []
-            sub_lyric_by_line: dict[int, list[str]] = {}
-            for ev_idx, (kind, midi, dur, has_start, has_stop, note_lyr_map) in enumerate(sub_events):
-                if note_lyr_map:
-                    for l_idx, l_txt in note_lyr_map.items():
-                        if l_txt:
-                            sub_lyric_by_line.setdefault(l_idx, []).append(l_txt)
-                scaled_dur = dur * scale_factor
-                if ev_idx == len(sub_events) - 1:
-                    scaled_dur = max(0.05, start_beat + actual_bar_dur - cursor)
-                if kind == "rest":
-                    rests.append(
-                        Rest(
-                            start_beat=cursor,
-                            duration=scaled_dur,
-                            part_id="P1",
-                            staff_id=1,
-                            voice_id=1,
-                        )
-                    )
-                else:
-                    note = MusicNote(
-                        pitch=midi,
+        cursor = start_beat
+        bar_notes: list[MusicNote] = []
+        sub_lyric_by_line: dict[int, list[str]] = {}
+        for ev_idx, (kind, midi, _dur, has_start, has_stop, note_lyr_map) in enumerate(sub_events):
+            if note_lyr_map:
+                for l_idx, l_txt in note_lyr_map.items():
+                    if l_txt:
+                        sub_lyric_by_line.setdefault(l_idx, []).append(l_txt)
+            scaled_dur = repaired_durs[ev_idx]
+            if ev_idx == len(sub_events) - 1:
+                scaled_dur = max(0.05, start_beat + actual_bar_dur - cursor)
+            if kind == "rest":
+                rests.append(
+                    Rest(
                         start_beat=cursor,
                         duration=scaled_dur,
-                        velocity=80,
-                        voice=VOICE_RIGHT,
                         part_id="P1",
                         staff_id=1,
                         voice_id=1,
                     )
-                    bar_notes.append(note)
-                    raw_notes.append(note)
-                    tie_starts.append(has_start)
-                    tie_continues.append(has_stop)
-                    if note_lyr_map:
-                        for l_idx, l_txt in sorted(note_lyr_map.items()):
-                            if l_txt and _is_singing_lyric(l_txt):
-                                lyric_alignments.append(
-                                    {
-                                        "lyric_id": f"dolce-lyr-{len(lyric_alignments) + 1}",
-                                        "syllable": l_txt,
-                                        "start_beat": round(cursor, 4),
-                                        "end_beat": round(cursor + scaled_dur, 4),
-                                        "line": l_idx,
-                                        "confidence": 0.99,
-                                    }
-                                )
-                        primary_lyr = note_lyr_map.get(min(note_lyr_map), "")
-                        if primary_lyr:
-                            bar_note_lyrics.setdefault(bar_no, []).append((cursor - start_beat, primary_lyr))
-                        if any(_is_singing_lyric(v) for v in note_lyr_map.values()):
-                            bar_has_singing[bar_no] = True
-                cursor += scaled_dur
-
-            measures.append(
-                Measure(
-                    measure_number=bar_no,
-                    start_beat=start_beat,
-                    duration=actual_bar_dur,
-                    notes=tuple(bar_notes),
                 )
+            else:
+                note = MusicNote(
+                    pitch=midi,
+                    start_beat=cursor,
+                    duration=scaled_dur,
+                    velocity=80,
+                    voice=VOICE_RIGHT,
+                    part_id="P1",
+                    staff_id=1,
+                    voice_id=1,
+                )
+                bar_notes.append(note)
+                raw_notes.append(note)
+                tie_starts.append(has_start)
+                tie_continues.append(has_stop)
+                if note_lyr_map:
+                    for l_idx, l_txt in sorted(note_lyr_map.items()):
+                        if l_txt and _is_singing_lyric(l_txt):
+                            lyric_alignments.append(
+                                {
+                                    "lyric_id": f"dolce-lyr-{len(lyric_alignments) + 1}",
+                                    "syllable": l_txt,
+                                    "start_beat": round(cursor, 4),
+                                    "end_beat": round(cursor + scaled_dur, 4),
+                                    "line": l_idx,
+                                    "confidence": 0.99,
+                                }
+                            )
+                    primary_lyr = note_lyr_map.get(min(note_lyr_map), "")
+                    if primary_lyr:
+                        bar_note_lyrics.setdefault(bar_no, []).append((cursor - start_beat, primary_lyr))
+                    if any(_is_singing_lyric(v) for v in note_lyr_map.values()):
+                        bar_has_singing[bar_no] = True
+            cursor += scaled_dur
+
+        measures.append(
+            Measure(
+                measure_number=bar_no,
+                start_beat=start_beat,
+                duration=actual_bar_dur,
+                notes=tuple(bar_notes),
+            )
+        )
+
+        # Chords
+        valid_chords: list[tuple[float, str, int, str, int | None, int]] = []
+        for beat_off, sym in sub_chords:
+            try:
+                spec, bass_pc, inv = parse_chord_symbol(sym)
+            except ValueError:
+                continue
+            scaled_off = beat_off * scale_factor
+            off_clamped = max(0.0, min(max(0.0, actual_bar_dur - 0.25), scaled_off))
+            valid_chords.append((off_clamped, spec.symbol, spec.root_pc, spec.quality, bass_pc, inv))
+        valid_chords.sort(key=lambda item: item[0])
+        for c_idx, (beat_off, sym, root_pc, quality, bass_pc, inv) in enumerate(valid_chords):
+            local_start = 0.0 if c_idx == 0 else max(beat_off, valid_chords[c_idx - 1][0] + 0.25)
+            local_end = (
+                valid_chords[c_idx + 1][0]
+                if c_idx + 1 < len(valid_chords)
+                else actual_bar_dur
+            )
+            dur_c = max(0.25, local_end - local_start)
+            printed_chords.append(
+                (bar_no, start_beat + local_start, dur_c, sym, root_pc, quality, bass_pc, inv)
             )
 
-            # Chords
-            valid_chords: list[tuple[float, str, int, str, int | None, int]] = []
-            for beat_off, sym in sub_chords:
-                try:
-                    spec, bass_pc, inv = parse_chord_symbol(sym)
-                except ValueError:
-                    continue
-                scaled_off = beat_off * scale_factor
-                off_clamped = max(0.0, min(max(0.0, actual_bar_dur - 0.25), scaled_off))
-                valid_chords.append((off_clamped, spec.symbol, spec.root_pc, spec.quality, bass_pc, inv))
-            valid_chords.sort(key=lambda item: item[0])
-            for c_idx, (beat_off, sym, root_pc, quality, bass_pc, inv) in enumerate(valid_chords):
-                local_start = 0.0 if c_idx == 0 else max(beat_off, valid_chords[c_idx - 1][0] + 0.25)
-                local_end = (
-                    valid_chords[c_idx + 1][0]
-                    if c_idx + 1 < len(valid_chords)
-                    else actual_bar_dur
-                )
-                dur_c = max(0.25, local_end - local_start)
-                printed_chords.append(
-                    (bar_no, start_beat + local_start, dur_c, sym, root_pc, quality, bass_pc, inv)
-                )
+        for l_idx in sorted(sub_lyric_by_line):
+            lyr_text = "".join(sub_lyric_by_line[l_idx]).strip()
+            if lyr_text:
+                lyrics.append({"bar": bar_no, "text": lyr_text, "confidence": 0.99, "line": l_idx})
+        primary_lyr_text = (
+            "".join(sub_lyric_by_line.get(min(sub_lyric_by_line), [])).strip()
+            if sub_lyric_by_line
+            else ""
+        )
 
-            for l_idx in sorted(sub_lyric_by_line):
-                lyr_text = "".join(sub_lyric_by_line[l_idx]).strip()
-                if lyr_text:
-                    lyrics.append({"bar": bar_no, "text": lyr_text, "confidence": 0.99, "line": l_idx})
-            primary_lyr_text = (
-                "".join(sub_lyric_by_line.get(min(sub_lyric_by_line), [])).strip()
-                if sub_lyric_by_line
-                else ""
-            )
+        sec_name = xml_sec_name if sub_idx == 0 else ""
+        nav_marker = xml_nav_marker if sub_idx == sub_count - 1 else ""
+        if not nav_marker and primary_lyr_text and re.search(r"to\s+chorus", primary_lyr_text, re.I):
+            nav_marker = "To Chorus"
 
-            sec_name = xml_sec_name if sub_idx == 0 else ""
-            nav_marker = xml_nav_marker if sub_idx == len(sub_measures) - 1 else ""
-            if not nav_marker and primary_lyr_text and re.search(r"to\s+chorus", primary_lyr_text, re.I):
-                nav_marker = "To Chorus"
+        rep_start = xml_rep_start and sub_idx == 0
+        rep_end = xml_rep_end and sub_idx == sub_count - 1
+        volta: int | None = xml_volta if sub_idx == 0 else None
+        end_types_seen = xml_end_types if sub_idx == 0 else set()
 
-            rep_start = xml_rep_start and sub_idx == 0
-            rep_end = xml_rep_end and sub_idx == len(sub_measures) - 1
-            volta: int | None = xml_volta if sub_idx == 0 else None
-            end_types_seen = xml_end_types if sub_idx == 0 else set()
+        if "start" in end_types_seen and "stop" not in end_types_seen and "discontinue" not in end_types_seen:
+            active_ending = volta
+        elif "stop" in end_types_seen or "discontinue" in end_types_seen:
+            active_ending = None
+        elif volta is None and active_ending is not None:
+            volta = active_ending
 
-            if "start" in end_types_seen and "stop" not in end_types_seen and "discontinue" not in end_types_seen:
-                active_ending = volta
-            elif "stop" in end_types_seen or "discontinue" in end_types_seen:
-                active_ending = None
-            elif volta is None and active_ending is not None:
-                volta = active_ending
+        if not sec_name and primary_lyr_text and "间奏" in primary_lyr_text:
+            sec_name = "间奏"
+        elif not sec_name and volta == 2 and "start" in end_types_seen and not bar_has_singing.get(bar_no):
+            sec_name = "间奏"
 
-            if not sec_name and primary_lyr_text and "间奏" in primary_lyr_text:
-                sec_name = "间奏"
-            elif not sec_name and volta == 2 and "start" in end_types_seen and not bar_has_singing.get(bar_no):
-                sec_name = "间奏"
+        if sec_name:
+            section_hits.append((bar_no, sec_name))
+            structure_markers.append({"bar": bar_no, "kind": "section", "label": sec_name})
+        if nav_marker:
+            structure_markers.append({"bar": bar_no, "kind": "navigation", "label": nav_marker})
+        if rep_start:
+            structure_markers.append({"bar": bar_no, "kind": "repeat_start", "label": "||:"})
+        if rep_end:
+            structure_markers.append({"bar": bar_no, "kind": "repeat_end", "label": ":||"})
+        if volta is not None and ("start" in end_types_seen or not end_types_seen):
+            structure_markers.append({"bar": bar_no, "kind": "volta", "label": f"|{volta}."})
 
-            if sec_name:
-                section_hits.append((bar_no, sec_name))
-                structure_markers.append({"bar": bar_no, "kind": "section", "label": sec_name})
-            if nav_marker:
-                structure_markers.append({"bar": bar_no, "kind": "navigation", "label": nav_marker})
-            if rep_start:
-                structure_markers.append({"bar": bar_no, "kind": "repeat_start", "label": "||:"})
-            if rep_end:
-                structure_markers.append({"bar": bar_no, "kind": "repeat_end", "label": ":||"})
-            if volta is not None and ("start" in end_types_seen or not end_types_seen):
-                structure_markers.append({"bar": bar_no, "kind": "volta", "label": f"|{volta}."})
-
-            unroll_bars.append(
-                {
-                    "bar_number": bar_no,
-                    "section": sec_name or None,
-                    "repeat_start": rep_start,
-                    "repeat_end": rep_end,
-                    "volta": volta,
-                    "nav_marker": nav_marker or None,
-                }
-            )
-            start_beat += actual_bar_dur
+        unroll_bars.append(
+            {
+                "bar_number": bar_no,
+                "section": sec_name or None,
+                "repeat_start": rep_start,
+                "repeat_end": rep_end,
+                "volta": volta,
+                "nav_marker": nav_marker or None,
+            }
+        )
+        start_beat += actual_bar_dur
 
     if not raw_notes:
         raise DolceJianpuError("dolce MusicXML returned no playable notes")

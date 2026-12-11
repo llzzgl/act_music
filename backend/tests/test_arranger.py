@@ -152,3 +152,78 @@ def test_high_density_expands_the_pattern(pattern: str) -> None:
 
     assert len(dense) > len(full)
     assert_no_overlap(dense)
+
+
+def test_compound_68_arpeggio_splits_full_and_half_bar() -> None:
+    full_68 = Chord(symbol="C", root_pc=0, quality="maj", start_beat=0.0, duration=3.0)
+    notes = arrange_chord(full_68, config("arpeggio"), is_compound_68=True)
+    right = by_voice(notes, VOICE_RIGHT)
+
+    assert [note.start_beat for note in right] == pytest.approx([0.0, 0.5, 1.0, 1.5, 2.0, 2.5])
+    assert [note.pitch for note in right] == [60, 64, 67, 72, 67, 64]
+    assert right[0].velocity > right[1].velocity
+    assert right[3].velocity > right[4].velocity
+    assert_no_overlap(notes)
+
+    half_68 = Chord(symbol="G", root_pc=7, quality="maj", start_beat=1.5, duration=1.5)
+    half_notes = arrange_chord(half_68, config("arpeggio"), is_compound_68=True)
+    half_right = by_voice(half_notes, VOICE_RIGHT)
+    assert [note.start_beat for note in half_right] == pytest.approx([1.5, 2.0, 2.5])
+    assert half_right[0].velocity > half_right[1].velocity
+    assert_no_overlap(half_notes)
+
+
+def test_compound_68_bass_chord_and_block() -> None:
+    full_68 = Chord(symbol="C", root_pc=0, quality="maj", start_beat=0.0, duration=3.0)
+    bc_notes = arrange_chord(full_68, config("bass_chord"), is_compound_68=True)
+    bc_left = by_voice(bc_notes, VOICE_LEFT)
+    bc_right = by_voice(bc_notes, VOICE_RIGHT)
+
+    assert [note.start_beat for note in bc_left] == pytest.approx([0.0, 1.5])
+    assert sorted({note.start_beat for note in bc_right}) == pytest.approx([0.5, 1.0, 2.0, 2.5])
+    assert_no_overlap(bc_notes)
+
+    dense_block = arrange_chord(full_68, config("block"), density=2.5, is_compound_68=True)
+    assert sorted({note.start_beat for note in by_voice(dense_block, VOICE_RIGHT)}) == pytest.approx(
+        [0.0, 0.5, 1.0, 1.5, 2.0, 2.5]
+    )
+    assert_no_overlap(dense_block)
+
+
+def test_texture_compound_68_partial_bar_and_right_comp() -> None:
+    from backend.music.texture_arranger import _add_accompaniment, _add_right_comp
+
+    half_68 = Chord(symbol="F", root_pc=5, quality="maj", start_beat=1.5, duration=1.5)
+    left_notes: list[MusicNote] = []
+    _add_accompaniment(
+        left_notes,
+        half_68,
+        style="ballad_arpeggio",
+        hd=1.5,
+        tension=0.3,
+        phrase_index=0,
+        note_index=0,
+        bar_beats=3.0,
+        total_end_beat=12.0,
+        is_compound_68=True,
+    )
+    arpeggio_starts = sorted(n.start_beat for n in left_notes if n.pitch != 41)
+    assert arpeggio_starts == pytest.approx([1.5, 2.0, 2.5])
+
+    right_notes: list[MusicNote] = []
+    full_68 = Chord(symbol="C", root_pc=0, quality="maj", start_beat=0.0, duration=3.0)
+    _add_right_comp(
+        right_notes,
+        full_68,
+        style="ballad_arpeggio",
+        hd=1.5,
+        tension=0.3,
+        phrase_index=0,
+        bar_start=0.0,
+        bar_end=3.0,
+        bar_beats=3.0,
+        note_index=0,
+        is_compound_68=True,
+    )
+    assert [n.start_beat for n in right_notes] == pytest.approx([0.0, 0.5, 1.0, 1.5, 2.0, 2.5])
+
