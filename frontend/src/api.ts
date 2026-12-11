@@ -371,6 +371,15 @@ export async function listArrangements(songId: string): Promise<Arrangement[]> {
   return request<Arrangement[]>(`/songs/${songId}/arrangements`);
 }
 
+export async function deleteArrangement(
+  arrangementId: string,
+): Promise<{ deleted: boolean; id: string; removed_files?: string[] }> {
+  return request<{ deleted: boolean; id: string; removed_files?: string[] }>(
+    `/arrangements/${arrangementId}`,
+    { method: "DELETE" },
+  );
+}
+
 export function arrangementFileUrl(arrangementId: string, kind: "midi" | "audio"): string {
   return `/api/v1/arrangements/${arrangementId}/${kind}`;
 }

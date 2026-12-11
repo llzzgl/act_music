@@ -334,6 +334,23 @@ def list_arrangements(store: Store, song_id: str, *, limit: int = 50) -> list[di
     return items
 
 
+def delete_arrangement(store: Store, arrangement_id: str) -> dict[str, Any]:
+    """Delete an arrangement row and remove its unreferenced MIDI/WAV files from disk."""
+    deleted = store.delete_arrangement(arrangement_id)
+    if deleted is None:
+        raise ChordEditError("arrangement not found")
+    removed_files: list[str] = []
+    for asset in deleted.get("removed_assets", []):
+        path = Path(asset["path"])
+        try:
+            if path.is_file():
+                path.unlink()
+                removed_files.append(str(path))
+        except OSError:
+            pass
+    return {"deleted": True, "id": arrangement_id, "removed_files": removed_files}
+
+
 def render_arrangement(
     store: Store,
     song_id: str,

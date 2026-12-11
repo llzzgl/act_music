@@ -560,6 +560,14 @@ def get_arrangement_audio(arrangement_id: str, store: StoreDep) -> FileResponse:
     return _arrangement_file(store, arrangement_id, "wav")
 
 
+@router.delete("/arrangements/{arrangement_id}")
+def delete_arrangement(arrangement_id: str, store: StoreDep) -> dict[str, Any]:
+    try:
+        return chord_service.delete_arrangement(store, arrangement_id)
+    except chord_service.ChordEditError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
 @router.post("/songs/{song_id}/transition-plan", response_model=TransitionPlanOut)
 def create_transition_plan(
     song_id: str, payload: TransitionPlanRequest, store: StoreDep

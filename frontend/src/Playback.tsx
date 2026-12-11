@@ -36,6 +36,8 @@ type Props = {
   segments?: PlaybackSegment[];
   lyrics?: LyricLine[];
   onPositionChange?: (pos: { arrangementBar: number; beatInBar: number; playing: boolean }) => void;
+  onDeleteArrangement?: () => void;
+  deletingArrangement?: boolean;
 };
 
 const SECTION_TEXT: Record<string, string> = {
@@ -69,6 +71,43 @@ const BRIDGE_STATUS_LABEL = {
 
 const MICRO_FADE_SEC = 0.015; // 15ms anti-click fade only; zero 350ms content overlap
 
+const SALAMANDER_BASE_URL = `${import.meta.env.BASE_URL}piano-samples/salamander/`;
+const SALAMANDER_SAMPLE_MAP: Record<string, string> = {
+  A0: "A0.wav",
+  C1: "C1.wav",
+  "D#1": "Ds1.wav",
+  "F#1": "Fs1.wav",
+  A1: "A1.wav",
+  C2: "C2.wav",
+  "D#2": "Ds2.wav",
+  "F#2": "Fs2.wav",
+  A2: "A2.wav",
+  C3: "C3.wav",
+  "D#3": "Ds3.wav",
+  "F#3": "Fs3.wav",
+  A3: "A3.wav",
+  C4: "C4.wav",
+  "D#4": "Ds4.wav",
+  "F#4": "Fs4.wav",
+  A4: "A4.wav",
+  C5: "C5.wav",
+  "D#5": "Ds5.wav",
+  "F#5": "Fs5.wav",
+  A5: "A5.wav",
+  C6: "C6.wav",
+  "D#6": "Ds6.wav",
+  "F#6": "Fs6.wav",
+  A6: "A6.wav",
+  C7: "C7.wav",
+  "D#7": "Ds7.wav",
+  "F#7": "Fs7.wav",
+  A7: "A7.wav",
+  C8: "C8.wav",
+};
+
+type SynthPreset = "grand" | "warm" | "bright" | "epiano";
+type PedalEvent = { beat: number; down: boolean };
+
 export default function Playback({
   arrangement,
   barBeats,
@@ -79,6 +118,8 @@ export default function Playback({
   segments = [],
   lyrics = [],
   onPositionChange,
+  onDeleteArrangement,
+  deletingArrangement = false,
 }: Props) {
   const [midiTempoMap, setMidiTempoMap] = useState<{ beat: number; bpm: number }[]>([]);
   const baseTimeline = useMemo(() => {
@@ -107,7 +148,10 @@ export default function Playback({
   const [loaded, setLoaded] = useState(false);
   const [audioReady, setAudioReady] = useState(false);
   const [source, setSource] = useState<"wav" | "synth">(arrangement.wav_asset_id ? "wav" : "synth");
-  const [synthPreset, setSynthPreset] = useState<"warm" | "bright" | "epiano">("warm");
+  const [synthPreset, setSynthPreset] = useState<SynthPreset>("grand");
+  const [samplerReady, setSamplerReady] = useState(false);
+  const [samplerError, setSamplerError] = useState<string | null>(null);
+  const [ritActive, setRitActive] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [positionBeat, setPositionBeat] = useState(0);
 
@@ -135,17 +179,27 @@ export default function Playback({
   const vampLoopTimerRef = useRef<number | null>(null);
   const vampExitTimerRef = useRef<number | null>(null);
 
+  const bpmRef = useRef(bpm);
+  const ritTimerRef = useRef<number | null>(null);
+  const ritRestoreBpmRef = useRef<number | null>(null);
+
+  const timelineForBpm = useCallback(
+    (targetBpm: number) =>
+      scaleTimeline(baseTimeline, targetBpm / Math.max(1, arrangement.tempo || 100)),
+    [baseTimeline, arrangement.tempo],
+  );
+
   const secondsTimeline = useMemo(
-    () =>
-      source === "wav"
-        ? baseTimeline
-        : scaleTimeline(baseTimeline, bpm / Math.max(1, arrangement.tempo || 100)),
-    [source, baseTimeline, bpm, arrangement.tempo],
+    () => (source === "wav" ? baseTimeline : timelineForBpm(bpm)),
+    [source, baseTimeline, bpm, timelineForBpm],
   );
 
   const notesRef = useRef<TrackNoteEvent[]>([]);
+  const pedalEventsRef = useRef<PedalEvent[]>([]);
   const synthRef = useRef<Tone.PolySynth | null>(null);
   const bridgeSynthRef = useRef<Tone.PolySynth | null>(null);
+  const samplerRef = useRef<Tone.Sampler | null>(null);
+  const samplerReverbRef = useRef<Tone.Reverb | null>(null);
 
   // Web Audio API refs for glitch-free, zero-350ms-overlap WAV & bridge playback
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -232,10 +286,50 @@ export default function Playback({
     setVampActive(false);
   }, []);
 
-  const stopScheduler = useCallback(() => {
+  const stopRitardando = useCallback(() => {
+    if (ritTimerRef.current !== null) {
+      window.clearInterval(ritTimerRef.current);
+      ritTimerRef.current = null;
+    }
+    setRitActive(false);
+  }, []);
+
+  const ensureSampler = useCallback(() => {
+    if (samplerRef.current) return samplerRef.current;
+    const reverb = new Tone.Reverb({ decay: 1.4, wet: 0.14 }).toDestination();
+    samplerReverbRef.current = reverb;
+    const sampler = new Tone.Sampler({
+      urls: SALAMANDER_SAMPLE_MAP,
+      baseUrl: SALAMANDER_BASE_URL,
+      release: 1.25,
+      volume: -4,
+      onload: () => {
+        setSamplerReady(true);
+        setSamplerError(null);
+      },
+      onerror: (err) => {
+        setSamplerReady(false);
+        setSamplerError(err ? String(err) : "真钢采样加载失败，已回退至合成音色");
+      },
+    }).connect(reverb);
+    samplerRef.current = sampler;
+    return sampler;
+  }, []);
+
+  useEffect(() => {
+    ensureSampler();
+  }, [ensureSampler]);
+
+  const stopScheduler = useCallback((releaseSampler = true) => {
     if (frameRef.current !== null) {
       cancelAnimationFrame(frameRef.current);
       frameRef.current = null;
+    }
+    const transport = Tone.getTransport();
+    transport.stop();
+    transport.cancel();
+    if (releaseSampler && samplerRef.current) {
+      samplerRef.current.releaseAll();
     }
     const synth = synthRef.current;
     synthRef.current = null;
@@ -253,7 +347,11 @@ export default function Playback({
 
   // Reset on arrangement change
   useEffect(() => {
-    setBpm(arrangement.tempo || 100);
+    const initialBpm = arrangement.tempo || 100;
+    bpmRef.current = initialBpm;
+    ritRestoreBpmRef.current = null;
+    stopRitardando();
+    setBpm(initialBpm);
     setLoopEndBar(Math.max(1, totalBars));
     setLoopStartBar(1);
     setLoopEnabled(false);
@@ -265,7 +363,7 @@ export default function Playback({
     stopWebAudioNodes(0);
     stopScheduler();
     controller.reset();
-  }, [arrangement.id, arrangement.tempo, arrangement.wav_asset_id, totalBars, controller, stopScheduler, stopWebAudioNodes]);
+  }, [arrangement.id, arrangement.tempo, arrangement.wav_asset_id, totalBars, controller, stopRitardando, stopScheduler, stopWebAudioNodes]);
 
   // Load MIDI with full track/hand/role metadata and full TempoMap
   useEffect(() => {
@@ -283,6 +381,7 @@ export default function Playback({
         const midi = new Midi(buffer);
         const ppq = midi.header.ppq || 480;
         const events: TrackNoteEvent[] = [];
+        const pedals: PedalEvent[] = [];
         midi.tracks.forEach((track, trackIndex) => {
           const trackName = track.name || "";
           const isLeft =
@@ -304,9 +403,17 @@ export default function Playback({
               source: "midi",
             });
           });
+          const cc64 = track.controlChanges[64];
+          if (Array.isArray(cc64)) {
+            cc64.forEach((cc) => {
+              pedals.push({ beat: cc.ticks / ppq, down: cc.value >= 0.5 });
+            });
+          }
         });
         events.sort((a, b) => a.beat - b.beat);
+        pedals.sort((a, b) => a.beat - b.beat);
         notesRef.current = events;
+        pedalEventsRef.current = pedals;
 
         const tempos = midi.header.tempos
           .map((t) => ({ beat: t.ticks / ppq, bpm: t.bpm }))
@@ -314,7 +421,9 @@ export default function Playback({
         if (tempos.length > 0) {
           setMidiTempoMap(tempos);
           // Preserve exact float tempo rather than rounding
-          setBpm(Number(tempos[0].bpm.toFixed(2)));
+          const exactBpm = Number(tempos[0].bpm.toFixed(2));
+          bpmRef.current = exactBpm;
+          setBpm(exactBpm);
         }
         setLoaded(true);
       })
@@ -373,11 +482,14 @@ export default function Playback({
   const ocrLyricEnd = useCallback(
     (fromBeat: number): number | null => {
       if (lyrics.length === 0) return null;
+      const primaryLine = Math.min(...lyrics.map((item) => item.line ?? 0));
+      const primaryLyrics = lyrics.filter((item) => (item.line ?? 0) === primaryLine);
+      if (primaryLyrics.length === 0) return null;
       const spans = arrangement.score.melody_spans ?? [];
       const endBeats: { startBeat: number; endBeat: number }[] = [];
       let buffer = "";
-      let startBar = lyrics[0].bar;
-      for (const line of lyrics) {
+      let startBar = primaryLyrics[0].bar;
+      for (const line of primaryLyrics) {
         const parts = String(line.text).split(/(?<=[，,。.！!？?；;：:])/);
         for (const part of parts) {
           if (!part) continue;
@@ -434,10 +546,11 @@ export default function Playback({
       const elapsedSec = Math.max(0, ctx.currentTime - wavCtxStartRef.current);
       return secondsToBeat(baseTimeline, wavOffsetSecRef.current + elapsedSec);
     }
+    const activeTimeline = timelineForBpm(bpmRef.current);
     const seconds = Math.max(0, Tone.now() - audioStartRef.current);
-    const startSeconds = beatToSeconds(secondsTimeline, baseBeatRef.current);
-    return secondsToBeat(secondsTimeline, startSeconds + seconds);
-  }, [positionBeat, secondsTimeline, baseTimeline]);
+    const startSeconds = beatToSeconds(activeTimeline, baseBeatRef.current);
+    return secondsToBeat(activeTimeline, startSeconds + seconds);
+  }, [positionBeat, timelineForBpm, baseTimeline]);
 
   const startWavFromRef = useRef<(startBeat: number, onStarted?: () => void) => void>(() => {});
   const scheduleSynthFromRef = useRef<(startBeat: number, onStarted?: () => void) => void>(() => {});
@@ -624,22 +737,52 @@ export default function Playback({
     [barToBeat, baseTimeline, controller, launchCue, stopWebAudioNodes],
   );
 
+  const sustainedNoteEnd = useCallback((noteStartBeat: number, noteEndBeat: number): number => {
+    const pedals = pedalEventsRef.current;
+    if (pedals.length === 0) return noteEndBeat;
+    let pedalDown = false;
+    let releaseBeat = noteEndBeat;
+    for (const ev of pedals) {
+      if (ev.beat <= noteEndBeat + 1e-6) {
+        pedalDown = ev.down;
+      } else if (pedalDown && !ev.down) {
+        releaseBeat = Math.min(noteEndBeat + 4.0, ev.beat);
+        break;
+      }
+    }
+    if (pedalDown && releaseBeat === noteEndBeat) {
+      releaseBeat = Math.min(noteEndBeat + 2.5, noteStartBeat + 4.5);
+    }
+    return Math.max(noteEndBeat, releaseBeat);
+  }, []);
+
   const scheduleSynthFrom = useCallback(
-    (startBeat: number, onStarted?: () => void) => {
-      stopScheduler();
-      const presetOpts =
-        synthPreset === "bright"
-          ? { harmonicity: 1.0, modulationIndex: 2.2, oscillator: { type: "triangle" as const }, envelope: { attack: 0.002, decay: 0.75, sustain: 0.06, release: 0.9 } }
-          : synthPreset === "epiano"
-            ? { harmonicity: 3.0, modulationIndex: 1.2, oscillator: { type: "sine" as const }, envelope: { attack: 0.005, decay: 1.1, sustain: 0.14, release: 1.2 } }
-            : { harmonicity: 1.0, modulationIndex: 0.9, oscillator: { type: "sine" as const }, envelope: { attack: 0.004, decay: 1.0, sustain: 0.1, release: 1.15 } };
-      const synth = new Tone.PolySynth(Tone.FMSynth, {
-        ...presetOpts,
-        modulation: { type: "sine" },
-        modulationEnvelope: { attack: 0.003, decay: 0.24, sustain: 0.02, release: 0.45 },
-      }).toDestination();
-      synth.volume.value = -12;
-      synthRef.current = synth;
+    (startBeat: number, onStarted?: () => void, overrideBpm?: number, releaseExisting = true) => {
+      stopScheduler(releaseExisting);
+      const targetBpm = overrideBpm ?? bpmRef.current;
+      bpmRef.current = targetBpm;
+      const activeTimeline = timelineForBpm(targetBpm);
+
+      const useSampler = synthPreset === "grand" && samplerReady;
+      let activeInstrument: Tone.Sampler | Tone.PolySynth;
+      if (useSampler) {
+        activeInstrument = ensureSampler();
+      } else {
+        const presetOpts =
+          synthPreset === "bright"
+            ? { harmonicity: 1.0, modulationIndex: 2.2, oscillator: { type: "triangle" as const }, envelope: { attack: 0.002, decay: 0.75, sustain: 0.06, release: 0.9 } }
+            : synthPreset === "epiano"
+              ? { harmonicity: 3.0, modulationIndex: 1.2, oscillator: { type: "sine" as const }, envelope: { attack: 0.005, decay: 1.1, sustain: 0.14, release: 1.2 } }
+              : { harmonicity: 1.0, modulationIndex: 0.9, oscillator: { type: "sine" as const }, envelope: { attack: 0.004, decay: 1.0, sustain: 0.1, release: 1.15 } };
+        const synth = new Tone.PolySynth(Tone.FMSynth, {
+          ...presetOpts,
+          modulation: { type: "sine" },
+          modulationEnvelope: { attack: 0.003, decay: 0.24, sustain: 0.02, release: 0.45 },
+        }).toDestination();
+        synth.volume.value = -12;
+        synthRef.current = synth;
+        activeInstrument = synth;
+      }
 
       const loop = loopRef.current;
       const fromBeat = Math.max(0, startBeat);
@@ -649,20 +792,26 @@ export default function Playback({
         loop.enabled && fromBeat >= loopStartBeat - 1e-6 && fromBeat < loopEndBeat - 1e-6;
       const endBeat = insideLoop ? loopEndBeat : baseTimeline.total_beats;
 
-      const audioStart = Tone.now() + 0.06;
-      const fromSeconds = beatToSeconds(secondsTimeline, fromBeat);
+      const transport = Tone.getTransport();
+      const fromSeconds = beatToSeconds(activeTimeline, fromBeat);
       notesRef.current.forEach((note) => {
         if (note.beat < fromBeat - 1e-6 || note.beat >= endBeat - 1e-6) return;
-        const noteStart = beatToSeconds(secondsTimeline, note.beat);
-        const noteEnd = beatToSeconds(secondsTimeline, note.beat + note.beats);
-        const when = audioStart + noteStart - fromSeconds;
-        synth.triggerAttackRelease(
-          Tone.Frequency(note.midi, "midi").toFrequency(),
-          Math.max((noteEnd - noteStart) * 0.92, 0.06),
-          when,
-          Math.min(1, Math.max(0.05, note.velocity)),
-        );
+        const noteStart = beatToSeconds(activeTimeline, note.beat);
+        const effectiveEndBeat = useSampler
+          ? Math.min(endBeat + 2.0, sustainedNoteEnd(note.beat, note.beat + note.beats))
+          : note.beat + note.beats;
+        const noteEnd = beatToSeconds(activeTimeline, effectiveEndBeat);
+        const offsetSec = Math.max(0, noteStart - fromSeconds);
+        const durationSec = Math.max((noteEnd - noteStart) * (useSampler ? 0.96 : 0.92), 0.06);
+        const freq = Tone.Frequency(note.midi, "midi").toFrequency();
+        const vel = Math.min(1, Math.max(0.05, note.velocity));
+        transport.schedule((time) => {
+          activeInstrument.triggerAttackRelease(freq, durationSec, time, vel);
+        }, offsetSec);
       });
+
+      const audioStart = Tone.now() + 0.05;
+      transport.start(audioStart, 0);
 
       audioStartRef.current = audioStart;
       baseBeatRef.current = fromBeat;
@@ -672,9 +821,10 @@ export default function Playback({
       onStarted?.();
 
       const tick = () => {
+        const liveTimeline = timelineForBpm(bpmRef.current);
         const seconds = Math.max(0, Tone.now() - audioStartRef.current);
-        const startSeconds = beatToSeconds(secondsTimeline, baseBeatRef.current);
-        const beat = secondsToBeat(secondsTimeline, startSeconds + seconds);
+        const startSeconds = beatToSeconds(liveTimeline, baseBeatRef.current);
+        const beat = secondsToBeat(liveTimeline, startSeconds + seconds);
         setPositionBeat(Math.min(beat, endBeatRef.current));
         const queued = controller.peekCue();
         if (queued && beat >= queued.atBeat - 1e-6) {
@@ -689,6 +839,7 @@ export default function Playback({
           } else if (loopRef.current.enabled) {
             scheduleSynthFrom(barToBeat(loopRef.current.startBar));
           } else {
+            stopRitardando();
             stopScheduler();
             controller.completeSong();
             setPositionBeat(0);
@@ -699,7 +850,7 @@ export default function Playback({
       };
       frameRef.current = requestAnimationFrame(tick);
     },
-    [barToBeat, baseTimeline.total_beats, controller, launchCue, secondsTimeline, stopScheduler],
+    [barToBeat, baseTimeline.total_beats, controller, ensureSampler, launchCue, samplerReady, stopRitardando, stopScheduler, sustainedNoteEnd, synthPreset, timelineForBpm],
   );
 
   useEffect(() => {
@@ -1174,12 +1325,61 @@ export default function Playback({
     void requestSegue(segment);
   };
 
+  const applyTempo = useCallback(
+    (value: number) => {
+      if (sourceRef.current === "wav") return;
+      const next = Math.min(220, Math.max(30, Math.round(value * 10) / 10));
+      const beat = currentBeat();
+      bpmRef.current = next;
+      setBpm(next);
+      if (playingRef.current) {
+        scheduleSynthFrom(beat, undefined, next, false);
+      }
+    },
+    [currentBeat, scheduleSynthFrom],
+  );
+
   const changeTempo = (value: number) => {
-    if (source === "wav") return;
-    const next = Math.min(220, Math.max(30, Math.round(value)));
-    const beat = currentBeat();
-    setBpm(next);
-    if (playing) scheduleSynthFrom(beat);
+    stopRitardando();
+    ritRestoreBpmRef.current = null;
+    applyTempo(value);
+  };
+
+  const nudgeTempo = (factor: number) => {
+    stopRitardando();
+    ritRestoreBpmRef.current = null;
+    applyTempo(bpmRef.current * factor);
+  };
+
+  const resetTempo = () => {
+    stopRitardando();
+    ritRestoreBpmRef.current = null;
+    const baseBpm = midiTempoMap[0]?.bpm ?? arrangement.tempo ?? 100;
+    applyTempo(Number(baseBpm.toFixed(1)));
+  };
+
+  const toggleRitardando = () => {
+    if (sourceRef.current === "wav") return;
+    if (ritActive) {
+      stopRitardando();
+      if (ritRestoreBpmRef.current !== null) {
+        const restore = ritRestoreBpmRef.current;
+        ritRestoreBpmRef.current = null;
+        applyTempo(restore);
+      }
+      return;
+    }
+    const startBpm = bpmRef.current;
+    ritRestoreBpmRef.current = startBpm;
+    const floorBpm = Math.max(40, Math.round(startBpm * 0.72));
+    setRitActive(true);
+    ritTimerRef.current = window.setInterval(() => {
+      const next = Math.max(floorBpm, Math.round(bpmRef.current * 0.96 * 10) / 10);
+      applyTempo(next);
+      if (next <= floorBpm + 0.2) {
+        stopRitardando();
+      }
+    }, 240);
   };
 
   const switchSource = async (next: "wav" | "synth") => {
@@ -1187,6 +1387,7 @@ export default function Playback({
     const beat = currentBeat();
     const wasPlaying = playing;
     const preservedCue = controller.peekCue();
+    stopRitardando();
     if (source === "wav") {
       if (frameRef.current !== null) {
         cancelAnimationFrame(frameRef.current);
@@ -1215,10 +1416,15 @@ export default function Playback({
 
   useEffect(
     () => () => {
+      stopRitardando();
       stopScheduler();
       stopWebAudioNodes(0);
+      samplerRef.current?.dispose();
+      samplerRef.current = null;
+      samplerReverbRef.current?.dispose();
+      samplerReverbRef.current = null;
     },
-    [stopScheduler, stopWebAudioNodes],
+    [stopRitardando, stopScheduler, stopWebAudioNodes],
   );
 
   const barPosition = useMemo(
@@ -1243,12 +1449,17 @@ export default function Playback({
         <h2>播放与导出</h2>
         <span className="muted">
           {source === "wav"
-            ? "Web Audio 精确调度 WAV，零 350ms 重叠"
-            : "Tone.js MIDI 分轨合成，支持实时变速与精确接段"}
+            ? "Web Audio 精确调度 WAV（固定速度，高保真）"
+            : synthPreset === "grand" && samplerReady
+              ? "Salamander 真钢采样 + 踏板还原，支持实时变速与渐慢"
+              : "Tone.js 实时合成，支持实时变速与精确接段"}
         </span>
       </div>
       {loadError && (
         <div className="banner error">{loadError}</div>
+      )}
+      {source === "synth" && samplerError && (
+        <div className="banner error">{samplerError}</div>
       )}
       <div className="preview-source">
         <button
@@ -1256,26 +1467,29 @@ export default function Playback({
           disabled={!arrangement.wav_asset_id}
           onClick={() => void switchSource("wav")}
         >
-          WAV 原声（推荐）
+          WAV 原声（固定速度）
         </button>
         <button
           className={source === "synth" ? "active" : ""}
           onClick={() => void switchSource("synth")}
         >
-          MIDI 合成（可变速）
+          真钢采样（可实时变速）
         </button>
         {source === "synth" && (
           <label style={{ marginLeft: 8 }}>
-            合成音色
+            音色
             <select
               value={synthPreset}
               onChange={(event) => {
-                const next = event.target.value as "warm" | "bright" | "epiano";
+                const next = event.target.value as SynthPreset;
                 setSynthPreset(next);
               }}
             >
-              <option value="warm">温暖钢琴</option>
-              <option value="bright">明亮钢琴</option>
+              <option value="grand">
+                {samplerReady ? "Salamander 真钢采样（推荐）" : "Salamander 真钢采样（加载中…）"}
+              </option>
+              <option value="warm">温暖 FM 钢琴</option>
+              <option value="bright">明亮 FM 钢琴</option>
               <option value="epiano">柔和电钢</option>
             </select>
           </label>
@@ -1306,8 +1520,25 @@ export default function Playback({
             disabled={source === "wav"}
             onChange={(event) => changeTempo(Number(event.target.value))}
           />
-          <span className="bpm">{bpm} BPM</span>
+          <span className="bpm">{Math.round(bpm)} BPM</span>
         </label>
+        {source === "synth" && (
+          <div className="tempo-quick-controls" style={{ display: "inline-flex", gap: 4, alignItems: "center", flexWrap: "wrap" }}>
+            <button type="button" onClick={() => nudgeTempo(0.9)} title="放慢 10%">-10%</button>
+            <button type="button" onClick={() => nudgeTempo(0.95)} title="放慢 5%">-5%</button>
+            <button type="button" onClick={resetTempo} title="恢复乐谱原速">原速</button>
+            <button type="button" onClick={() => nudgeTempo(1.05)} title="加快 5%（如第二遍提速）">+5%</button>
+            <button type="button" onClick={() => nudgeTempo(1.1)} title="加快 10%">+10%</button>
+            <button
+              type="button"
+              className={ritActive ? "active" : ""}
+              onClick={toggleRitardando}
+              title="平滑渐慢（Ritardando），适合最后一句突出情感；再点恢复原速"
+            >
+              {ritActive ? "渐慢中（点此恢复）" : "尾句渐慢"}
+            </button>
+          </div>
+        )}
         <label className="checkbox">
           <input
             type="checkbox"
@@ -1487,6 +1718,19 @@ export default function Playback({
           <a className="download" href={`/api/v1/arrangements/${arrangement.id}/audio`}>
             下载 WAV
           </a>
+        )}
+        {onDeleteArrangement && (
+          <button
+            type="button"
+            className="link danger"
+            disabled={deletingArrangement}
+            onClick={() => {
+              stop(true);
+              onDeleteArrangement();
+            }}
+          >
+            {deletingArrangement ? "删除中…" : "删除此音频"}
+          </button>
         )}
         <span className="muted">
           伴奏 {arrangement.id} · {arrangement.status} · {arrangement.score.total_bars} 小节

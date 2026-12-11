@@ -72,7 +72,8 @@ _JIANPU_PROMPT = """你是一位精通简谱（数字简谱）和钢琴编曲的
    - `repeat_end`：小节右端有后反复记号 `:||` 时为 `true`。
    - `volta`：跳房子记号，如 `1`（表示 `|1.`）、`2`（表示 `|2.`），无则为 `null`。
    - `nav_marker`：跳转或记号文字，如 `"D.C. al Coda"`、`"To Chorus"`、`"Segno"`、`"Coda"` 等，无则为 `null`。
-   - `lyrics`：本小节下方的中文歌词文本（无则 `""`）。
+   - `lyrics`：本小节下方的中文歌词文本。若只有一段歌词，填字符串（无则 `""`）；若有**多段歌词竖排**（如第1段、第2段、第3段），请按从上到下的顺序输出字符串数组（如 `["平安夜，", "平安夜，", "平安夜，"]`）。
+   - 调号补充：`B♭调` / `1=B♭` 请统一输出为 `"Bb major"`，`E♭调` 输出为 `"Eb major"`。
 
 请只输出纯 JSON 对象，不要包含任何解释或 Markdown 代码块，格式如下：
 {
@@ -508,9 +509,21 @@ def build_score_from_gemini_payload(
                 (idx, start_beat + local_start, dur_c, sym, root_pc, quality, bass_pc, inv)
             )
 
-        lyr = str(bar_obj.get("lyrics") or "").strip()
-        if lyr:
-            lyrics.append({"bar": idx, "text": lyr, "confidence": 0.99, "line": 0})
+        raw_lyr = bar_obj.get("lyrics")
+        if isinstance(raw_lyr, list):
+            for l_idx, item in enumerate(raw_lyr):
+                txt = str(item or "").strip()
+                if txt:
+                    lyrics.append({"bar": idx, "text": txt, "confidence": 0.99, "line": l_idx})
+        else:
+            lyr = str(raw_lyr or "").strip()
+            if lyr:
+                lines = [part.strip() for part in lyr.splitlines() if part.strip()]
+                if len(lines) > 1:
+                    for l_idx, txt in enumerate(lines):
+                        lyrics.append({"bar": idx, "text": txt, "confidence": 0.99, "line": l_idx})
+                else:
+                    lyrics.append({"bar": idx, "text": lyr, "confidence": 0.99, "line": 0})
 
         sec_name = str(bar_obj.get("section") or "").strip("【】 ")
         if sec_name:
@@ -654,6 +667,7 @@ def build_score_from_gemini_payload(
                 }
             )
 
+    lyrics.sort(key=lambda item: (int(item.get("line", 0)), int(item["bar"])))
     playback_order = unroll_repeat_bars(raw_bars)
     digest = hashlib.sha1(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()[:10]
     score = SongScore(

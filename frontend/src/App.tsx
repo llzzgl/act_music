@@ -152,6 +152,16 @@ export default function App() {
     setSongSections(isJianpu);
     setScoreView(isJianpu ? "jianpu" : "staff");
   }, [isJianpu]);
+
+  useEffect(() => {
+    if (!isJianpu || !scoreDoc) return;
+    const rawLyrics =
+      (scoreDoc.metadata as { lyrics?: { line?: number }[] } | undefined)?.lyrics ?? [];
+    const verseCount = new Set(rawLyrics.map((item) => item.line ?? 0)).size;
+    if (verseCount >= 2) {
+      setBodyRepeats(Math.min(8, verseCount));
+    }
+  }, [isJianpu, scoreDoc]);
   const scoreRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -488,6 +498,23 @@ export default function App() {
     }
   };
 
+  const deleteArrangementById = async (arrangementId: string) => {
+    if (!song) return;
+    setChordBusy(true);
+    setError(null);
+    try {
+      await api.deleteArrangement(arrangementId);
+      setArrangement((prev) => (prev?.id === arrangementId ? null : prev));
+      setCompareA((prev) => (prev === arrangementId ? "" : prev));
+      setCompareB((prev) => (prev === arrangementId ? "" : prev));
+      await refreshArrangementHistory(song.id);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setChordBusy(false);
+    }
+  };
+
   const segmentPayload = (items: api.PlaybackSegment[]) =>
     items.map((item) => ({
       name: item.name,
@@ -636,8 +663,10 @@ export default function App() {
   const issues = run?.issues ?? song?.latest_recognition?.issues ?? [];
   const status = run?.status ?? song?.status ?? "uploaded";
   const lyricHints =
-    ((scoreDoc?.metadata as { lyrics?: { bar: number; text: string; confidence?: number }[] })
-      ?.lyrics ?? []);
+    ((scoreDoc?.metadata as {
+      lyrics?: { bar: number; text: string; confidence?: number; line?: number }[];
+    })?.lyrics ?? []);
+  const hasMultiVerse = new Set(lyricHints.map((item) => item.line ?? 0)).size > 1;
 
   return (
     <div className="app">
@@ -1321,6 +1350,16 @@ export default function App() {
                     下载 WAV
                   </a>
                 )}
+                {arrangement && (
+                  <button
+                    type="button"
+                    className="link danger"
+                    disabled={chordBusy}
+                    onClick={() => void deleteArrangementById(arrangement.id)}
+                  >
+                    删除此伴奏
+                  </button>
+                )}
               </div>
               <p className="hint">
                 点候选和弦即可替换并锁定；拆分会把当前窗口按拍位切成两个和弦窗口。
@@ -1384,8 +1423,13 @@ export default function App() {
                 </div>
                 <div className="lyrics-reference-list">
                   {lyricHints.map((item, index) => (
-                    <div className="lyric-hint" key={`${item.bar}-${index}`}>
-                      <span className="lyric-hint-bar">谱面第 {item.bar} 小节</span>
+                    <div className="lyric-hint" key={`${item.bar}-${item.line ?? 0}-${index}`}>
+                      <span className="lyric-hint-bar">
+                        {hasMultiVerse && (
+                          <span className="lyric-hint-verse">第 {(item.line ?? 0) + 1} 段</span>
+                        )}
+                        谱面第 {item.bar} 小节
+                      </span>
                       <span className="lyric-hint-text">{item.text}</span>
                       <button
                         className="link"
@@ -1571,6 +1615,8 @@ export default function App() {
             segments={arrangement.score.segments ?? segments}
             lyrics={lyricHints}
             onPositionChange={setPlaybackPos}
+            onDeleteArrangement={() => void deleteArrangementById(arrangement.id)}
+            deletingArrangement={chordBusy}
           />
         )}
         </>

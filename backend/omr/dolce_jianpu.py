@@ -187,13 +187,13 @@ def _is_singing_lyric(text: str) -> bool:
 
 
 def _split_merged_measure_events(
-    events: list[tuple[str, int, float, bool, bool, str]],
+    events: list[tuple[str, int, float, bool, bool, dict[int, str]]],
     bar_chords: list[tuple[float, str]],
     bar_beats: float,
     sub_count: int,
-) -> list[tuple[list[tuple[str, int, float, bool, bool, str]], list[tuple[float, str]]]]:
+) -> list[tuple[list[tuple[str, int, float, bool, bool, dict[int, str]]], list[tuple[float, str]]]]:
     """Split a merged multi-bar XML measure (missed barline) into ``sub_count`` bars."""
-    buckets: list[list[tuple[str, int, float, bool, bool, str]]] = [[] for _ in range(sub_count)]
+    buckets: list[list[tuple[str, int, float, bool, bool, dict[int, str]]]] = [[] for _ in range(sub_count)]
     sub_idx = 0
     sub_cursor = 0.0
     for kind, midi, dur, has_start, has_stop, lyr in events:
@@ -219,7 +219,7 @@ def _split_merged_measure_events(
                 )
                 rem_dur -= space
                 cur_stop = kind == "note"
-                cur_lyr = ""
+                cur_lyr = {}
             sub_idx += 1
             sub_cursor = 0.0
 
@@ -409,6 +409,7 @@ def build_score_from_dolce_musicxml(
     unroll_bars: list[dict[str, Any]] = []
     bar_note_lyrics: dict[int, list[tuple[float, str]]] = {}
     bar_has_singing: dict[int, bool] = {}
+    lyric_alignments: list[dict[str, Any]] = []
     active_ending: int | None = None
     warnings: list[str] = []
 
@@ -426,9 +427,8 @@ def build_score_from_dolce_musicxml(
 
         # Collect notes/rests and harmony offsets in measure order
         local_cursor = 0.0
-        events: list[tuple[str, int, float, bool, bool, str]] = []
+        events: list[tuple[str, int, float, bool, bool, dict[int, str]]] = []
         bar_chords: list[tuple[float, str]] = []
-        bar_lyric_parts: list[str] = []
 
         for child in m_el:
             tag = child.tag.split("}")[-1]
@@ -457,19 +457,24 @@ def build_score_from_dolce_musicxml(
                 tie_types = {t.attrib.get("type") for t in child.findall("tie")}
                 has_start = "start" in tie_types
                 has_stop = "stop" in tie_types
-                note_lyrics: list[str] = []
-                for lyr_el in child.findall("lyric"):
+                note_lyric_map: dict[int, str] = {}
+                for lyr_idx, lyr_el in enumerate(child.findall("lyric")):
                     t_txt = (lyr_el.findtext("text") or "").strip()
                     if t_txt:
-                        bar_lyric_parts.append(t_txt)
-                        note_lyrics.append(t_txt)
-                note_lyric_joined = "".join(note_lyrics).strip()
+                        num_attr = (lyr_el.attrib.get("number") or "").strip()
+                        if num_attr.isdigit():
+                            line_idx = max(0, int(num_attr) - 1)
+                        else:
+                            line_idx = lyr_idx
+                        note_lyric_map[line_idx] = (
+                            note_lyric_map.get(line_idx, "") + t_txt
+                        )
                 if is_rest:
-                    events.append(("rest", 0, dur_beats, False, False, note_lyric_joined))
+                    events.append(("rest", 0, dur_beats, False, False, note_lyric_map))
                 else:
                     pitch_el = child.find("pitch")
                     midi = _pitch_to_midi(pitch_el) if pitch_el is not None else 60
-                    events.append(("note", midi, dur_beats, has_start, has_stop, note_lyric_joined))
+                    events.append(("note", midi, dur_beats, has_start, has_stop, note_lyric_map))
                 local_cursor += dur_beats
 
         if not events:
@@ -548,10 +553,12 @@ def build_score_from_dolce_musicxml(
 
             cursor = start_beat
             bar_notes: list[MusicNote] = []
-            sub_lyric_parts: list[str] = []
-            for ev_idx, (kind, midi, dur, has_start, has_stop, note_lyr) in enumerate(sub_events):
-                if note_lyr:
-                    sub_lyric_parts.append(note_lyr)
+            sub_lyric_by_line: dict[int, list[str]] = {}
+            for ev_idx, (kind, midi, dur, has_start, has_stop, note_lyr_map) in enumerate(sub_events):
+                if note_lyr_map:
+                    for l_idx, l_txt in note_lyr_map.items():
+                        if l_txt:
+                            sub_lyric_by_line.setdefault(l_idx, []).append(l_txt)
                 scaled_dur = dur * scale_factor
                 if ev_idx == len(sub_events) - 1:
                     scaled_dur = max(0.05, start_beat + actual_bar_dur - cursor)
@@ -580,9 +587,23 @@ def build_score_from_dolce_musicxml(
                     raw_notes.append(note)
                     tie_starts.append(has_start)
                     tie_continues.append(has_stop)
-                    if note_lyr:
-                        bar_note_lyrics.setdefault(bar_no, []).append((cursor - start_beat, note_lyr))
-                        if _is_singing_lyric(note_lyr):
+                    if note_lyr_map:
+                        for l_idx, l_txt in sorted(note_lyr_map.items()):
+                            if l_txt and _is_singing_lyric(l_txt):
+                                lyric_alignments.append(
+                                    {
+                                        "lyric_id": f"dolce-lyr-{len(lyric_alignments) + 1}",
+                                        "syllable": l_txt,
+                                        "start_beat": round(cursor, 4),
+                                        "end_beat": round(cursor + scaled_dur, 4),
+                                        "line": l_idx,
+                                        "confidence": 0.99,
+                                    }
+                                )
+                        primary_lyr = note_lyr_map.get(min(note_lyr_map), "")
+                        if primary_lyr:
+                            bar_note_lyrics.setdefault(bar_no, []).append((cursor - start_beat, primary_lyr))
+                        if any(_is_singing_lyric(v) for v in note_lyr_map.values()):
                             bar_has_singing[bar_no] = True
                 cursor += scaled_dur
 
@@ -618,13 +639,19 @@ def build_score_from_dolce_musicxml(
                     (bar_no, start_beat + local_start, dur_c, sym, root_pc, quality, bass_pc, inv)
                 )
 
-            lyr_text = "".join(sub_lyric_parts).strip()
-            if lyr_text:
-                lyrics.append({"bar": bar_no, "text": lyr_text, "confidence": 0.99, "line": 0})
+            for l_idx in sorted(sub_lyric_by_line):
+                lyr_text = "".join(sub_lyric_by_line[l_idx]).strip()
+                if lyr_text:
+                    lyrics.append({"bar": bar_no, "text": lyr_text, "confidence": 0.99, "line": l_idx})
+            primary_lyr_text = (
+                "".join(sub_lyric_by_line.get(min(sub_lyric_by_line), [])).strip()
+                if sub_lyric_by_line
+                else ""
+            )
 
             sec_name = xml_sec_name if sub_idx == 0 else ""
             nav_marker = xml_nav_marker if sub_idx == len(sub_measures) - 1 else ""
-            if not nav_marker and lyr_text and re.search(r"to\s+chorus", lyr_text, re.I):
+            if not nav_marker and primary_lyr_text and re.search(r"to\s+chorus", primary_lyr_text, re.I):
                 nav_marker = "To Chorus"
 
             rep_start = xml_rep_start and sub_idx == 0
@@ -639,7 +666,7 @@ def build_score_from_dolce_musicxml(
             elif volta is None and active_ending is not None:
                 volta = active_ending
 
-            if not sec_name and lyr_text and "间奏" in lyr_text:
+            if not sec_name and primary_lyr_text and "间奏" in primary_lyr_text:
                 sec_name = "间奏"
             elif not sec_name and volta == 2 and "start" in end_types_seen and not bar_has_singing.get(bar_no):
                 sec_name = "间奏"
@@ -793,6 +820,7 @@ def build_score_from_dolce_musicxml(
                 }
             )
 
+    lyrics.sort(key=lambda item: (int(item.get("line", 0)), int(item["bar"])))
     playback_order = unroll_repeat_bars(unroll_bars)
     digest = hashlib.sha1(xml_file.read_bytes()).hexdigest()[:10]
     score = SongScore(
@@ -818,6 +846,7 @@ def build_score_from_dolce_musicxml(
             "chord_grid": chord_grid,
             "printed_chord_count": sum(1 for ev in chord_events if ev.source is ChordSource.PRINTED),
             "lyrics": lyrics,
+            **({"lyric_alignments": lyric_alignments} if lyric_alignments else {}),
             "structure_markers": structure_markers,
             "playback_order": playback_order,
             **({"dolce_svg": dolce_svg} if dolce_svg else {}),

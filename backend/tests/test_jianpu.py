@@ -410,3 +410,59 @@ def test_merge_tied_notes_supports_intra_bar_arc_ties() -> None:
     assert merged[0].duration == pytest.approx(2.5)
 
 
+def test_header_parser_reads_bb_key_and_6_8_time_signature() -> None:
+    header = _parse_header_text("183 平安夜\nB♭调 6/8")
+    assert header.key == "Bb major"
+    assert str(header.time_signature) == "6/8"
+
+
+class _MultiVerseLyricReader:
+    def read_line_boxes(self, image: np.ndarray):
+        del image
+        return [
+            ("平安夜，", 0.98, (40.0, 4.0, 180.0, 22.0)),
+            ("圣善夜，", 0.97, (320.0, 4.0, 460.0, 22.0)),
+            ("平安夜，", 0.96, (40.0, 34.0, 180.0, 52.0)),
+            ("牧羊人，", 0.95, (320.0, 34.0, 460.0, 52.0)),
+            ("平安夜，", 0.94, (40.0, 64.0, 180.0, 82.0)),
+            ("神子爱，", 0.93, (320.0, 64.0, 460.0, 82.0)),
+        ]
+
+
+def test_extract_lyrics_and_alignments_clusters_vertical_verses() -> None:
+    from backend.omr.jianpu_recognition import extract_lyrics_and_alignments
+
+    system = _System(
+        barlines=[_bar(100), _bar(300), _bar(500)],
+        digits=[_digit(110, "5"), _digit(330, "1")],
+        dots=[],
+        lines=[],
+        cy=100,
+        bar_height=50,
+        width=600,
+    )
+    layout = JianpuLayout(image=np.zeros((280, 600, 3), dtype=np.uint8), systems=[system])
+    lyrics, alignments = extract_lyrics_and_alignments(
+        layout,
+        reader=_MultiVerseLyricReader(),  # type: ignore[arg-type]
+        system_note_positions=[
+            [
+                (110.0, 0.0, 1.0, "n1_0"),
+                (330.0, 3.0, 4.0, "n2_0"),
+            ]
+        ],
+    )
+    assert lyrics == [
+        {"bar": 1, "text": "平安夜，", "confidence": 0.98, "line": 0},
+        {"bar": 2, "text": "圣善夜，", "confidence": 0.97, "line": 0},
+        {"bar": 1, "text": "平安夜，", "confidence": 0.96, "line": 1},
+        {"bar": 2, "text": "牧羊人，", "confidence": 0.95, "line": 1},
+        {"bar": 1, "text": "平安夜，", "confidence": 0.94, "line": 2},
+        {"bar": 2, "text": "神子爱，", "confidence": 0.93, "line": 2},
+    ]
+    assert len(alignments) == 18
+    assert [a["syllable"] for a in alignments if a["line"] == 0] == ["平", "安", "夜，", "圣", "善", "夜，"]
+    assert sorted({a["line"] for a in alignments}) == [0, 1, 2]
+
+
+

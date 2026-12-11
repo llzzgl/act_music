@@ -99,6 +99,8 @@ def _parse_lyric_alignments(score: SongScore) -> tuple[LyricAlignment, ...]:
     for idx, entry in enumerate(raw):
         if not isinstance(entry, dict):
             continue
+        if int(entry.get("line", 0)) != 0:
+            continue
         try:
             items.append(
                 LyricAlignment(

@@ -405,3 +405,49 @@ def test_build_score_merges_intra_bar_short_arc_tie() -> None:
     assert notes[1].duration == pytest.approx(2.5)
     assert res.song_score.metadata["tied_notes"] == 1
 
+
+def test_build_score_from_gemini_payload_multiverse_6_8_and_bb_key() -> None:
+    payload = {
+        "title": "平安夜",
+        "key": "Bb major",
+        "time_signature": "6/8",
+        "tempo": 72,
+        "bars": [
+            {
+                "bar_number": 1,
+                "chords": [{"symbol": "Bb", "beat_offset": 0.0}],
+                "lyrics": ["平安夜，", "平安夜，", "平安夜，"],
+                "notes": [
+                    {"degree": 5, "octave": 0, "duration": 0.75, "tied_to_next": False},
+                    {"degree": 6, "octave": 0, "duration": 0.25, "tied_to_next": False},
+                    {"degree": 5, "octave": 0, "duration": 0.5, "tied_to_next": False},
+                    {"degree": 3, "octave": 0, "duration": 1.5, "tied_to_next": False},
+                ],
+            },
+            {
+                "bar_number": 2,
+                "chords": [{"symbol": "Eb", "beat_offset": 0.0}],
+                "lyrics": ["万暗中，", "牧羊人，", "神子爱，"],
+                "notes": [
+                    {"degree": 2, "octave": 1, "duration": 1.0, "tied_to_next": False},
+                    {"degree": 2, "octave": 1, "duration": 0.5, "tied_to_next": False},
+                    {"degree": 7, "octave": 0, "duration": 1.5, "tied_to_next": False},
+                ],
+            },
+        ],
+    }
+
+    res = build_score_from_gemini_payload(payload)
+    sc = res.song_score
+    assert sc.key == "Bb major"
+    assert str(sc.time_signature) == "6/8"
+    assert sc.metadata["lyrics"] == [
+        {"bar": 1, "text": "平安夜，", "confidence": 0.99, "line": 0},
+        {"bar": 2, "text": "万暗中，", "confidence": 0.99, "line": 0},
+        {"bar": 1, "text": "平安夜，", "confidence": 0.99, "line": 1},
+        {"bar": 2, "text": "牧羊人，", "confidence": 0.99, "line": 1},
+        {"bar": 1, "text": "平安夜，", "confidence": 0.99, "line": 2},
+        {"bar": 2, "text": "神子爱，", "confidence": 0.99, "line": 2},
+    ]
+
+

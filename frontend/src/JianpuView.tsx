@@ -94,7 +94,19 @@ function durationDecoration(duration: number): {
   return { dashes, dotted, underlines };
 }
 
-type Lyric = { bar: number; text: string; confidence?: number };
+type Lyric = { bar: number; text: string; confidence?: number; line?: number };
+type LyricAlignment = { syllable: string; start_beat: number; end_beat: number; line?: number };
+
+function tokenizeLyricSyllables(text: string): string[] {
+  const tokens: string[] = [];
+  const re =
+    /[\u3400-\u9fff][，,。.！!？?；;：:、（）()“”‘’]*|[A-Za-z0-9']+[，,。.！!？?；;：:]?/g;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(text)) !== null) {
+    tokens.push(match[0]);
+  }
+  return tokens;
+}
 type ChordGridItem = { bar: number; symbol: string; beat_offset?: number };
 type StructureMeta = {
   repeat_starts?: number[];
@@ -145,6 +157,7 @@ export function JianpuView({
     engine?: string;
     dolce_svg?: string;
     lyrics?: Lyric[];
+    lyric_alignments?: LyricAlignment[];
     chord_grid?: ChordGridItem[];
     structure?: StructureMeta;
   };
@@ -210,10 +223,16 @@ export function JianpuView({
 
   const lyrics = metadata.lyrics ?? [];
   const lyricsByBar = useMemo(() => {
-    const grouped = new Map<number, string[]>();
+    const grouped = new Map<number, { line: number; text: string }[]>();
     for (const item of lyrics) {
       if (!CJK.test(item.text)) continue;
-      grouped.set(item.bar, [...(grouped.get(item.bar) ?? []), item.text]);
+      const lineNo = item.line ?? 0;
+      const list = grouped.get(item.bar) ?? [];
+      list.push({ line: lineNo, text: item.text });
+      grouped.set(item.bar, list);
+    }
+    for (const list of grouped.values()) {
+      list.sort((a, b) => a.line - b.line);
     }
     return grouped;
   }, [lyrics]);
@@ -564,6 +583,58 @@ export function JianpuView({
             const barChords = chordsByBar.get(barNo) ?? [];
             const sectionLabel = sectionByBar.get(barNo);
             const endings = endingsByBar.get(barNo);
+            const barLyricLines = lyricsByBar.get(barNo) ?? [];
+            const noteLyricGrid = new Map<number, Map<number, string>>();
+            if (indexedNotes.length > 0 && barLyricLines.length > 0) {
+              const barEnd = measure.start_beat + measure.duration;
+              const allAlignments = metadata.lyric_alignments ?? [];
+              for (const entry of barLyricLines) {
+                const lineAligns = allAlignments.filter(
+                  (a) =>
+                    (a.line ?? 0) === entry.line &&
+                    a.start_beat >= measure.start_beat - 1e-4 &&
+                    a.start_beat < barEnd - 1e-4,
+                );
+                if (lineAligns.length > 0) {
+                  for (const align of lineAligns) {
+                    let bestIdx = indexedNotes[0].index;
+                    let bestDist = Infinity;
+                    for (const { note, index } of indexedNotes) {
+                      const dist = Math.abs(note.start_beat - align.start_beat);
+                      if (dist < bestDist) {
+                        bestDist = dist;
+                        bestIdx = index;
+                      }
+                    }
+                    const byLine = noteLyricGrid.get(bestIdx) ?? new Map<number, string>();
+                    byLine.set(entry.line, (byLine.get(entry.line) ?? "") + align.syllable);
+                    noteLyricGrid.set(bestIdx, byLine);
+                  }
+                } else {
+                  const tokens = tokenizeLyricSyllables(entry.text);
+                  if (tokens.length <= indexedNotes.length) {
+                    for (let i = 0; i < tokens.length; i += 1) {
+                      const noteIdx = indexedNotes[i].index;
+                      const byLine = noteLyricGrid.get(noteIdx) ?? new Map<number, string>();
+                      byLine.set(entry.line, tokens[i]);
+                      noteLyricGrid.set(noteIdx, byLine);
+                    }
+                  } else {
+                    for (let i = 0; i < indexedNotes.length; i += 1) {
+                      const startTok = Math.floor((i * tokens.length) / indexedNotes.length);
+                      const endTok = Math.floor(((i + 1) * tokens.length) / indexedNotes.length);
+                      const sliceText = tokens.slice(startTok, endTok).join("");
+                      if (sliceText) {
+                        const noteIdx = indexedNotes[i].index;
+                        const byLine = noteLyricGrid.get(noteIdx) ?? new Map<number, string>();
+                        byLine.set(entry.line, sliceText);
+                        noteLyricGrid.set(noteIdx, byLine);
+                      }
+                    }
+                  }
+                }
+              }
+            }
             return (
               <div
                 key={barNo}
@@ -615,32 +686,48 @@ export function JianpuView({
                         .filter(Boolean)
                         .join(" ");
                       return (
-                        <button
-                          type="button"
-                          className={className}
+                        <div
+                          className="jianpu-note-col"
                           key={`${index}-${note.start_beat}-${note.pitch}`}
-                          onClick={() => onSelectNote?.(isSelected ? null : index)}
-                          title={`#${index + 1} · ${label.accidental}${label.degree} (MIDI ${note.pitch}) · ${note.duration.toFixed(2)} 拍 · 点击修改`}
                         >
-                          <span className="jianpu-dots">
-                            {label.octave > 0 ? "•".repeat(label.octave) : "\u00a0"}
-                          </span>
-                          <span className="jianpu-body">
-                            <span className="jianpu-digit">
-                              {label.accidental}
-                              {label.degree}
-                              {decoration.dotted && <span className="jianpu-dot">.</span>}
+                          <button
+                            type="button"
+                            className={className}
+                            onClick={() => onSelectNote?.(isSelected ? null : index)}
+                            title={`#${index + 1} · ${label.accidental}${label.degree} (MIDI ${note.pitch}) · ${note.duration.toFixed(2)} 拍 · 点击修改`}
+                          >
+                            <span className="jianpu-dots">
+                              {label.octave > 0 ? "•".repeat(label.octave) : "\u00a0"}
                             </span>
-                            <span className="jianpu-dashes">
-                              {Array.from({ length: decoration.dashes }, (_, dash) => (
-                                <span key={dash}>-</span>
+                            <span className="jianpu-body">
+                              <span className="jianpu-digit">
+                                {label.accidental}
+                                {label.degree}
+                                {decoration.dotted && <span className="jianpu-dot">.</span>}
+                              </span>
+                              <span className="jianpu-dashes">
+                                {Array.from({ length: decoration.dashes }, (_, dash) => (
+                                  <span key={dash}>-</span>
+                                ))}
+                              </span>
+                            </span>
+                            <span className="jianpu-lowdots">
+                              {label.octave < 0 ? "•".repeat(-label.octave) : "\u00a0"}
+                            </span>
+                          </button>
+                          {barLyricLines.length > 0 && (
+                            <div className="jianpu-note-lyrics">
+                              {barLyricLines.map((lineEntry) => (
+                                <span
+                                  key={lineEntry.line}
+                                  className="jianpu-note-lyric-cell"
+                                >
+                                  {noteLyricGrid.get(index)?.get(lineEntry.line) || "\u00a0"}
+                                </span>
                               ))}
-                            </span>
-                          </span>
-                          <span className="jianpu-lowdots">
-                            {label.octave < 0 ? "•".repeat(-label.octave) : "\u00a0"}
-                          </span>
-                        </button>
+                            </div>
+                          )}
+                        </div>
                       );
                     })}
                     {indexedNotes.length === 0 && <span className="jianpu-rest">0</span>}
@@ -650,8 +737,14 @@ export function JianpuView({
                       </span>
                     )}
                   </div>
-                  {lyricsByBar.has(barNo) && (
-                    <div className="jianpu-lyric">{lyricsByBar.get(barNo)?.join(" ")}</div>
+                  {indexedNotes.length === 0 && barLyricLines.length > 0 && (
+                    <div className="jianpu-lyric">
+                      {barLyricLines.map((entry, idx) => (
+                        <div key={`${entry.line}-${idx}`} className="jianpu-lyric-line">
+                          {entry.text}
+                        </div>
+                      ))}
+                    </div>
                   )}
                 </div>
                 <span className="jianpu-barline">|</span>

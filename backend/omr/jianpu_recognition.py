@@ -1717,6 +1717,8 @@ class JianpuHeader:
 def _parse_header_text(text: str, *, fallback_title: str = "") -> JianpuHeader:
     header = JianpuHeader(title=fallback_title)
     key_match = re.search(r"1\s*[=＝]\s*([A-Ga-g])\s*([#♯b♭]?)", text)
+    if not key_match:
+        key_match = re.search(r"([A-Ga-g])\s*([#♯b♭]?)\s*调", text)
     if key_match:
         letter, accidental = key_match.groups()
         accidental = {"♯": "#", "♭": "b"}.get(accidental, accidental)
@@ -1903,7 +1905,7 @@ def extract_lyrics_and_alignments(
     height, _width = image.shape[:2]
     lyrics: list[dict[str, object]] = []
     alignments: list[dict[str, object]] = []
-    seen: set[tuple[int, str]] = set()
+    seen: set[tuple[int, int, str]] = set()
     bar_offset = 0
     systems = sorted(layout.systems, key=lambda item: item.cy)
     for index, system in enumerate(systems):
@@ -1928,13 +1930,14 @@ def extract_lyrics_and_alignments(
             if index < len(system_note_positions)
             else ()
         )
+        valid_boxes: list[tuple[float, int, str, float, float, float]] = []
         for text, score, box in lines:
             cleaned = " ".join(str(text).strip().split())
             if not cleaned or not _CJK_RE.search(cleaned):
                 continue
             if float(score) < 0.35:
                 continue
-            lx0, _ly0, lx1, _ly1 = float(box[0]), float(box[1]), float(box[2]), float(box[3])
+            lx0, ly0, lx1, ly1 = float(box[0]), float(box[1]), float(box[2]), float(box[3])
             center = (lx0 + lx1) / 2.0
             bar = None
             for span in spans:
@@ -1943,38 +1946,52 @@ def extract_lyrics_and_alignments(
                     break
             if bar is None:
                 continue
-            key = (bar, cleaned)
-            if key in seen:
-                continue
-            seen.add(key)
-            lyrics.append(
-                {
-                    "bar": bar,
-                    "text": cleaned,
-                    "confidence": round(float(score), 3),
-                    "line": index,
-                }
-            )
-            if sys_notes:
-                syllables = _LYRIC_TOKEN_RE.findall(cleaned)
-                if syllables:
-                    box_w = max(1.0, lx1 - lx0)
-                    for s_idx, syl in enumerate(syllables):
-                        char_cx = lx0 + (s_idx + 0.5) * box_w / len(syllables)
-                        nearest_cx, n_start, n_end, n_id = min(
-                            sys_notes, key=lambda item: abs(item[0] - char_cx)
-                        )
-                        if abs(nearest_cx - char_cx) <= max(40.0, system.bar_height * 2.5):
-                            alignments.append(
-                                {
-                                    "lyric_id": f"lyr-{index}-{len(alignments) + 1}",
-                                    "syllable": syl,
-                                    "start_beat": round(n_start, 4),
-                                    "end_beat": round(n_end, 4),
-                                    "note_ids": [n_id],
-                                    "confidence": round(float(score), 3),
-                                }
+            y_center = (ly0 + ly1) / 2.0
+            valid_boxes.append((y_center, bar, cleaned, float(score), lx0, lx1))
+
+        row_tol = max(8.0, 0.35 * system.bar_height)
+        verse_rows: list[list[tuple[float, int, str, float, float, float]]] = []
+        for item in sorted(valid_boxes, key=lambda it: (it[0], it[1], it[4])):
+            if not verse_rows or abs(item[0] - verse_rows[-1][0][0]) > row_tol:
+                verse_rows.append([item])
+            else:
+                verse_rows[-1].append(item)
+
+        for verse_idx, row_items in enumerate(verse_rows):
+            for _y_c, bar, cleaned, score, lx0, lx1 in row_items:
+                key = (bar, verse_idx, cleaned)
+                if key in seen:
+                    continue
+                seen.add(key)
+                lyrics.append(
+                    {
+                        "bar": bar,
+                        "text": cleaned,
+                        "confidence": round(score, 3),
+                        "line": verse_idx,
+                    }
+                )
+                if sys_notes:
+                    syllables = _LYRIC_TOKEN_RE.findall(cleaned)
+                    if syllables:
+                        box_w = max(1.0, lx1 - lx0)
+                        for s_idx, syl in enumerate(syllables):
+                            char_cx = lx0 + (s_idx + 0.5) * box_w / len(syllables)
+                            nearest_cx, n_start, n_end, n_id = min(
+                                sys_notes, key=lambda item: abs(item[0] - char_cx)
                             )
+                            if abs(nearest_cx - char_cx) <= max(40.0, system.bar_height * 2.5):
+                                alignments.append(
+                                    {
+                                        "lyric_id": f"lyr-{index}-{len(alignments) + 1}",
+                                        "syllable": syl,
+                                        "start_beat": round(n_start, 4),
+                                        "end_beat": round(n_end, 4),
+                                        "note_ids": [n_id],
+                                        "line": verse_idx,
+                                        "confidence": round(score, 3),
+                                    }
+                                )
         bar_offset += len(spans)
     lyrics.sort(key=lambda item: (int(item["line"]), int(item["bar"]), str(item["text"])))
     alignments.sort(key=lambda item: (float(item["start_beat"]), float(item["end_beat"])))

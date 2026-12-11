@@ -205,3 +205,55 @@ def test_split_merged_measure_and_recover_underlined_low_octave(tmp_path: Path) 
     # Legitimate C5 -> B4 -> A4 in bar 3 stays B4 (71)
     assert sc.measures[2].notes[2].pitch == 71
 
+
+def test_build_score_from_dolce_musicxml_multiverse_lyrics_and_6_8(tmp_path: Path) -> None:
+    xml_path = tmp_path / "silent_night.musicxml"
+    xml_path.write_text(
+        """<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="3.1">
+  <work><work-title>平安夜</work-title></work>
+  <part-list><score-part id="P1"><part-name>Melody</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes>
+        <divisions>48</divisions>
+        <key><fifths>-2</fifths></key>
+        <time><beats>6</beats><beat-type>8</beat-type></time>
+      </attributes>
+      <harmony><root><root-step>B</root-step><root-alter>-1</root-alter></root><kind text="">major</kind></harmony>
+      <note>
+        <pitch><step>F</step><octave>4</octave></pitch><duration>36</duration><type>eighth</type><dot/>
+        <lyric number="1"><text>平</text></lyric>
+        <lyric number="2"><text>平</text></lyric>
+        <lyric number="3"><text>平</text></lyric>
+      </note>
+      <note>
+        <pitch><step>G</step><octave>4</octave></pitch><duration>12</duration><type>16th</type>
+        <lyric number="1"><text>安</text></lyric>
+        <lyric number="2"><text>安</text></lyric>
+        <lyric number="3"><text>安</text></lyric>
+      </note>
+      <note>
+        <pitch><step>F</step><octave>4</octave></pitch><duration>24</duration><type>eighth</type>
+        <lyric number="1"><text>夜，</text></lyric>
+        <lyric number="2"><text>夜，</text></lyric>
+        <lyric number="3"><text>夜，</text></lyric>
+      </note>
+      <note><pitch><step>D</step><octave>4</octave></pitch><duration>72</duration><type>quarter</type><dot/></note>
+    </measure>
+  </part>
+</score-partwise>
+""",
+        encoding="utf-8",
+    )
+    res = build_score_from_dolce_musicxml(xml_path)
+    sc = res.song_score
+    assert sc.key == "Bb major"
+    assert str(sc.time_signature) == "6/8"
+    assert sc.metadata["lyrics"] == [
+        {"bar": 1, "text": "平安夜，", "confidence": 0.99, "line": 0},
+        {"bar": 1, "text": "平安夜，", "confidence": 0.99, "line": 1},
+        {"bar": 1, "text": "平安夜，", "confidence": 0.99, "line": 2},
+    ]
+
+

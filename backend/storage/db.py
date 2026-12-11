@@ -535,6 +535,28 @@ class Store:
             self.conn.commit()
         return self.get_arrangement(arrangement_id)
 
+    def delete_arrangement(self, arrangement_id: str) -> dict[str, Any] | None:
+        row = self.get_arrangement(arrangement_id)
+        if row is None:
+            return None
+        asset_ids = [
+            aid for aid in (row.get("midi_asset_id"), row.get("wav_asset_id")) if aid
+        ]
+        self.conn.execute("DELETE FROM arrangements WHERE id = ?", (arrangement_id,))
+        removed_assets: list[dict[str, Any]] = []
+        for aid in asset_ids:
+            ref = self.conn.execute(
+                "SELECT 1 FROM arrangements WHERE midi_asset_id = ? OR wav_asset_id = ? LIMIT 1",
+                (aid, aid),
+            ).fetchone()
+            if ref is None:
+                asset = self.get_asset(aid)
+                if asset is not None:
+                    removed_assets.append(asset)
+                    self.conn.execute("DELETE FROM assets WHERE id = ?", (aid,))
+        self.conn.commit()
+        return {**row, "removed_assets": removed_assets}
+
     # -- jobs ----------------------------------------------------------
     def create_job(self, song_id: str, kind: str, payload: dict[str, Any] | None = None) -> dict:
         job_id = _new_id("job")

@@ -763,8 +763,29 @@ body {
   flex: 1;
   flex-wrap: wrap;
   align-items: flex-start;
-  gap: 8px;
+  gap: 10px;
   min-height: 42px;
+}
+.jianpu-note-col {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+}
+.jianpu-note-lyrics {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  margin-top: 3px;
+  width: 100%;
+}
+.jianpu-note-lyric-cell {
+  font-size: 13px;
+  line-height: 1.35;
+  color: #5b5243;
+  text-align: center;
+  white-space: nowrap;
+  min-height: 18px;
 }
 .jianpu-event {
   display: inline-flex;
@@ -821,10 +842,25 @@ body {
 }
 .jianpu-lyric {
   flex-basis: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   font-size: 12px;
   color: #6b6252;
   padding: 2px 0 0 32px;
   letter-spacing: 0.5px;
+}
+.jianpu-lyric-line {
+  line-height: 1.35;
+}
+.lyric-hint-verse {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: #f3ead8;
+  color: #7c5c28;
+  font-size: 11px;
 }
 
 .lyrics-reference {
