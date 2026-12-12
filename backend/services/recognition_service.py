@@ -45,6 +45,7 @@ def start_recognition(
     *,
     asset_id: str | None = None,
     kind: str = "staff",
+    enable_secondary_verification: bool = False,
     db_path: str,
     work_dir: str | Path | None = None,
 ) -> dict:
@@ -97,6 +98,7 @@ def start_recognition(
         asset["path"],
         str(work),
         kind,
+        enable_secondary_verification,
     )
     return run
 
@@ -120,6 +122,7 @@ def _run_recognition(
     image_path: str,
     work_dir: str,
     kind: str = "staff",
+    enable_secondary_verification: bool = False,
 ) -> None:
     """Worker body; runs in the single recognition thread."""
     store = Store(connect(db_path))
@@ -148,6 +151,24 @@ def _run_recognition(
             stored_score, repaired = None, False
 
         if stored_score is not None:
+            from backend.omr.multi_engine_verifier import MultiEngineVerifier
+            from backend.omr.score_verifier import ScoreVerifier
+
+            verification_report = ScoreVerifier().verify(stored_score, image_path=image_path)
+            if enable_secondary_verification:
+                verification_report = MultiEngineVerifier().verify_suspicious_bars(
+                    stored_score,
+                    verification_report,
+                    image_path=image_path,
+                    enabled=True,
+                )
+            stored_score = replace(
+                stored_score,
+                metadata={
+                    **stored_score.metadata,
+                    "verification_report": verification_report.to_dict(),
+                },
+            )
             store.add_revision(
                 song_id,
                 stored_score,

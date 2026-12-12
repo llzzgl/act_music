@@ -86,6 +86,9 @@ def apply_score_edit(
     score = _refresh_measure_signatures(score)
     if score.time_signature_events:
         score = replace(score, time_signature=score.time_signature_events[0].time_signature)
+    if "dolce_svg" in score.metadata:
+        clean_meta = {k: v for k, v in score.metadata.items() if k != "dolce_svg"}
+        score = replace(score, metadata=clean_meta)
     try:
         score = replace(score, measures=with_measure_notes(score.measures, score.notes))
         score.validate()

@@ -5,6 +5,7 @@ import * as api from "./api";
 import type { Recognition, ScoreDoc, ScoreNote } from "./api";
 import Playback from "./Playback";
 import { JianpuView } from "./JianpuView";
+import { VerificationPanel } from "./VerificationPanel";
 
 const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 
@@ -123,6 +124,15 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [kind, setKind] = useState<"staff" | "jianpu" | "auto">("auto");
+  const [secondaryBusy, setSecondaryBusy] = useState(false);
+  const [verificationReport, setVerificationReport] = useState<api.ScoreVerificationReport | null>(null);
+  const [activeIssueIndex, setActiveIssueIndex] = useState(0);
+  const [verificationDecisions, setVerificationDecisions] = useState<Record<string, "kept" | unknown>>({});
+  const [noteUndoStack, setNoteUndoStack] = useState<
+    Array<{ notes: ScoreNote[]; decisions: Record<string, "kept" | unknown> }>
+  >([]);
+  const [focusedBBox, setFocusedBBox] = useState<api.VerificationBBox | null>(null);
+  const [imageNaturalSize, setImageNaturalSize] = useState<{ width: number; height: number } | null>(null);
   const [selectedNoteIndex, setSelectedNoteIndex] = useState<number | null>(null);
   const [hasUnsavedEdits, setHasUnsavedEdits] = useState(false);
   const [playbackPos, setPlaybackPos] = useState<{
@@ -135,6 +145,7 @@ export default function App() {
   const [scoreFloatPos, setScoreFloatPos] = useState<{ x: number; y: number } | null>(null);
   const prevPlayingRef = useRef(false);
   const userDockedDuringPlayRef = useRef(false);
+  const noteRowRefs = useRef<Record<number, HTMLTableRowElement | null>>({});
   const isJianpu =
     run?.engine === "rule_based_jianpu" ||
     run?.engine === "gemini_jianpu" ||
@@ -234,13 +245,23 @@ export default function App() {
     setHasUnsavedEdits(false);
     setPlaybackPos(null);
     setSaveNote(null);
+    setVerificationReport(null);
+    setActiveIssueIndex(0);
+    setVerificationDecisions({});
+    setNoteUndoStack([]);
+    setFocusedBBox(null);
+    setImageNaturalSize(null);
     try {
       const title = file.name.replace(/\.[^.]+$/, "");
       const created = await api.createSong(title);
       setSong(created);
       const asset = await api.uploadAsset(created.id, file);
       setAssetId(asset.id);
-      const started = await api.startRecognition(created.id, asset.id, kind);
+      const started = await api.startRecognition(
+        created.id,
+        asset.id,
+        kind,
+      );
       setRun(started);
 
       let current = started;
@@ -267,6 +288,10 @@ export default function App() {
         setHasUnsavedEdits(false);
         setChords(await api.getChords(created.id));
         setSegments(await api.getSegments(created.id));
+        api
+          .getScoreVerification(created.id)
+          .then((res) => setVerificationReport(res.report))
+          .catch(() => setVerificationReport(null));
         try {
           setXml(
             await api.getMusicXml(
@@ -311,6 +336,12 @@ export default function App() {
     setTargetKey("");
     setTransposeSemitones(0);
     setSplitBeats({});
+    setVerificationReport(null);
+    setActiveIssueIndex(0);
+    setVerificationDecisions({});
+    setNoteUndoStack([]);
+    setFocusedBBox(null);
+    setImageNaturalSize(null);
     setError(null);
   };
 
@@ -322,7 +353,101 @@ export default function App() {
     return measure?.measure_number ?? scoreDoc.measures.at(-1)?.measure_number ?? 0;
   };
 
+  const pushUndoSnapshot = useCallback(() => {
+    setNoteUndoStack((prev) => [
+      ...prev.slice(-29),
+      {
+        notes: notes.map((n) => ({ ...n })),
+        decisions: { ...verificationDecisions },
+      },
+    ]);
+  }, [notes, verificationDecisions]);
+
+  const handleUndo = useCallback(() => {
+    setNoteUndoStack((prev) => {
+      if (prev.length === 0) return prev;
+      const last = prev[prev.length - 1];
+      setNotes(last.notes.map((n) => ({ ...n })));
+      setVerificationDecisions(last.decisions);
+      setHasUnsavedEdits(true);
+      setSaveNote("已撤销上一步修改（点击“保存新修订”或“保存修正”生效）");
+      return prev.slice(0, -1);
+    });
+  }, []);
+
+  const resolveIssueGlobalNoteIndex = useCallback(
+    (issue: api.VerificationIssue): number | null => {
+      if (issue.note_index === null) return null;
+      if (issue.note_start_beat !== null) {
+        const byBeat = notes.findIndex(
+          (n) => Math.abs(n.start_beat - issue.note_start_beat!) < 1e-3,
+        );
+        if (byBeat >= 0) return byBeat;
+      }
+      if (!scoreDoc) return null;
+      const measure = scoreDoc.measures.find((m) => m.measure_number === issue.bar_number);
+      if (!measure) return null;
+      const barEnd = measure.start_beat + measure.duration;
+      const indicesInBar: number[] = [];
+      notes.forEach((n, idx) => {
+        if (n.start_beat >= measure.start_beat - 1e-4 && n.start_beat < barEnd - 1e-4) {
+          indicesInBar.push(idx);
+        }
+      });
+      return indicesInBar[issue.note_index] ?? null;
+    },
+    [notes, scoreDoc],
+  );
+
+  const locateVerificationIssue = useCallback(
+    (issue: api.VerificationIssue) => {
+      setFocusedBBox(issue.bbox ?? null);
+      const globalIdx = resolveIssueGlobalNoteIndex(issue);
+      if (globalIdx !== null) {
+        setSelectedNoteIndex(globalIdx);
+        noteRowRefs.current[globalIdx]?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    },
+    [resolveIssueGlobalNoteIndex],
+  );
+
+  const acceptVerificationCandidate = useCallback(
+    (issue: api.VerificationIssue, value: unknown) => {
+      pushUndoSnapshot();
+      setVerificationDecisions((prev) => ({ ...prev, [issue.issue_id]: value }));
+      const globalIdx = resolveIssueGlobalNoteIndex(issue);
+      if (globalIdx !== null && typeof value === "number" && Number.isFinite(value)) {
+        setNotes((current) =>
+          current.map((note, idx) => {
+            if (idx !== globalIdx) return note;
+            if (issue.category === "pitch" || issue.category === "octave") {
+              return { ...note, pitch: Math.round(value) };
+            }
+            if (issue.category === "duration" && value > 0.05) {
+              return { ...note, duration: value };
+            }
+            return note;
+          }),
+        );
+        setSelectedNoteIndex(globalIdx);
+      }
+      setHasUnsavedEdits(true);
+      setSaveNote(null);
+      setFocusedBBox(issue.bbox ?? null);
+    },
+    [pushUndoSnapshot, resolveIssueGlobalNoteIndex],
+  );
+
+  const keepOriginalIssue = useCallback(
+    (issue: api.VerificationIssue) => {
+      pushUndoSnapshot();
+      setVerificationDecisions((prev) => ({ ...prev, [issue.issue_id]: "kept" }));
+    },
+    [pushUndoSnapshot],
+  );
+
   const updateNote = (index: number, field: keyof ScoreNote, value: number) => {
+    pushUndoSnapshot();
     setNotes((current) =>
       current.map((note, position) => (position === index ? { ...note, [field]: value } : note)),
     );
@@ -331,6 +456,7 @@ export default function App() {
   };
 
   const patchNote = (index: number, patch: Partial<ScoreNote>) => {
+    pushUndoSnapshot();
     setNotes((current) =>
       current.map((note, position) => (position === index ? { ...note, ...patch } : note)),
     );
@@ -339,6 +465,7 @@ export default function App() {
   };
 
   const insertNote = (afterIndex: number, note: ScoreNote) => {
+    pushUndoSnapshot();
     setNotes((current) => [
       ...current.slice(0, afterIndex + 1),
       note,
@@ -350,6 +477,7 @@ export default function App() {
   };
 
   const removeNote = (index: number) => {
+    pushUndoSnapshot();
     setNotes((current) => current.filter((_, position) => position !== index));
     setSelectedNoteIndex((prev) => {
       if (prev === null) return null;
@@ -360,7 +488,29 @@ export default function App() {
     setSaveNote(null);
   };
 
+  const mergeWithNextNote = (index: number) => {
+    if (index < 0 || index + 1 >= notes.length) return;
+    const cur = notes[index];
+    const next = notes[index + 1];
+    const mergedEnd = Math.max(
+      cur.start_beat + cur.duration,
+      next.start_beat + next.duration,
+    );
+    const mergedDuration = Number(Math.max(0.25, mergedEnd - cur.start_beat).toFixed(4));
+    pushUndoSnapshot();
+    setNotes((current) =>
+      current
+        .map((note, position) =>
+          position === index ? { ...note, duration: mergedDuration } : note,
+        )
+        .filter((_, position) => position !== index + 1),
+    );
+    setHasUnsavedEdits(true);
+    setSaveNote(null);
+  };
+
   const addNote = () => {
+    pushUndoSnapshot();
     const measure = scoreDoc?.measures.at(-1);
     setNotes((current) => {
       const next = [
@@ -392,6 +542,48 @@ export default function App() {
       const result = await api.patchScore(song.id, { ...scoreDoc, notes }, editMessage);
       setSaveNote(`已保存为修订 v${result.revision.revision_no}（${result.revision.note_count} 个音符）`);
       setHasUnsavedEdits(false);
+      setVerificationDecisions({});
+      const [detail, doc, exported] = await Promise.all([
+        api.getSong(song.id),
+        api.getScoreDoc(song.id),
+        api.getMusicXml(song.id, "revision").catch(() => null),
+      ]);
+      setSong(detail);
+      setRevision(doc.revision);
+      setXml(exported);
+      setScoreDoc(doc.score);
+      setNotes(doc.score.notes.map((note) => ({ ...note })));
+      setChords(await api.getChords(song.id));
+      setSegments(await api.getSegments(song.id));
+      api
+        .getScoreVerification(song.id)
+        .then((res) => setVerificationReport(res.report))
+        .catch(() => null);
+      setArrangement(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const batchConfirmHighConfidence = async () => {
+    if (!song) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const res = await api.applyScoreVerification(song.id, {
+        decisions: verificationDecisions,
+        accept_high_confidence: true,
+        min_confidence: 0.8,
+        message: editMessage || "批量确认高置信度智能校验建议",
+      });
+      setSaveNote(
+        `已批量确认 ${res.applied_count} 项建议，保存为修订 v${res.revision.revision_no}`,
+      );
+      setHasUnsavedEdits(false);
+      setVerificationDecisions({});
+      setVerificationReport(res.report);
       const [detail, doc, exported] = await Promise.all([
         api.getSong(song.id),
         api.getScoreDoc(song.id),
@@ -409,6 +601,32 @@ export default function App() {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleRunSecondaryVerification = async () => {
+    if (!song) return;
+    setSecondaryBusy(true);
+    setError(null);
+    try {
+      const res = await api.runSecondaryVerification(song.id);
+      setVerificationReport(res.report);
+      setActiveIssueIndex(0);
+      const triggered = Number(res.secondary_stats?.bars_checked ?? 0);
+      const crossValidated = Number(
+        res.secondary_stats?.cross_validated_issues ?? res.secondary_stats?.issues_added ?? 0,
+      );
+      if (triggered > 0) {
+        setSaveNote(
+          `局部疑点二次识别完成：共检查 ${triggered} 个可疑小节，新增 ${crossValidated} 条交叉验证建议`,
+        );
+      } else {
+        setSaveNote("当前未发现需要二次识别的局部疑点");
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setSecondaryBusy(false);
     }
   };
 
@@ -769,6 +987,7 @@ export default function App() {
               简谱（数字谱图片）
             </label>
           </div>
+
           <input
             ref={fileRef}
             type="file"
@@ -864,9 +1083,56 @@ export default function App() {
           <section className="panel image-panel">
             <div className="panel-title">
               <h2>原始乐谱</h2>
+              {focusedBBox && (
+                <button className="link" onClick={() => setFocusedBBox(null)}>
+                  清除定位框
+                </button>
+              )}
             </div>
             {assetId ? (
-              <img src={api.assetFileUrl(assetId)} alt="上传的乐谱" />
+              <div className="image-bbox-wrap">
+                <img
+                  src={api.assetFileUrl(assetId)}
+                  alt="上传的乐谱"
+                  onLoad={(e) =>
+                    setImageNaturalSize({
+                      width: e.currentTarget.naturalWidth,
+                      height: e.currentTarget.naturalHeight,
+                    })
+                  }
+                />
+                {focusedBBox &&
+                  (focusedBBox.normalized ||
+                    (imageNaturalSize &&
+                      imageNaturalSize.width > 0 &&
+                      imageNaturalSize.height > 0)) && (
+                    <div
+                      className="image-bbox-highlight"
+                      style={{
+                        left: `${
+                          focusedBBox.normalized
+                            ? focusedBBox.x * 100
+                            : (focusedBBox.x / imageNaturalSize!.width) * 100
+                        }%`,
+                        top: `${
+                          focusedBBox.normalized
+                            ? focusedBBox.y * 100
+                            : (focusedBBox.y / imageNaturalSize!.height) * 100
+                        }%`,
+                        width: `${
+                          focusedBBox.normalized
+                            ? focusedBBox.width * 100
+                            : (focusedBBox.width / imageNaturalSize!.width) * 100
+                        }%`,
+                        height: `${
+                          focusedBBox.normalized
+                            ? focusedBBox.height * 100
+                            : (focusedBBox.height / imageNaturalSize!.height) * 100
+                        }%`,
+                      }}
+                    />
+                  )}
+              </div>
             ) : (
               <div className="placeholder">图片加载中…</div>
             )}
@@ -967,14 +1233,22 @@ export default function App() {
                 />
                 {scoreView === "jianpu" && scoreDoc && (
                   <JianpuView
+                    songId={song.id}
                     score={scoreDoc}
                     notes={notes}
-                    isManualRevision={revision?.source === "manual"}
                     selectedNoteIndex={selectedNoteIndex}
+                    suspiciousNoteIndices={
+                      new Set(
+                        (verificationReport?.issues ?? [])
+                          .map((it) => resolveIssueGlobalNoteIndex(it))
+                          .filter((idx): idx is number => idx !== null),
+                      )
+                    }
                     onSelectNote={setSelectedNoteIndex}
                     onUpdateNote={patchNote}
                     onRemoveNote={removeNote}
                     onInsertNote={insertNote}
+                    onMergeNextNote={mergeWithNextNote}
                     onSaveEdits={() => void saveEdits()}
                     saving={saving}
                     hasUnsavedEdits={hasUnsavedEdits}
@@ -991,6 +1265,26 @@ export default function App() {
             )}
           </section>
         </main>
+
+        <VerificationPanel
+          report={verificationReport}
+          activeIssueIndex={activeIssueIndex}
+          onSelectIssueIndex={setActiveIssueIndex}
+          onLocateIssue={locateVerificationIssue}
+          onAcceptCandidate={acceptVerificationCandidate}
+          onKeepOriginal={keepOriginalIssue}
+          onUndo={handleUndo}
+          canUndo={noteUndoStack.length > 0}
+          onBatchHighConfidence={() => void batchConfirmHighConfidence()}
+          onSaveRevision={() => void saveEdits()}
+          onRunSecondaryVerification={() => void handleRunSecondaryVerification()}
+          secondaryBusy={secondaryBusy}
+          saving={saving}
+          hasPendingChanges={
+            hasUnsavedEdits || Object.keys(verificationDecisions).length > 0
+          }
+          decisions={verificationDecisions}
+        />
 
         <section className="panel editor">
           <div className="panel-title">
@@ -1035,6 +1329,9 @@ export default function App() {
                     {notes.map((note, index) => (
                       <tr
                         key={index}
+                        ref={(el) => {
+                          noteRowRefs.current[index] = el;
+                        }}
                         className={selectedNoteIndex === index ? "is-selected" : ""}
                         onClick={() => setSelectedNoteIndex(index)}
                       >

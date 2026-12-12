@@ -1,5 +1,13 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 
+import * as api from "./api";
 import type { ScoreDoc, ScoreNote } from "./api";
 
 type KeyInfo = {
@@ -29,7 +37,6 @@ const PITCH_CLASSES: Record<string, number> = {
 
 const MAJOR_STEPS = [0, 2, 4, 5, 7, 9, 11];
 const MINOR_STEPS = [0, 2, 3, 5, 7, 8, 10];
-const CJK = /[\u3400-\u9fff]/;
 const DURATION_PRESETS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4];
 
 function keyInfo(key: string): KeyInfo {
@@ -42,7 +49,7 @@ function keyInfo(key: string): KeyInfo {
 export function noteLabel(
   pitch: number,
   key: KeyInfo,
-  baseOctave = 3,
+  baseOctave = 4,
 ): {
   accidental: "" | "♯" | "♭";
   degree: number;
@@ -73,7 +80,7 @@ export function jianpuToMidi(
   accidental: "" | "♯" | "♭",
   octave: number,
   key: KeyInfo,
-  baseOctave = 3,
+  baseOctave = 4,
 ): number {
   const safeDegree = Math.min(7, Math.max(1, Math.round(degree)));
   const step = key.scale[safeDegree - 1] ?? 0;
@@ -83,47 +90,17 @@ export function jianpuToMidi(
   return Math.min(108, Math.max(12, pitch));
 }
 
-function durationDecoration(duration: number): {
-  dashes: number;
-  dotted: boolean;
-  underlines: number;
-} {
-  const dashes = Math.max(0, Math.floor(duration + 1e-6) - 1);
-  const dotted = Math.abs(duration - Math.floor(duration) - 0.5) < 0.01;
-  const underlines = duration < 0.5 ? 2 : duration < 1 ? 1 : 0;
-  return { dashes, dotted, underlines };
-}
-
-type Lyric = { bar: number; text: string; confidence?: number; line?: number };
-type LyricAlignment = { syllable: string; start_beat: number; end_beat: number; line?: number };
-
-function tokenizeLyricSyllables(text: string): string[] {
-  const tokens: string[] = [];
-  const re =
-    /[\u3400-\u9fff][，,。.！!？?；;：:、（）()“”‘’]*|[A-Za-z0-9']+[，,。.！!？?；;：:]?/g;
-  let match: RegExpExecArray | null;
-  while ((match = re.exec(text)) !== null) {
-    tokens.push(match[0]);
-  }
-  return tokens;
-}
-type ChordGridItem = { bar: number; symbol: string; beat_offset?: number };
-type StructureMeta = {
-  repeat_starts?: number[];
-  repeat_ends?: number[];
-  endings?: Record<string, number[]>;
-  section_marks?: { bar: number; name: string }[];
-};
-
 type Props = {
+  songId?: string;
   score: ScoreDoc;
   notes?: ScoreNote[];
-  isManualRevision?: boolean;
   selectedNoteIndex?: number | null;
+  suspiciousNoteIndices?: Set<number>;
   onSelectNote?: (index: number | null) => void;
   onUpdateNote?: (index: number, patch: Partial<ScoreNote>) => void;
   onRemoveNote?: (index: number) => void;
   onInsertNote?: (afterIndex: number, note: ScoreNote) => void;
+  onMergeNextNote?: (index: number) => void;
   onSaveEdits?: () => void;
   saving?: boolean;
   hasUnsavedEdits?: boolean;
@@ -134,14 +111,16 @@ type Props = {
 };
 
 export function JianpuView({
+  songId,
   score,
   notes: liveNotes,
-  isManualRevision = false,
   selectedNoteIndex = null,
+  suspiciousNoteIndices,
   onSelectNote,
   onUpdateNote,
   onRemoveNote,
   onInsertNote,
+  onMergeNextNote,
   onSaveEdits,
   saving = false,
   hasUnsavedEdits = false,
@@ -156,10 +135,6 @@ export function JianpuView({
     base_octave?: number;
     engine?: string;
     dolce_svg?: string;
-    lyrics?: Lyric[];
-    lyric_alignments?: LyricAlignment[];
-    chord_grid?: ChordGridItem[];
-    structure?: StructureMeta;
   };
   const baseOctave =
     typeof metadata.base_octave === "number"
@@ -168,17 +143,170 @@ export function JianpuView({
         ? 4
         : 3;
 
-  const dolceSvg = useMemo(() => {
+  const initialDolceSvg = useMemo(() => {
     return typeof metadata.dolce_svg === "string" && metadata.dolce_svg.includes("<svg")
       ? metadata.dolce_svg
       : null;
   }, [metadata.dolce_svg]);
 
-  const [renderMode, setRenderMode] = useState<"interactive" | "native_svg">("interactive");
+  const [liveSvg, setLiveSvg] = useState<string | null>(null);
+  const [svgRendering, setSvgRendering] = useState(false);
   const [editorPos, setEditorPos] = useState<{ x: number; y: number } | null>(null);
   const editorRef = useRef<HTMLDivElement>(null);
-  const measureRefs = useRef<Map<number, HTMLDivElement>>(new Map());
-  const lastScrolledBarRef = useRef<number | null>(null);
+  const svgWrapRef = useRef<HTMLDivElement>(null);
+
+  // Reset live SVG only when switching to a score that already has a fresh initialDolceSvg
+  useEffect(() => {
+    if (initialDolceSvg) {
+      setLiveSvg(null);
+    }
+  }, [score, initialDolceSvg]);
+
+  // Re-render Dolce native SVG in real time when notes are edited or when initial SVG is missing
+  const notesFingerprint = useMemo(
+    () =>
+      notes
+        .map((n) => `${n.pitch}:${n.start_beat.toFixed(3)}:${n.duration.toFixed(3)}`)
+        .join("|"),
+    [notes],
+  );
+  const initialFingerprint = useMemo(
+    () =>
+      score.notes
+        .map((n) => `${n.pitch}:${n.start_beat.toFixed(3)}:${n.duration.toFixed(3)}`)
+        .join("|"),
+    [score.notes],
+  );
+
+  useEffect(() => {
+    if (!songId) return;
+    if (notesFingerprint === initialFingerprint && initialDolceSvg) {
+      setLiveSvg(null);
+      return;
+    }
+    let cancelled = false;
+    const delayMs = !initialDolceSvg && notesFingerprint === initialFingerprint ? 0 : 180;
+    const timer = window.setTimeout(() => {
+      setSvgRendering(true);
+      api
+        .renderJianpuSvg(songId, notes)
+        .then((res) => {
+          if (!cancelled && res.svg && res.svg.includes("<svg")) {
+            setLiveSvg(res.svg);
+          }
+        })
+        .catch(() => {
+          /* keep last valid SVG on transient error */
+        })
+        .finally(() => {
+          if (!cancelled) setSvgRendering(false);
+        });
+    }, delayMs);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [songId, notes, notesFingerprint, initialFingerprint, initialDolceSvg]);
+
+  const activeSvg = liveSvg ?? initialDolceSvg;
+
+  // Bind interactive click & highlight attributes directly onto Dolce native SVG note elements
+  useEffect(() => {
+    const container = svgWrapRef.current;
+    if (!container || !activeSvg) return;
+
+    const svgEl = container.querySelector("svg");
+    if (!svgEl) return;
+
+    const expectedDegrees = notes.map((n) => String(noteLabel(n.pitch, key, baseOctave).degree));
+    const textEls = Array.from(svgEl.querySelectorAll("text"));
+
+    // Clear previous interactive bindings
+    svgEl.querySelectorAll("[data-note-index]").forEach((el) => {
+      el.removeAttribute("data-note-index");
+      el.classList.remove("dolce-note-hit", "is-selected", "is-playing", "is-suspicious");
+    });
+
+    // Skip the `1=X` header prefix (`1`, `=`, key) if present at the very start
+    let startIdx = 0;
+    for (let i = 0; i < Math.min(6, textEls.length); i += 1) {
+      if ((textEls[i].textContent ?? "").trim() === "=") {
+        startIdx = i + 2;
+        break;
+      }
+    }
+
+    // Collect candidate note-digit <text> elements (1..7 with main note font-size >= 10)
+    const digitTexts: SVGTextElement[] = [];
+    for (let i = startIdx; i < textEls.length; i += 1) {
+      const el = textEls[i];
+      const txt = (el.textContent ?? "").trim();
+      if (!/^[1-7]$/.test(txt)) continue;
+      const fs = Number.parseFloat(el.getAttribute("font-size") ?? "12");
+      if (Number.isFinite(fs) && fs < 10) continue; // skip small time-sig / bar / volta numbers
+      digitTexts.push(el);
+    }
+
+    // Subsequence-align candidate SVG digits to `expectedDegrees`
+    let domCursor = 0;
+    for (let noteIdx = 0; noteIdx < expectedDegrees.length; noteIdx += 1) {
+      const targetDeg = expectedDegrees[noteIdx];
+      let matchedPos = -1;
+      for (let scan = domCursor; scan < Math.min(digitTexts.length, domCursor + 6); scan += 1) {
+        if ((digitTexts[scan].textContent ?? "").trim() === targetDeg) {
+          matchedPos = scan;
+          break;
+        }
+      }
+      if (matchedPos < 0 && domCursor < digitTexts.length) {
+        matchedPos = domCursor;
+      }
+      if (matchedPos < 0) continue;
+
+      const textNode = digitTexts[matchedPos];
+      const targetEl = (textNode.parentElement as unknown as SVGElement) ?? textNode;
+      targetEl.setAttribute("data-note-index", String(noteIdx));
+      targetEl.classList.add("dolce-note-hit");
+
+      const note = notes[noteIdx];
+      const isSelected = selectedNoteIndex === noteIdx;
+      const isSuspicious = Boolean(suspiciousNoteIndices?.has(noteIdx));
+      const isPlayingNote =
+        Boolean(playing) &&
+        activeBar != null &&
+        activeBeat != null &&
+        activeBeat >= note.start_beat - 1e-6 &&
+        activeBeat < note.start_beat + note.duration - 1e-6;
+
+      if (isSelected) targetEl.classList.add("is-selected");
+      if (isSuspicious) targetEl.classList.add("is-suspicious");
+      if (isPlayingNote) targetEl.classList.add("is-playing");
+
+      domCursor = matchedPos + 1;
+    }
+  }, [
+    activeSvg,
+    notes,
+    key,
+    baseOctave,
+    selectedNoteIndex,
+    suspiciousNoteIndices,
+    playing,
+    activeBar,
+    activeBeat,
+  ]);
+
+  const handleSvgClick = (event: ReactMouseEvent<HTMLDivElement>) => {
+    const hit = (event.target as Element | null)?.closest("[data-note-index]");
+    if (!hit) return;
+    const raw = hit.getAttribute("data-note-index");
+    if (raw == null) return;
+    const idx = Number.parseInt(raw, 10);
+    if (Number.isFinite(idx)) {
+      onSelectNote?.(selectedNoteIndex === idx ? null : idx);
+    }
+  };
 
   const startEditorDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
     if ((event.target as HTMLElement).closest("button, a, input, select")) return;
@@ -208,103 +336,6 @@ export function JianpuView({
     window.addEventListener("pointerup", onUp);
   };
 
-  useEffect(() => {
-    if (!playing || activeBar == null) {
-      lastScrolledBarRef.current = null;
-      return;
-    }
-    if (lastScrolledBarRef.current === activeBar) return;
-    lastScrolledBarRef.current = activeBar;
-    const el = measureRefs.current.get(activeBar);
-    if (el) {
-      el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
-    }
-  }, [activeBar, playing]);
-
-  const lyrics = metadata.lyrics ?? [];
-  const lyricsByBar = useMemo(() => {
-    const grouped = new Map<number, { line: number; text: string }[]>();
-    for (const item of lyrics) {
-      if (!CJK.test(item.text)) continue;
-      const lineNo = item.line ?? 0;
-      const list = grouped.get(item.bar) ?? [];
-      list.push({ line: lineNo, text: item.text });
-      grouped.set(item.bar, list);
-    }
-    for (const list of grouped.values()) {
-      list.sort((a, b) => a.line - b.line);
-    }
-    return grouped;
-  }, [lyrics]);
-
-  const chordsByBar = useMemo(() => {
-    const grouped = new Map<number, string[]>();
-    const grid = metadata.chord_grid ?? [];
-    if (grid.length > 0) {
-      for (const c of grid) {
-        if (!c.symbol) continue;
-        grouped.set(c.bar, [...(grouped.get(c.bar) ?? []), c.symbol]);
-      }
-      return grouped;
-    }
-    const rawChords = Array.isArray((score as { chords?: unknown }).chords)
-      ? ((score as { chords?: { start_beat?: number; symbol?: string }[] }).chords ?? [])
-      : [];
-    for (const c of rawChords) {
-      if (typeof c.start_beat !== "number" || !c.symbol) continue;
-      const startBeat = c.start_beat;
-      const m = score.measures.find(
-        (item) =>
-          startBeat >= item.start_beat - 1e-6 &&
-          startBeat < item.start_beat + item.duration - 1e-6,
-      );
-      if (m) {
-        grouped.set(m.measure_number, [...(grouped.get(m.measure_number) ?? []), c.symbol]);
-      }
-    }
-    return grouped;
-  }, [metadata.chord_grid, score.chords, score.measures]);
-
-  const structure = metadata.structure;
-  const repeatStartSet = useMemo(() => new Set(structure?.repeat_starts ?? []), [structure?.repeat_starts]);
-  const repeatEndSet = useMemo(() => new Set(structure?.repeat_ends ?? []), [structure?.repeat_ends]);
-  const endingsByBar = useMemo(() => {
-    const map = new Map<number, string[]>();
-    const endings = structure?.endings;
-    if (!endings) return map;
-    for (const endingNo of Object.keys(endings)) {
-      const bars = endings[endingNo];
-      if (!Array.isArray(bars)) continue;
-      for (const b of bars) {
-        map.set(Number(b), [...(map.get(Number(b)) ?? []), endingNo]);
-      }
-    }
-    return map;
-  }, [structure?.endings]);
-  const sectionByBar = useMemo(() => {
-    const map = new Map<number, string>();
-    for (const mark of structure?.section_marks ?? []) {
-      map.set(mark.bar, mark.name);
-    }
-    return map;
-  }, [structure?.section_marks]);
-
-  const measures = useMemo(
-    () =>
-      score.measures.map((measure) => {
-        const end = measure.start_beat + measure.duration;
-        const indexedNotes = notes
-          .map((note, index) => ({ note, index }))
-          .filter(
-            ({ note }) =>
-              note.start_beat >= measure.start_beat - 1e-6 && note.start_beat < end - 1e-6,
-          )
-          .sort((left, right) => left.note.start_beat - right.note.start_beat);
-        return { measure, indexedNotes };
-      }),
-    [score.measures, notes],
-  );
-
   const selectedNote =
     selectedNoteIndex !== null && selectedNoteIndex !== undefined
       ? notes[selectedNoteIndex] ?? null
@@ -323,37 +354,18 @@ export function JianpuView({
     .replace(/\s*major$/i, "");
 
   return (
-    <div className="jianpu-score" aria-label="简谱预览">
+    <div className="jianpu-score" aria-label="Dolce 原生简谱交互视图">
       <div className="jianpu-topbar">
         <div className="jianpu-key">
           1={keyLabel}
           <span>
-            {renderMode === "native_svg" && dolceSvg && !isManualRevision
-              ? " · Dolce 原生排印视图（只读）"
-              : " · 点击任意音符可直接按简谱唱名、八度与拍数修改，修改即时生效"}
+            {" · Dolce 原生排印交互视图：点击谱面任意音符即可修改唱名、升降、八度与时值，修改实时重排"}
+            {svgRendering ? "（重排中…）" : ""}
           </span>
         </div>
-        {dolceSvg && !isManualRevision && (
-          <div className="jianpu-mode-toggle">
-            <button
-              type="button"
-              className={renderMode === "interactive" ? "active" : ""}
-              onClick={() => setRenderMode("interactive")}
-            >
-              交互校对视图
-            </button>
-            <button
-              type="button"
-              className={renderMode === "native_svg" ? "active" : ""}
-              onClick={() => setRenderMode("native_svg")}
-            >
-              Dolce 原生排印
-            </button>
-          </div>
-        )}
       </div>
 
-      {selectedNote && selectedLabel && selectedNoteIndex !== null && renderMode === "interactive" && (
+      {selectedNote && selectedLabel && selectedNoteIndex !== null && (
         <div
           ref={editorRef}
           className="jianpu-note-editor"
@@ -555,6 +567,17 @@ export function JianpuView({
                     + 后插一音
                   </button>
                 )}
+                {onMergeNextNote && selectedNoteIndex + 1 < notes.length && (
+                  <button
+                    type="button"
+                    title="将当前音与紧邻后音合并为单个延音；跨小节会自动生成连音线"
+                    onClick={() => onMergeNextNote(selectedNoteIndex)}
+                  >
+                    {notes[selectedNoteIndex + 1].pitch === selectedNote.pitch
+                      ? "合并后音（恢复连音）"
+                      : "合并后音为连音"}
+                  </button>
+                )}
                 {onRemoveNote && (
                   <button
                     type="button"
@@ -570,187 +593,16 @@ export function JianpuView({
         </div>
       )}
 
-      {renderMode === "native_svg" && dolceSvg && !isManualRevision ? (
+      {activeSvg ? (
         <div
+          ref={svgWrapRef}
           className="jianpu-svg-wrap"
-          dangerouslySetInnerHTML={{ __html: dolceSvg }}
+          onClick={handleSvgClick}
+          dangerouslySetInnerHTML={{ __html: activeSvg }}
         />
       ) : (
-        <div className="jianpu-measures">
-          {measures.map(({ measure, indexedNotes }) => {
-            const barNo = measure.measure_number;
-            const isPlayingMeasure = activeBar === barNo;
-            const barChords = chordsByBar.get(barNo) ?? [];
-            const sectionLabel = sectionByBar.get(barNo);
-            const endings = endingsByBar.get(barNo);
-            const barLyricLines = lyricsByBar.get(barNo) ?? [];
-            const noteLyricGrid = new Map<number, Map<number, string>>();
-            if (indexedNotes.length > 0 && barLyricLines.length > 0) {
-              const barEnd = measure.start_beat + measure.duration;
-              const allAlignments = metadata.lyric_alignments ?? [];
-              for (const entry of barLyricLines) {
-                const lineAligns = allAlignments.filter(
-                  (a) =>
-                    (a.line ?? 0) === entry.line &&
-                    a.start_beat >= measure.start_beat - 1e-4 &&
-                    a.start_beat < barEnd - 1e-4,
-                );
-                if (lineAligns.length > 0) {
-                  for (const align of lineAligns) {
-                    let bestIdx = indexedNotes[0].index;
-                    let bestDist = Infinity;
-                    for (const { note, index } of indexedNotes) {
-                      const dist = Math.abs(note.start_beat - align.start_beat);
-                      if (dist < bestDist) {
-                        bestDist = dist;
-                        bestIdx = index;
-                      }
-                    }
-                    const byLine = noteLyricGrid.get(bestIdx) ?? new Map<number, string>();
-                    byLine.set(entry.line, (byLine.get(entry.line) ?? "") + align.syllable);
-                    noteLyricGrid.set(bestIdx, byLine);
-                  }
-                } else {
-                  const tokens = tokenizeLyricSyllables(entry.text);
-                  if (tokens.length <= indexedNotes.length) {
-                    for (let i = 0; i < tokens.length; i += 1) {
-                      const noteIdx = indexedNotes[i].index;
-                      const byLine = noteLyricGrid.get(noteIdx) ?? new Map<number, string>();
-                      byLine.set(entry.line, tokens[i]);
-                      noteLyricGrid.set(noteIdx, byLine);
-                    }
-                  } else {
-                    for (let i = 0; i < indexedNotes.length; i += 1) {
-                      const startTok = Math.floor((i * tokens.length) / indexedNotes.length);
-                      const endTok = Math.floor(((i + 1) * tokens.length) / indexedNotes.length);
-                      const sliceText = tokens.slice(startTok, endTok).join("");
-                      if (sliceText) {
-                        const noteIdx = indexedNotes[i].index;
-                        const byLine = noteLyricGrid.get(noteIdx) ?? new Map<number, string>();
-                        byLine.set(entry.line, sliceText);
-                        noteLyricGrid.set(noteIdx, byLine);
-                      }
-                    }
-                  }
-                }
-              }
-            }
-            return (
-              <div
-                key={barNo}
-                ref={(el) => {
-                  if (el) measureRefs.current.set(barNo, el);
-                  else measureRefs.current.delete(barNo);
-                }}
-                className={`jianpu-measure${isPlayingMeasure ? " is-playing" : ""}`}
-              >
-                <span className="jianpu-bar-number">{barNo}</span>
-                <div className="jianpu-measure-main">
-                  {(sectionLabel || barChords.length > 0 || endings?.length) && (
-                    <div className="jianpu-measure-meta">
-                      {sectionLabel && <span className="jianpu-section-badge">{sectionLabel}</span>}
-                      {endings?.map((e) => (
-                        <span className="jianpu-ending-badge" key={e}>
-                          {e}.
-                        </span>
-                      ))}
-                      {barChords.length > 0 && (
-                        <span className="jianpu-chords">{barChords.join("  ")}</span>
-                      )}
-                    </div>
-                  )}
-                  <div className="jianpu-events">
-                    {repeatStartSet.has(barNo) && (
-                      <span className="jianpu-repeat-mark" title="反复开始">
-                        ||:
-                      </span>
-                    )}
-                    {indexedNotes.map(({ note, index }) => {
-                      const label = noteLabel(note.pitch, key, baseOctave);
-                      const decoration = durationDecoration(note.duration);
-                      const isSelected = selectedNoteIndex === index;
-                      const isPlayingNote =
-                        isPlayingMeasure &&
-                        activeBeat !== null &&
-                        activeBeat !== undefined &&
-                        activeBeat >= note.start_beat - 1e-6 &&
-                        activeBeat < note.start_beat + note.duration - 1e-6;
-                      const className = [
-                        "jianpu-event",
-                        "is-clickable",
-                        decoration.underlines === 1 ? "u1" : "",
-                        decoration.underlines === 2 ? "u2" : "",
-                        isSelected ? "is-selected" : "",
-                        isPlayingNote ? "is-playing" : "",
-                      ]
-                        .filter(Boolean)
-                        .join(" ");
-                      return (
-                        <div
-                          className="jianpu-note-col"
-                          key={`${index}-${note.start_beat}-${note.pitch}`}
-                        >
-                          <button
-                            type="button"
-                            className={className}
-                            onClick={() => onSelectNote?.(isSelected ? null : index)}
-                            title={`#${index + 1} · ${label.accidental}${label.degree} (MIDI ${note.pitch}) · ${note.duration.toFixed(2)} 拍 · 点击修改`}
-                          >
-                            <span className="jianpu-dots">
-                              {label.octave > 0 ? "•".repeat(label.octave) : "\u00a0"}
-                            </span>
-                            <span className="jianpu-body">
-                              <span className="jianpu-digit">
-                                {label.accidental}
-                                {label.degree}
-                                {decoration.dotted && <span className="jianpu-dot">.</span>}
-                              </span>
-                              <span className="jianpu-dashes">
-                                {Array.from({ length: decoration.dashes }, (_, dash) => (
-                                  <span key={dash}>-</span>
-                                ))}
-                              </span>
-                            </span>
-                            <span className="jianpu-lowdots">
-                              {label.octave < 0 ? "•".repeat(-label.octave) : "\u00a0"}
-                            </span>
-                          </button>
-                          {barLyricLines.length > 0 && (
-                            <div className="jianpu-note-lyrics">
-                              {barLyricLines.map((lineEntry) => (
-                                <span
-                                  key={lineEntry.line}
-                                  className="jianpu-note-lyric-cell"
-                                >
-                                  {noteLyricGrid.get(index)?.get(lineEntry.line) || "\u00a0"}
-                                </span>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                    {indexedNotes.length === 0 && <span className="jianpu-rest">0</span>}
-                    {repeatEndSet.has(barNo) && (
-                      <span className="jianpu-repeat-mark" title="反复结束">
-                        :||
-                      </span>
-                    )}
-                  </div>
-                  {indexedNotes.length === 0 && barLyricLines.length > 0 && (
-                    <div className="jianpu-lyric">
-                      {barLyricLines.map((entry, idx) => (
-                        <div key={`${entry.line}-${idx}`} className="jianpu-lyric-line">
-                          {entry.text}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-                <span className="jianpu-barline">|</span>
-              </div>
-            );
-          })}
+        <div className="placeholder">
+          {svgRendering ? "正在生成 Dolce 原生简谱排印…" : "Dolce 原生排印暂不可用"}
         </div>
       )}
     </div>

@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -40,6 +41,7 @@ from backend.music.theory import key_fifths, parse_chord_symbol, parse_key_name
 from backend.omr.gemini_jianpu import unroll_repeat_bars
 from backend.omr.jianpu_recognition import DEFAULT_TEMPO, DEFAULT_TIME_SIGNATURE
 from backend.omr.rhythm_repair import (
+    NoteCVEvidence,
     VerifiedRhythmLibrary,
     extract_cv_bar_features,
     repair_bar_durations,
@@ -241,13 +243,22 @@ def _fix_underlined_octave_jumps(
     *,
     tonic_pc: int,
     base_octave: int = 4,
-) -> tuple[list[MusicNote], int]:
-    """Recover low-octave dots occluded by Jianpu underlines on sharp upward-then-downward leaps."""
+    cv_by_note_idx: dict[int, NoteCVEvidence] | None = None,
+    min_auto_confidence: float = 0.75,
+) -> tuple[list[MusicNote], int, list[dict[str, Any]]]:
+    """Evaluate octave-jump candidates using visual octave-dot evidence first.
+
+    Generates ``(original, +12, -12)`` candidates for underlined notes with
+    sharp leaps, prioritizes CV octave-dot evidence from the source image, and
+    forbids automatic pitch overrides when confidence is below
+    ``min_auto_confidence``.
+    """
     if len(notes) < 3:
-        return notes, 0
+        return notes, 0, []
     tonic_midi = (base_octave + 1) * 12 + tonic_pc
     fixed = list(notes)
     fixed_count = 0
+    records: list[dict[str, Any]] = []
     i = 0
     while i < len(fixed):
         p = fixed[i].pitch
@@ -274,16 +285,125 @@ def _fix_underlined_octave_jumps(
                 and p - 12 >= 36
             ):
                 orig_cost = (p - prev_n.pitch) + (p - next_n.pitch)
-                new_p = p - 12
-                new_cost = abs(new_p - prev_n.pitch) + abs(new_p - next_n.pitch)
-                if new_cost <= orig_cost - 10:
+                up_p = min(127, p + 12)
+                down_p = p - 12
+                up_cost = abs(up_p - prev_n.pitch) + abs(up_p - next_n.pitch)
+                down_cost = abs(down_p - prev_n.pitch) + abs(down_p - next_n.pitch)
+                if down_cost <= orig_cost - 10:
+                    candidates = [
+                        {"pitch": p, "label": "original", "leap_cost": round(orig_cost, 2)},
+                        {"pitch": up_p, "label": "octave_up", "leap_cost": round(up_cost, 2)},
+                        {"pitch": down_p, "label": "octave_down", "leap_cost": round(down_cost, 2)},
+                    ]
                     for k in range(i, j):
-                        fixed[k] = replace(fixed[k], pitch=new_p)
-                    fixed_count += j - i
+                        cv_ev = cv_by_note_idx.get(k) if cv_by_note_idx else None
+                        if cv_ev is not None and cv_ev.octave_dots_above > 0:
+                            records.append(
+                                {
+                                    "note_index": k,
+                                    "start_beat": round(fixed[k].start_beat, 4),
+                                    "before_pitch": p,
+                                    "after_pitch": p,
+                                    "suggested_pitch": p,
+                                    "candidates": candidates,
+                                    "reason": "cv_above_octave_dot_protects_high_pitch",
+                                    "evidence_source": "cv_octave_dot",
+                                    "confidence": round(cv_ev.octave_dot_confidence, 3),
+                                    "applied": False,
+                                }
+                            )
+                            continue
+                        if (
+                            cv_ev is not None
+                            and cv_ev.octave_dots_below > 0
+                            and cv_ev.octave_dot_confidence >= min_auto_confidence
+                        ):
+                            conf = max(cv_ev.octave_dot_confidence, 0.85)
+                            fixed[k] = replace(fixed[k], pitch=down_p)
+                            fixed_count += 1
+                            records.append(
+                                {
+                                    "note_index": k,
+                                    "start_beat": round(fixed[k].start_beat, 4),
+                                    "before_pitch": p,
+                                    "after_pitch": down_p,
+                                    "suggested_pitch": down_p,
+                                    "candidates": candidates,
+                                    "reason": "cv_below_octave_dot_and_leap",
+                                    "evidence_source": "cv_octave_dot",
+                                    "confidence": round(conf, 3),
+                                    "applied": True,
+                                }
+                            )
+                        else:
+                            records.append(
+                                {
+                                    "note_index": k,
+                                    "start_beat": round(fixed[k].start_beat, 4),
+                                    "before_pitch": p,
+                                    "after_pitch": p,
+                                    "suggested_pitch": down_p,
+                                    "candidates": candidates,
+                                    "reason": "melodic_leap_without_cv_octave_dot",
+                                    "evidence_source": "melodic_contour_only",
+                                    "confidence": 0.55,
+                                    "applied": False,
+                                }
+                            )
                     i = j
                     continue
         i = j
-    return fixed, fixed_count
+    return fixed, fixed_count, records
+
+
+def _assess_pickup_bar(
+    *,
+    bar_no: int,
+    total_dur: float,
+    bar_beats: float,
+    is_final_bar: bool,
+    implicit_attr: bool,
+    sub_count: int,
+    xml_sec_name: str,
+    xml_rep_start: bool,
+    starts_with_melody: bool,
+) -> tuple[bool, bool, str]:
+    """Assess whether an incomplete bar is a genuine pickup or an error."""
+    if is_final_bar or total_dur >= bar_beats - 0.05:
+        return False, False, "complete_or_final"
+    if total_dur < 0.25 or total_dur > bar_beats - 0.5 + 1e-6:
+        return False, False, "outside_pickup_range"
+    is_clean_subdiv = abs(total_dur * 2.0 - round(total_dur * 2.0)) <= 1e-4
+    if not is_clean_subdiv:
+        return False, True, "non_standard_incomplete_duration"
+    if implicit_attr:
+        return True, False, "musicxml_implicit_pickup"
+    if bar_no == 1 and sub_count == 1 and starts_with_melody:
+        return True, False, "bar1_clean_anacrusis"
+    if (xml_sec_name or xml_rep_start) and sub_count == 1 and starts_with_melody:
+        return True, False, "section_boundary_anacrusis"
+    return False, True, "interior_incomplete_bar_lacks_pickup_evidence"
+
+
+def _remap_chord_offset(
+    beat_off: float,
+    orig_durations: Sequence[float],
+    repaired_durations: Sequence[float],
+) -> float:
+    """Remap a chord beat offset from original event timeline to repaired timeline."""
+    if not orig_durations or len(orig_durations) != len(repaired_durations):
+        return beat_off
+    orig_cursor = 0.0
+    rep_cursor = 0.0
+    for o_dur, r_dur in zip(orig_durations, repaired_durations):
+        o_end = orig_cursor + o_dur
+        if beat_off <= o_end + 1e-6:
+            frac = ((beat_off - orig_cursor) / o_dur) if o_dur > 1e-6 else 0.0
+            frac = max(0.0, min(1.0, frac))
+            return rep_cursor + frac * r_dur
+        orig_cursor = o_end
+        rep_cursor += r_dur
+    return rep_cursor
 
 
 def render_dolce_jianpu_svg(
@@ -333,6 +453,7 @@ def build_score_from_dolce_musicxml(
     title_override: str | None = None,
     version: str = "0.9.0",
     dolce_svg: str | None = None,
+    base_octave: int = 4,
 ) -> Any:
     """Parse MusicXML emitted by ``dolce omr`` into ``ScoreRecognitionResult``."""
     from backend.omr.recognition import RecognitionStatus, ScoreRecognitionResult
@@ -410,6 +531,7 @@ def build_score_from_dolce_musicxml(
     structure_markers: list[dict[str, Any]] = []
     section_hits: list[tuple[int, str]] = []
     pickup_bars: list[dict[str, Any]] = []
+    pickup_candidates_pending: list[dict[str, Any]] = []
     printed_chords: list[tuple[int, float, float, str, int, str, int | None, int]] = []
     unroll_bars: list[dict[str, Any]] = []
     bar_note_lyrics: dict[int, list[tuple[float, str]]] = {}
@@ -533,6 +655,7 @@ def build_score_from_dolce_musicxml(
                     "sub_idx": sub_idx,
                     "sub_count": len(sub_measures),
                     "is_final_bar": xml_idx == total_bars and sub_idx == len(sub_measures) - 1,
+                    "implicit_attr": (m_el.attrib.get("implicit") or "").strip().lower() == "yes",
                     "xml_sec_name": xml_sec_name,
                     "xml_nav_marker": xml_nav_marker,
                     "xml_rep_start": xml_rep_start,
@@ -548,19 +671,15 @@ def build_score_from_dolce_musicxml(
         if not entry.get("empty")
         and abs(sum(ev[2] for ev in entry["sub_events"]) - bar_beats) <= 0.05
     )
-    needs_repair = any(
-        not entry.get("empty")
-        and abs(sum(ev[2] for ev in entry["sub_events"]) - bar_beats) > 0.05
-        for entry in parsed_bars
-    )
     cv_features = (
         extract_cv_bar_features(
             image_path,
             [0 if entry.get("empty") else len(entry["sub_events"]) for entry in parsed_bars],
         )
-        if needs_repair and image_path is not None
+        if image_path is not None
         else {}
     )
+    raw_note_cv_map: dict[int, NoteCVEvidence] = {}
 
     for entry in parsed_bars:
         bar_no += 1
@@ -592,48 +711,75 @@ def build_score_from_dolce_musicxml(
         xml_end_types = entry["xml_end_types"]
 
         total_dur = sum(ev[2] for ev in sub_events)
-        is_clean_pickup = (
-            not is_final_bar
-            and 0.25 <= total_dur <= bar_beats - 0.5 + 1e-6
-            and abs(total_dur * 2.0 - round(total_dur * 2.0)) <= 1e-4
+        starts_with_melody = any(ev[0] == "note" for ev in sub_events[:2])
+        is_clean_pickup, pickup_pending, pickup_reason = _assess_pickup_bar(
+            bar_no=bar_no,
+            total_dur=total_dur,
+            bar_beats=bar_beats,
+            is_final_bar=is_final_bar,
+            implicit_attr=bool(entry.get("implicit_attr")),
+            sub_count=sub_count,
+            xml_sec_name=xml_sec_name,
+            xml_rep_start=xml_rep_start,
+            starts_with_melody=starts_with_melody,
         )
+        if pickup_pending:
+            pickup_candidates_pending.append(
+                {
+                    "bar": bar_no,
+                    "beats": round(total_dur, 4),
+                    "expected_beats": round(bar_beats, 4),
+                    "reason": pickup_reason,
+                    "status": "pending_confirmation",
+                }
+            )
+            warnings.append(
+                f"bar {bar_no}: incomplete bar ({total_dur:g}/{bar_beats:g} beats, {pickup_reason}); marked pending confirmation"
+            )
         actual_bar_dur = float(total_dur) if is_clean_pickup else bar_beats
+        orig_durs = [float(ev[2]) for ev in sub_events]
+        is_rest_flags = [ev[0] == "rest" for ev in sub_events]
+        tie_start_flags = [bool(ev[3]) for ev in sub_events]
+        tie_stop_flags = [bool(ev[4]) for ev in sub_events]
+
         if is_clean_pickup:
-            pickup_bars.append({"bar": bar_no, "beats": round(actual_bar_dur, 4)})
-            repaired_durs = tuple(float(ev[2]) for ev in sub_events)
-        elif abs(total_dur - bar_beats) > 0.05:
+            pickup_bars.append({"bar": bar_no, "beats": round(actual_bar_dur, 4), "reason": pickup_reason})
+            repaired_durs = tuple(orig_durs)
+        else:
             repair = repair_bar_durations(
-                [float(ev[2]) for ev in sub_events],
+                orig_durs,
                 time_sig,
                 bar_beats=actual_bar_dur,
                 template_library=rhythm_lib,
                 cv_evidence=cv_features.get(bar_no),
+                is_rests=is_rest_flags,
+                tie_starts=tie_start_flags,
+                tie_continues=tie_stop_flags,
             )
             repaired_durs = repair.durations
-            if repair.method == "proportional_fallback":
+            if abs(total_dur - bar_beats) > 0.05:
+                if repair.scale_blocked:
+                    actual_bar_dur = max(0.25, float(total_dur))
+                    warnings.append(
+                        f"bar {bar_no}: Dolce durations summed to {total_dur:g} beats; auto-scaling blocked ({repair.method}), please verify"
+                    )
+                elif repair.ambiguous:
+                    warnings.append(
+                        f"bar {bar_no}: Dolce durations summed to {total_dur:g} beats; repaired ({repair.method}, please verify) to {bar_beats:g}"
+                    )
+                else:
+                    warnings.append(
+                        f"bar {bar_no}: Dolce durations summed to {total_dur:g} beats; repaired ({repair.method}) to {bar_beats:g}"
+                    )
+            elif repair.internal_rhythm_error:
                 warnings.append(
-                    f"bar {bar_no}: Dolce durations summed to {total_dur:g} beats; normalized to {bar_beats:g}"
+                    f"bar {bar_no}: total beats valid ({bar_beats:g}) but internal rhythm anomaly detected ({repair.method}); please verify"
                 )
-            elif repair.ambiguous:
-                warnings.append(
-                    f"bar {bar_no}: Dolce durations summed to {total_dur:g} beats; repaired ({repair.method}, please verify) to {bar_beats:g}"
-                )
-            else:
-                warnings.append(
-                    f"bar {bar_no}: Dolce durations summed to {total_dur:g} beats; repaired ({repair.method}) to {bar_beats:g}"
-                )
-        else:
-            repaired_durs = tuple(float(ev[2]) for ev in sub_events)
-
-        scale_factor = (
-            actual_bar_dur / total_dur
-            if (not is_clean_pickup and total_dur > 0 and abs(total_dur - actual_bar_dur) > 1e-4)
-            else 1.0
-        )
 
         cursor = start_beat
         bar_notes: list[MusicNote] = []
         sub_lyric_by_line: dict[int, list[str]] = {}
+        bar_cv_list = cv_features.get(bar_no)
         for ev_idx, (kind, midi, _dur, has_start, has_stop, note_lyr_map) in enumerate(sub_events):
             if note_lyr_map:
                 for l_idx, l_txt in note_lyr_map.items():
@@ -664,6 +810,8 @@ def build_score_from_dolce_musicxml(
                     voice_id=1,
                 )
                 bar_notes.append(note)
+                if bar_cv_list is not None and ev_idx < len(bar_cv_list):
+                    raw_note_cv_map[len(raw_notes)] = bar_cv_list[ev_idx]
                 raw_notes.append(note)
                 tie_starts.append(has_start)
                 tie_continues.append(has_stop)
@@ -696,15 +844,14 @@ def build_score_from_dolce_musicxml(
             )
         )
 
-        # Chords
         valid_chords: list[tuple[float, str, int, str, int | None, int]] = []
         for beat_off, sym in sub_chords:
             try:
                 spec, bass_pc, inv = parse_chord_symbol(sym)
             except ValueError:
                 continue
-            scaled_off = beat_off * scale_factor
-            off_clamped = max(0.0, min(max(0.0, actual_bar_dur - 0.25), scaled_off))
+            remapped_off = _remap_chord_offset(beat_off, orig_durs, repaired_durs)
+            off_clamped = max(0.0, min(max(0.0, actual_bar_dur - 0.25), remapped_off))
             valid_chords.append((off_clamped, spec.symbol, spec.root_pc, spec.quality, bass_pc, inv))
         valid_chords.sort(key=lambda item: item[0])
         for c_idx, (beat_off, sym, root_pc, quality, bass_pc, inv) in enumerate(valid_chords):
@@ -780,9 +927,10 @@ def build_score_from_dolce_musicxml(
 
     # Merge tied notes using explicit MusicXML <tie type="start/stop"/>
     merged_notes: list[MusicNote] = []
+    merged_cv_map: dict[int, NoteCVEvidence] = {}
     tied_count = 0
     pending_tie = False
-    for note, has_start, has_stop in zip(raw_notes, tie_starts, tie_continues):
+    for raw_idx, (note, has_start, has_stop) in enumerate(zip(raw_notes, tie_starts, tie_continues)):
         if (
             (pending_tie or has_stop)
             and merged_notes
@@ -793,11 +941,16 @@ def build_score_from_dolce_musicxml(
             merged_notes[-1] = replace(prev, duration=note.end_beat - prev.start_beat)
             tied_count += 1
         else:
+            if raw_idx in raw_note_cv_map:
+                merged_cv_map[len(merged_notes)] = raw_note_cv_map[raw_idx]
             merged_notes.append(note)
         pending_tie = has_start
 
-    merged_notes, _octave_fixed = _fix_underlined_octave_jumps(
-        merged_notes, tonic_pc=tonic_pc
+    merged_notes, octave_fixed_count, octave_fix_records = _fix_underlined_octave_jumps(
+        merged_notes,
+        tonic_pc=tonic_pc,
+        base_octave=base_octave,
+        cv_by_note_idx=merged_cv_map,
     )
 
     # Build contiguous chord events covering every bar without gaps
@@ -922,7 +1075,11 @@ def build_score_from_dolce_musicxml(
             "engine": DOLCE_JIANPU_ENGINE,
             "model": f"dolce-cli-{version}",
             "tied_notes": tied_count,
+            "base_octave": base_octave,
+            "octave_fixed_count": octave_fixed_count,
+            "octave_fixes": octave_fix_records,
             "pickup_bars": pickup_bars,
+            **({"pickup_candidates_pending": pickup_candidates_pending} if pickup_candidates_pending else {}),
             "chord_grid": chord_grid,
             "printed_chord_count": sum(1 for ev in chord_events if ev.source is ChordSource.PRINTED),
             "lyrics": lyrics,
@@ -1053,6 +1210,9 @@ def build_score_from_dolce_musicxml(
         "lyrics": len(lyrics),
         "playback_bars": len(playback_order),
         "duration_beats": score.total_beats,
+        "octave_fixed_count": octave_fixed_count,
+        "octave_pending_count": sum(1 for r in octave_fix_records if not r.get("applied")),
+        "pickup_pending_count": len(pickup_candidates_pending),
     }
     return ScoreRecognitionResult(
         status=RecognitionStatus.OK,
@@ -1085,6 +1245,7 @@ def recognize_jianpu_with_dolce(
     work_dir: str | Path | None = None,
     title: str | None = None,
     timeout: float = 60.0,
+    base_octave: int = 4,
 ) -> Any:
     """Run local ``dolce omr`` CLI on ``image`` and return ``ScoreRecognitionResult``."""
     path = Path(image)
@@ -1133,6 +1294,7 @@ def recognize_jianpu_with_dolce(
             title_override=title,
             version=version,
             dolce_svg=dolce_svg,
+            base_octave=base_octave,
         )
     finally:
         if tmp_ctx is not None:

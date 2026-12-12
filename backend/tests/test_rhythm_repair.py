@@ -150,3 +150,57 @@ def test_dolce_musicxml_uses_discrete_repair_instead_of_scaling(tmp_path: Path) 
     bar2_durs = [round(n.duration, 4) for n in score.measures[1].notes]
     assert bar2_durs == [1.0, 0.5, 0.75, 0.25, 0.5]
     assert any("repaired (" in w for w in result.warnings)
+
+
+def test_total_beats_match_still_detects_internal_rhythm_and_rest_errors() -> None:
+    ts_44 = TimeSignature(4, 4)
+    # Sum is 4.0, but contains an impossible 0.375/0.625 split and a rest mismatch
+    res = repair_bar_durations(
+        [0.375, 0.625, 1.0, 2.0],
+        ts_44,
+        is_rests=[False, False, True, False],
+    )
+    assert res.bar_valid is True
+    assert res.internal_rhythm_error is True
+    assert res.requires_confirmation is True
+    assert any(d.suspicious for d in res.note_diagnostics)
+
+
+def test_triplet_durations_are_protected_from_forced_normalization() -> None:
+    ts_44 = TimeSignature(4, 4)
+    # Valid triplet (1/3 + 1/3 + 1/3 = 1.0) + 1.0 + 1.5 (sum=3.5, missing 0.5 on last note)
+    raw = [1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0, 1.0, 1.5]
+    res = repair_bar_durations(raw, ts_44)
+    assert sum(res.durations) == pytest.approx(4.0)
+    assert res.protected_tuplet_indices == (0, 1, 2)
+    assert res.durations[:3] == pytest.approx((1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0))
+    assert res.durations[4] == pytest.approx(2.0)
+
+
+def test_auto_inferred_template_cannot_override_high_confidence_cv() -> None:
+    ts_44 = TimeSignature(4, 4)
+    # Auto-inferred template prefers [0.5, 0.5, 1.0, 2.0]
+    lib = VerifiedRhythmLibrary(
+        auto_inferred_bars=[[0.5, 0.5, 1.0, 2.0], [0.5, 0.5, 1.0, 2.0]]
+    )
+    # High-confidence CV says first two notes are 1.0 each (no underline) and last note is 1.0 (not 2.0)
+    cv = [
+        NoteCVEvidence(underline_count=0, has_dot=False, dash_count=0, estimated_duration=1.0, confidence=0.9),
+        NoteCVEvidence(underline_count=0, has_dot=False, dash_count=0, estimated_duration=1.0, confidence=0.9),
+        NoteCVEvidence(underline_count=0, has_dot=False, dash_count=0, estimated_duration=1.0, confidence=0.9),
+        NoteCVEvidence(underline_count=0, has_dot=False, dash_count=0, estimated_duration=1.0, confidence=0.9),
+    ]
+    # Raw [1.0, 1.0, 1.0, 2.0] -> CV strongly supports [1.0, 1.0, 1.0, 1.0] over auto template [0.5, 0.5, 1.0, 2.0]
+    res = repair_bar_durations([1.0, 1.0, 1.0, 2.0], ts_44, template_library=lib, cv_evidence=cv)
+    assert res.durations == pytest.approx((1.0, 1.0, 1.0, 1.0))
+
+
+def test_silent_proportional_scaling_is_blocked_by_default() -> None:
+    ts_44 = TimeSignature(4, 4)
+    # Unsolvable with standard discrete perturbations (33 thirty-second notes summing to 4.125)
+    raw = [0.125] * 33
+    res = repair_bar_durations(raw, ts_44)
+    assert res.scale_blocked is True
+    assert res.requires_confirmation is True
+    assert res.method == "unresolved_no_scaling"
+    assert res.durations == pytest.approx(tuple(raw))

@@ -32,6 +32,9 @@ from backend.api.schemas import (
     SongOut,
     TransitionPlanOut,
     TransitionPlanRequest,
+    VerificationApplyRequest,
+    VerificationApplyResponse,
+    JianpuSvgRequest,
 )
 from backend.audio.audio_renderer import AudioRenderError, list_soundfonts, resolve_soundfont
 from backend.music.musicxml_export import MUSICXML_MEDIA_TYPE, export_musicxml
@@ -271,6 +274,9 @@ def create_recognition(
             song_id,
             asset_id=body.asset_id if body else None,
             kind=body.kind if body else "staff",
+            enable_secondary_verification=bool(
+                body.enable_secondary_verification if body else False
+            ),
             db_path=request.app.state.db_path,
         )
     except ValueError as exc:
@@ -278,6 +284,202 @@ def create_recognition(
     row = store.get_recognition_run(run["id"])
     assert row is not None
     return _recognition_out(row)
+
+
+@router.get("/songs/{song_id}/verification")
+def get_score_verification(song_id: str, store: StoreDep) -> dict[str, Any]:
+    from backend.omr.score_verifier import ScoreVerifier
+
+    if store.get_song(song_id) is None:
+        raise HTTPException(status_code=404, detail=f"song not found: {song_id}")
+    current = store.current_score(song_id)
+    if current is None:
+        raise HTTPException(status_code=404, detail="song has no confirmed score revision")
+    revision, score = current
+    cached = score.metadata.get("verification_report")
+    if isinstance(cached, dict) and cached.get("summary"):
+        return {"song_id": song_id, "revision_id": revision["id"], "report": cached}
+    report = ScoreVerifier().verify(score).to_dict()
+    return {"song_id": song_id, "revision_id": revision["id"], "report": report}
+
+
+@router.post("/songs/{song_id}/verification/apply", response_model=VerificationApplyResponse)
+def apply_score_verification(
+    song_id: str,
+    body: VerificationApplyRequest,
+    store: StoreDep,
+) -> VerificationApplyResponse:
+    from dataclasses import replace as dc_replace
+    from backend.omr.score_verifier import ScoreVerifier, apply_verification_decisions
+
+    if store.get_song(song_id) is None:
+        raise HTTPException(status_code=404, detail=f"song not found: {song_id}")
+    current = store.current_score(song_id)
+    if current is None:
+        raise HTTPException(status_code=404, detail="song has no confirmed score revision")
+    revision, score = current
+    from backend.models.score_verification import VerificationIssue
+
+    cached = score.metadata.get("verification_report")
+    report = ScoreVerifier().verify(score)
+    issues_for_apply = list(report.issues)
+    if isinstance(cached, dict) and isinstance(cached.get("issues"), list) and cached["issues"]:
+        existing_ids = {it.issue_id for it in issues_for_apply}
+        for raw_it in cached["issues"]:
+            if isinstance(raw_it, dict) and raw_it.get("issue_id") not in existing_ids:
+                try:
+                    issues_for_apply.append(VerificationIssue.from_dict(raw_it))
+                except Exception:
+                    continue
+
+    selected: dict[str, Any] = dict(body.decisions or {})
+    if body.accept_high_confidence:
+        for issue in issues_for_apply:
+            if (
+                issue.issue_id not in selected
+                and issue.auto_applicable
+                and issue.confidence >= body.min_confidence
+            ):
+                selected[issue.issue_id] = issue.suggested_value
+
+    revised_score, diff = apply_verification_decisions(
+        score,
+        issues_for_apply,
+        selected_values=selected,
+    )
+    if not diff:
+        return VerificationApplyResponse(
+            song_id=song_id,
+            revision=_revision_summary(revision),
+            applied_count=0,
+            diff=[],
+            report=report.to_dict(),
+        )
+
+    new_report = ScoreVerifier().verify(revised_score)
+    clean_meta = {k: v for k, v in revised_score.metadata.items() if k != "dolce_svg"}
+    revised_score = dc_replace(
+        revised_score,
+        metadata={**clean_meta, "verification_report": new_report.to_dict()},
+    )
+    new_rev = store.add_revision(
+        song_id,
+        revised_score,
+        source="manual",
+        parent_revision_id=revision["id"],
+        validation={"ok": True, "message": body.message or "verification_apply"},
+    )
+    return VerificationApplyResponse(
+        song_id=song_id,
+        revision=_revision_summary(new_rev),
+        applied_count=len(diff),
+        diff=diff,
+        report=new_report.to_dict(),
+    )
+
+
+@router.post("/songs/{song_id}/verification/secondary")
+def run_secondary_verification(song_id: str, store: StoreDep) -> dict[str, Any]:
+    """Run targeted Gemini secondary recognition only on suspicious bars after initial OMR."""
+    from backend.omr.multi_engine_verifier import MultiEngineVerifier
+    from backend.omr.score_verifier import ScoreVerifier
+
+    song = store.get_song(song_id)
+    if song is None:
+        raise HTTPException(status_code=404, detail=f"song not found: {song_id}")
+    current = store.current_score(song_id)
+    if current is None:
+        raise HTTPException(status_code=404, detail="song has no confirmed score revision")
+    revision, score = current
+
+    image_path: Path | None = None
+    run_id = song.get("latest_recognition_run_id") or revision.get("recognition_run_id")
+    if run_id:
+        run_row = store.get_recognition_run(run_id)
+        if run_row and run_row.get("source_asset_id"):
+            asset = store.get_asset(run_row["source_asset_id"])
+            if asset and asset.get("path") and Path(asset["path"]).is_file():
+                image_path = Path(asset["path"])
+
+    base_report = ScoreVerifier().verify(score, image_path=image_path)
+    if not base_report.issues:
+        return {
+            "song_id": song_id,
+            "revision_id": revision["id"],
+            "report": base_report.to_dict(),
+            "secondary_stats": {"bars_checked": 0, "skipped_reason": "no_suspicious_issues"},
+        }
+    if image_path is None:
+        return {
+            "song_id": song_id,
+            "revision_id": revision["id"],
+            "report": base_report.to_dict(),
+            "secondary_stats": {"bars_checked": 0, "skipped_reason": "missing_source_image"},
+        }
+
+    updated = MultiEngineVerifier().verify_suspicious_bars(
+        score,
+        base_report,
+        image_path=image_path,
+        enabled=True,
+    )
+    return {
+        "song_id": song_id,
+        "revision_id": revision["id"],
+        "report": updated.to_dict(),
+        "secondary_stats": updated.metadata.get("secondary_verification", {"bars_checked": 0}),
+    }
+
+
+@router.post("/songs/{song_id}/jianpu-svg")
+def render_live_jianpu_svg(
+    song_id: str,
+    store: StoreDep,
+    body: JianpuSvgRequest | None = None,
+) -> dict[str, Any]:
+    """Render current or live-edited notes via Dolce native Jianpu SVG typesetter."""
+    import tempfile
+    from dataclasses import replace as dc_replace
+    from backend.models.song_score import MusicNote, with_measure_notes
+    from backend.omr.dolce_jianpu import render_dolce_jianpu_svg
+
+    song = store.get_song(song_id)
+    if song is None:
+        raise HTTPException(status_code=404, detail=f"song not found: {song_id}")
+    current = store.current_score(song_id)
+    if current is None:
+        raise HTTPException(status_code=404, detail="song has no confirmed score revision")
+    _revision, score = current
+
+    target_score = score
+    if body and body.notes is not None:
+        live_notes = tuple(
+            MusicNote(
+                pitch=int(n["pitch"]),
+                start_beat=float(n["start_beat"]),
+                duration=float(n["duration"]),
+                velocity=int(n.get("velocity", 80)),
+                voice=int(n.get("voice", 0)),
+                part_id=str(n.get("part_id", "P1")),
+                staff_id=int(n.get("staff_id", 1)),
+                voice_id=int(n.get("voice_id", 1)),
+            )
+            for n in body.notes
+        )
+        target_score = dc_replace(
+            score,
+            notes=live_notes,
+            measures=with_measure_notes(score.measures, live_notes),
+        )
+
+    exported = export_musicxml(target_score, title=song["title"] or target_score.title)
+    with tempfile.TemporaryDirectory(prefix="dolce_live_svg_") as tmp_dir:
+        xml_path = Path(tmp_dir) / "live.musicxml"
+        xml_path.write_text(exported.xml, encoding="utf-8")
+        svg = render_dolce_jianpu_svg(xml_path)
+    if not svg:
+        raise HTTPException(status_code=503, detail="Dolce 原生排印不可用或渲染失败")
+    return {"svg": svg}
 
 
 @router.get("/recognitions/{run_id}", response_model=RecognitionOut)

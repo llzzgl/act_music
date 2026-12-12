@@ -68,7 +68,123 @@ export async function startRecognition(
   return request<Recognition>(`/songs/${songId}/recognitions`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ asset_id: assetId, kind }),
+    body: JSON.stringify({
+      asset_id: assetId,
+      kind,
+    }),
+  });
+}
+
+export type VerificationBBox = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  normalized: boolean;
+  page: number;
+};
+
+export type VerificationCandidate = {
+  value: unknown;
+  label: string;
+  score: number;
+  confidence: number;
+  reason: string;
+  evidence_sources: string[];
+  metadata?: Record<string, unknown>;
+};
+
+export type VerificationIssue = {
+  issue_id: string;
+  bar_number: number;
+  note_index: number | null;
+  note_start_beat: number | null;
+  category: "duration" | "pitch" | "octave" | "structure";
+  severity: "info" | "warning" | "error";
+  original_value: unknown;
+  suggested_value: unknown;
+  candidates: VerificationCandidate[];
+  reason: string;
+  evidence_sources: string[];
+  confidence: number;
+  auto_applicable: boolean;
+  status: string;
+  bbox: VerificationBBox | null;
+  metadata?: Record<string, unknown>;
+};
+
+export type VerificationSummary = {
+  total_notes: number;
+  normal_notes: number;
+  duration_issues: number;
+  pitch_issues: number;
+  octave_issues: number;
+  structure_issues: number;
+  auto_fixable_count: number;
+  high_confidence_count: number;
+};
+
+export type ScoreVerificationReport = {
+  score_id: string;
+  source_type: string;
+  engine: string;
+  summary: VerificationSummary;
+  issues: VerificationIssue[];
+  before_after_diff?: Record<string, unknown>[];
+  metadata?: Record<string, unknown>;
+};
+
+export async function getScoreVerification(
+  songId: string,
+): Promise<{ song_id: string; revision_id: string; report: ScoreVerificationReport }> {
+  return request<{ song_id: string; revision_id: string; report: ScoreVerificationReport }>(
+    `/songs/${songId}/verification`,
+  );
+}
+
+export async function applyScoreVerification(
+  songId: string,
+  body: {
+    decisions?: Record<string, unknown>;
+    accept_high_confidence?: boolean;
+    min_confidence?: number;
+    message?: string;
+  },
+): Promise<{
+  song_id: string;
+  revision: Revision;
+  applied_count: number;
+  diff: Record<string, unknown>[];
+  report: ScoreVerificationReport;
+}> {
+  return request(`/songs/${songId}/verification/apply`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+export async function runSecondaryVerification(
+  songId: string,
+): Promise<{
+  song_id: string;
+  revision_id: string;
+  report: ScoreVerificationReport;
+  secondary_stats: Record<string, unknown>;
+}> {
+  return request(`/songs/${songId}/verification/secondary`, {
+    method: "POST",
+  });
+}
+
+export async function renderJianpuSvg(
+  songId: string,
+  notes?: ScoreNote[],
+): Promise<{ svg: string }> {
+  return request<{ svg: string }>(`/songs/${songId}/jianpu-svg`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(notes ? { notes } : {}),
   });
 }
 

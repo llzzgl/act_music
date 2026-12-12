@@ -1,27 +1,28 @@
 """Rigorous, music-theory- and CV-guided rhythm repair for Jianpu OMR bars.
 
 Replaces naive proportional bar scaling (``dur * bar_beats / total_dur``) with a
-three-layer repair pipeline:
+three-layer repair and verification pipeline:
 
 1. **Discrete Music-Theory & Metric-Grid Solver**: Searches over valid
    power-of-two underline transforms (``x0.5``, ``x0.25``, ``x2``) and dot
    transforms (``x1.5``, ``/1.5``, ``x0.75``) to hit ``bar_beats`` exactly while
-   aligning note boundaries to the meter's strong/compound subdivisions (e.g.
-   beat 4 / ``1.5`` in ``6/8``).
-2. **Song-Level Verified Template Prior**: Collects uncorrupted bars in the same
-   score (where ``sum(dur) == bar_beats``) and prefers candidate solutions
-   matching recurring rhythmic motifs of the same note count.
+   aligning note/rest boundaries to the meter's strong/compound subdivisions
+   (e.g. beat 4 / ``1.5`` in ``6/8``), protecting tuplets/triplets and cross-bar
+   ties, and checking internal note-level errors even when bar totals match.
+2. **Tiered Song-Level Template Prior**: Distinguishes ``human_confirmed``
+   (high-confidence) vs. ``auto_inferred`` (low-confidence) rhythmic templates,
+   forbidding low-confidence templates from overriding high-confidence CV cues.
 3. **Local CV Feature Verification**: When the source image is available and
-   barlines align cleanly, inspects each note slot in the anomalous bar for
-   horizontal underlines, augmentation dots, and prolongation dashes to bias the
-   discrete solver toward visually supported durations.
+   barlines align cleanly, inspects each note/rest slot in the bar for
+   horizontal underlines, augmentation dots, prolongation dashes, and
+   above/below octave dots.
 """
 
 from __future__ import annotations
 
 import math
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Sequence
 
@@ -49,6 +50,14 @@ _VALID_DURATIONS: tuple[float, ...] = (
     4.0,
 )
 
+# Standard tuplet durations (triplets in quarter/eighth/half beats)
+_TRIPLET_DURATIONS: tuple[float, ...] = (
+    1.0 / 6.0,   # sixteenth triplet
+    1.0 / 3.0,   # eighth triplet
+    2.0 / 3.0,   # quarter triplet
+    4.0 / 3.0,   # half triplet
+)
+
 # (multiplier, edit_cost, label)
 _TRANSFORM_PRIORS: tuple[tuple[float, float, str], ...] = (
     (1.0, 0.0, "keep"),
@@ -57,6 +66,7 @@ _TRANSFORM_PRIORS: tuple[tuple[float, float, str], ...] = (
     (0.75, 1.25, "recover_underline_and_dot"),
     (2.0, 1.30, "drop_underline"),
     (1.0 / 1.5, 1.40, "drop_dot"),
+    (4.0 / 3.0, 0.95, "dot_to_dash"),
     (0.25, 1.70, "recover_double_underline"),
     (0.375, 1.85, "recover_double_underline_and_dot"),
 )
@@ -64,48 +74,119 @@ _TRANSFORM_PRIORS: tuple[tuple[float, float, str], ...] = (
 
 @dataclass(frozen=True)
 class NoteCVEvidence:
-    """Visual rhythm cues extracted from one note slot in the source image."""
+    """Visual rhythm and octave cues extracted from one note/rest slot."""
 
-    underline_count: int
-    has_dot: bool
-    dash_count: int
-    estimated_duration: float
-    confidence: float
+    underline_count: int = 0
+    has_dot: bool = False
+    dash_count: int = 0
+    estimated_duration: float = 1.0
+    confidence: float = 0.0
+    octave_dots_above: int = 0
+    octave_dots_below: int = 0
+    octave_dot_confidence: float = 0.0
+
+
+@dataclass(frozen=True)
+class NoteDurationDiagnostic:
+    """Per-event diagnostic produced during bar- and note-level validation."""
+
+    index: int
+    is_rest: bool
+    raw_duration: float
+    repaired_duration: float
+    issue: str | None = None
+    protected_tuplet: bool = False
+    tie_role: str | None = None  # "start" | "stop" | "continue" | None
+    confidence: float = 1.0
+
+    @property
+    def suspicious(self) -> bool:
+        return self.issue is not None
 
 
 @dataclass(frozen=True)
 class BarRepairResult:
-    """Outcome of repairing one bar's note/rest durations."""
+    """Outcome of validating and repairing one bar's note/rest durations."""
 
     durations: tuple[float, ...]
     method: str
     ambiguous: bool
     cost: float
     cv_used: bool = False
+    bar_valid: bool = True
+    internal_rhythm_error: bool = False
+    requires_confirmation: bool = False
+    scale_blocked: bool = False
+    protected_tuplet_indices: tuple[int, ...] = ()
+    note_diagnostics: tuple[NoteDurationDiagnostic, ...] = ()
 
 
 class VerifiedRhythmLibrary:
-    """Frequency-indexed library of uncorrupted bar rhythms from the same score."""
+    """Tiered frequency-indexed library of bar rhythms from the same score.
 
-    def __init__(self, verified_bars: Sequence[Sequence[float]] = ()) -> None:
-        self._by_len: dict[int, Counter[tuple[int, ...]]] = {}
+    Distinguishes ``human_confirmed`` templates (high trust) from
+    ``auto_inferred`` templates (bars whose raw sum happened to equal
+    ``bar_beats`` without human verification).
+    """
+
+    def __init__(
+        self,
+        verified_bars: Sequence[Sequence[float]] = (),
+        *,
+        human_confirmed_bars: Sequence[Sequence[float]] = (),
+        auto_inferred_bars: Sequence[Sequence[float]] = (),
+    ) -> None:
+        self._auto_by_len: dict[int, Counter[tuple[int, ...]]] = {}
+        self._human_by_len: dict[int, Counter[tuple[int, ...]]] = {}
         for bar in verified_bars:
-            self.add(bar)
+            self.add(bar, tier="human_confirmed")
+        for bar in human_confirmed_bars:
+            self.add(bar, tier="human_confirmed")
+        for bar in auto_inferred_bars:
+            self.add(bar, tier="auto_inferred")
 
-    def add(self, durations: Sequence[float]) -> None:
+    def add(
+        self,
+        durations: Sequence[float],
+        *,
+        tier: str = "auto_inferred",
+    ) -> None:
         if not durations:
             return
         key = tuple(max(1, round(d / _UNIT)) for d in durations)
-        self._by_len.setdefault(len(key), Counter())[key] += 1
+        target = self._human_by_len if tier == "human_confirmed" else self._auto_by_len
+        target.setdefault(len(key), Counter())[key] += 1
+
+    @property
+    def templates(self) -> dict[int, Counter[tuple[int, ...]]]:
+        merged: dict[int, Counter[tuple[int, ...]]] = {}
+        for k, c in self._human_by_len.items():
+            merged.setdefault(k, Counter()).update(c)
+        for k, c in self._auto_by_len.items():
+            merged.setdefault(k, Counter()).update(c)
+        return merged
+
+    def template_bonus_with_tier(
+        self,
+        durations_units: Sequence[int],
+    ) -> tuple[float, str | None]:
+        """Return ``(bonus, tier)`` where negative values reward matching templates."""
+        key = tuple(durations_units)
+        human_counter = self._human_by_len.get(len(key))
+        if human_counter:
+            freq = human_counter.get(key, 0)
+            if freq > 0:
+                return -1.25 * min(2.5, math.log1p(freq)), "human_confirmed"
+        auto_counter = self._auto_by_len.get(len(key))
+        if auto_counter:
+            freq = auto_counter.get(key, 0)
+            if freq > 0:
+                return -0.35 * min(2.0, math.log1p(freq)), "auto_inferred"
+        return 0.0, None
 
     def template_bonus(self, durations_units: Sequence[int]) -> float:
-        counter = self._by_len.get(len(durations_units))
-        if not counter:
-            return 0.0
-        freq = counter.get(tuple(durations_units), 0)
-        if freq <= 0:
-            return 0.0
-        return -0.45 * min(2.5, math.log1p(freq))
+        bonus, _tier = self.template_bonus_with_tier(durations_units)
+        return bonus
 
 
 def _snap_duration(value: float) -> float | None:
@@ -119,6 +200,43 @@ def _snap_duration(value: float) -> float | None:
     return best
 
 
+def _is_triplet_duration(value: float) -> bool:
+    return any(abs(value - t) <= 0.025 for t in _TRIPLET_DURATIONS)
+
+
+def is_valid_note_duration(duration: float, *, allow_tuplet: bool = True) -> bool:
+    """Return True if duration matches a standard musical value or (optionally) a triplet."""
+    if _snap_duration(duration) is not None:
+        return True
+    return bool(allow_tuplet and _is_triplet_duration(duration))
+
+
+def detect_protected_tuplet_indices(
+    raw_durations: Sequence[float],
+    explicit_tuplet_indices: Sequence[int] | None = None,
+) -> set[int]:
+    """Identify indices belonging to triplets/tuplets that must not be normalized."""
+    protected: set[int] = set(explicit_tuplet_indices or ())
+    n = len(raw_durations)
+    # Any note already carrying an unmistakable triplet duration (1/3, 2/3, 1/6, 4/3)
+    for idx, dur in enumerate(raw_durations):
+        if _is_triplet_duration(dur):
+            protected.add(idx)
+
+    # Also protect 3-note equal-sum groups summing to 0.5, 1.0, 2.0, 4.0
+    i = 0
+    while i + 2 < n:
+        grp = raw_durations[i : i + 3]
+        grp_sum = sum(grp)
+        if any(abs(grp_sum - target) <= 0.03 for target in (0.5, 1.0, 2.0, 4.0)):
+            if all(_is_triplet_duration(d) for d in grp):
+                protected.update((i, i + 1, i + 2))
+                i += 3
+                continue
+        i += 1
+    return protected
+
+
 def _is_compound_68(time_sig: TimeSignature) -> bool:
     return time_sig.numerator == 6 and time_sig.denominator == 8
 
@@ -129,10 +247,9 @@ def _boundary_score(
     bar_units: int,
     time_sig: TimeSignature,
 ) -> float:
-    """Metric-grid alignment cost for a note spanning ``[start_units, end_units)``."""
+    """Metric-grid alignment cost for a note/rest spanning ``[start_units, end_units)``."""
     cost = 0.0
     if _is_compound_68(time_sig) and bar_units == 24:
-        # 6/8: 1.5 beats = 12 units (compound half-bar), 0.5 beat = 4 units (eighth)
         if end_units == 12:
             cost -= 0.35
         if start_units < 12 < end_units and not (start_units == 0 and end_units == 24):
@@ -158,21 +275,30 @@ def _note_candidates(
     raw_dur: float,
     bar_beats: float,
     cv_note: NoteCVEvidence | None,
+    *,
+    is_rest: bool = False,
+    tie_role: str | None = None,
 ) -> list[tuple[int, float]]:
     """Return ``[(units, cost), ...]`` for one note/rest."""
     by_units: dict[int, float] = {}
-    for mult, base_cost, _label in _TRANSFORM_PRIORS:
+    for mult, base_cost, label in _TRANSFORM_PRIORS:
         candidate = _snap_duration(raw_dur * mult)
         if candidate is None or candidate > bar_beats + _EPS:
             continue
         units = max(1, round(candidate / _UNIT))
         cost = base_cost
+        # Rests rarely gain dots from misread underlines, slightly higher prior cost for dot changes
+        if is_rest and "dot" in label:
+            cost += 0.20
+        # Cross-bar tied notes at bar edges should prefer keeping duration unless CV disagrees
+        if tie_role in {"start", "stop", "continue"} and mult != 1.0:
+            cost += 0.30
         if cv_note is not None and cv_note.confidence >= 0.35:
             cv_units = max(1, round(cv_note.estimated_duration / _UNIT))
             if units == cv_units:
-                cost -= 0.65 * cv_note.confidence
+                cost -= 0.75 * cv_note.confidence
             elif mult == 1.0:
-                cost += 0.45 * cv_note.confidence
+                cost += 0.55 * cv_note.confidence
         prev = by_units.get(units)
         if prev is None or cost < prev:
             by_units[units] = cost
@@ -183,6 +309,138 @@ def _note_candidates(
     return sorted(by_units.items(), key=lambda item: (item[1], item[0]))
 
 
+def _validate_note_level_when_total_matches(
+    raw_durations: Sequence[float],
+    time_sig: TimeSignature,
+    target_beats: float,
+    *,
+    is_rests: Sequence[bool],
+    tie_roles: Sequence[str | None],
+    protected_tuplets: set[int],
+    cv_evidence: Sequence[NoteCVEvidence] | None,
+    template_library: VerifiedRhythmLibrary | None,
+) -> tuple[bool, list[NoteDurationDiagnostic], tuple[float, ...] | None, str | None]:
+    """Validate individual notes/rests even when ``sum(raw_durations) == target_beats``.
+
+    Detects:
+    - Invalid / non-standard durations (not snapped to valid musical grid and not protected tuplets)
+    - High-confidence CV mismatch on individual notes/rests
+    - Rest duration anomalies (e.g. rest crossing compound/half-bar boundary)
+    - Internal rhythm errors where swapping/transforming two or more notes preserves
+      ``target_beats`` while resolving CV or severe metric-grid conflicts.
+    """
+    n = len(raw_durations)
+    cv_aligned = cv_evidence is not None and len(cv_evidence) == n
+    issues_by_idx: dict[int, str] = {}
+
+    cursor = 0.0
+    for idx, dur in enumerate(raw_durations):
+        if idx in protected_tuplets:
+            cursor += dur
+            continue
+        snapped = _snap_duration(dur)
+        if snapped is None:
+            issues_by_idx[idx] = "invalid_note_duration" if not is_rests[idx] else "invalid_rest_duration"
+        elif is_rests[idx]:
+            # Flag rests that awkwardly straddle strong compound/half-bar boundaries
+            if _is_compound_68(time_sig) and cursor < 1.5 - _EPS and cursor + dur > 1.5 + _EPS and not (cursor < _EPS and dur >= 3.0 - _EPS):
+                issues_by_idx[idx] = "rest_crosses_compound_beat"
+            elif time_sig.numerator == 4 and time_sig.denominator == 4 and cursor < 2.0 - _EPS and cursor + dur > 2.0 + _EPS and not (cursor < _EPS and dur >= 4.0 - _EPS):
+                issues_by_idx[idx] = "rest_crosses_half_bar"
+
+        if cv_aligned:
+            cv_n = cv_evidence[idx]
+            if cv_n.confidence >= 0.60 and abs(cv_n.estimated_duration - dur) >= 0.24:
+                issues_by_idx[idx] = "cv_duration_mismatch"
+        cursor += dur
+
+    internal_error = bool(issues_by_idx)
+    repaired_tuple: tuple[float, ...] | None = None
+    repaired_method: str | None = None
+
+    # If internal errors exist and no protected tuplets block integer-unit DP, check
+    # if a valid permutation/repair exists that resolves CV/metric conflicts.
+    if internal_error and not protected_tuplets:
+        bar_units = max(1, round(target_beats / _UNIT))
+        raw_units = tuple(max(1, round(d / _UNIT)) for d in raw_durations)
+        if sum(raw_units) == bar_units:
+            cands = [
+                _note_candidates(
+                    raw_durations[i],
+                    target_beats,
+                    cv_evidence[i] if cv_aligned else None,
+                    is_rest=is_rests[i],
+                    tie_role=tie_roles[i],
+                )
+                for i in range(n)
+            ]
+            states: dict[int, list[tuple[float, tuple[int, ...]]]] = {0: [(0.0, ())]}
+            for idx in range(n):
+                next_states: dict[int, list[tuple[float, tuple[int, ...]]]] = {}
+                remaining = n - 1 - idx
+                for cur_u, paths in states.items():
+                    for dur_u, step_cost in cands[idx]:
+                        nxt_u = cur_u + dur_u
+                        if nxt_u + remaining > bar_units:
+                            continue
+                        if idx == n - 1 and nxt_u != bar_units:
+                            continue
+                        m_cost = _boundary_score(cur_u, nxt_u, bar_units, time_sig)
+                        bucket = next_states.setdefault(nxt_u, [])
+                        for base_c, path in paths:
+                            bucket.append((base_c + step_cost + m_cost, (*path, dur_u)))
+                states = {
+                    u: sorted(b, key=lambda x: x[0])[:6] for u, b in next_states.items()
+                }
+                if not states:
+                    break
+            sols = states.get(bar_units, [])
+            if sols:
+                raw_sol_cost = sum(
+                    _boundary_score(sum(raw_units[:i]), sum(raw_units[: i + 1]), bar_units, time_sig)
+                    for i in range(n)
+                )
+                if cv_aligned:
+                    for i in range(n):
+                        cv_n = cv_evidence[i]
+                        if cv_n.confidence >= 0.35:
+                            cv_u = max(1, round(cv_n.estimated_duration / _UNIT))
+                            if raw_units[i] == cv_u:
+                                raw_sol_cost -= 0.75 * cv_n.confidence
+                            else:
+                                raw_sol_cost += 0.55 * cv_n.confidence
+                best_cost, best_path = sols[0]
+                if best_path != raw_units and best_cost < raw_sol_cost - 0.15:
+                    # Ensure low-confidence auto_inferred template does not override high-conf CV
+                    allow_fix = True
+                    if cv_aligned:
+                        for i in range(n):
+                            if cv_evidence[i].confidence >= 0.70:
+                                cv_u = max(1, round(cv_evidence[i].estimated_duration / _UNIT))
+                                if raw_units[i] == cv_u and best_path[i] != cv_u:
+                                    allow_fix = False
+                                    break
+                    if allow_fix:
+                        repaired_tuple = tuple(round(u * _UNIT, 6) for u in best_path)
+                        repaired_method = "internal_cv_repair" if cv_aligned else "internal_metric_repair"
+
+    final_durs = repaired_tuple if repaired_tuple is not None else tuple(float(d) for d in raw_durations)
+    diagnostics = [
+        NoteDurationDiagnostic(
+            index=i,
+            is_rest=is_rests[i],
+            raw_duration=float(raw_durations[i]),
+            repaired_duration=float(final_durs[i]),
+            issue=issues_by_idx.get(i),
+            protected_tuplet=i in protected_tuplets,
+            tie_role=tie_roles[i],
+            confidence=(cv_evidence[i].confidence if cv_aligned else (0.5 if i in issues_by_idx else 0.95)),
+        )
+        for i in range(n)
+    ]
+    return internal_error, diagnostics, repaired_tuple, repaired_method
+
+
 def repair_bar_durations(
     raw_durations: Sequence[float],
     time_sig: TimeSignature,
@@ -190,30 +448,167 @@ def repair_bar_durations(
     bar_beats: float | None = None,
     template_library: VerifiedRhythmLibrary | None = None,
     cv_evidence: Sequence[NoteCVEvidence] | None = None,
+    is_rests: Sequence[bool] | None = None,
+    tie_starts: Sequence[bool] | None = None,
+    tie_continues: Sequence[bool] | None = None,
+    explicit_tuplet_indices: Sequence[int] | None = None,
+    allow_proportional_fallback: bool = False,
     top_k: int = 6,
 ) -> BarRepairResult:
-    """Repair an anomalous bar's durations to sum exactly to ``bar_beats``."""
+    """Validate and repair a bar's note/rest durations without silent scaling."""
     target_beats = float(bar_beats if bar_beats is not None else time_sig.bar_beats)
     n = len(raw_durations)
     if n == 0:
         return BarRepairResult(durations=(), method="empty", ambiguous=False, cost=0.0)
 
+    rest_flags = tuple(bool(r) for r in is_rests) if is_rests and len(is_rests) == n else (False,) * n
+    tie_roles: list[str | None] = []
+    for i in range(n):
+        has_start = bool(tie_starts[i]) if tie_starts and len(tie_starts) == n else False
+        has_stop = bool(tie_continues[i]) if tie_continues and len(tie_continues) == n else False
+        if has_start and has_stop:
+            tie_roles.append("continue")
+        elif has_start:
+            tie_roles.append("start")
+        elif has_stop:
+            tie_roles.append("stop")
+        else:
+            tie_roles.append(None)
+
+    protected_tuplets = detect_protected_tuplet_indices(raw_durations, explicit_tuplet_indices)
     total_raw = sum(raw_durations)
-    if abs(total_raw - target_beats) <= 0.05:
+    bar_total_valid = abs(total_raw - target_beats) <= 0.05
+    cv_aligned = cv_evidence is not None and len(cv_evidence) == n
+
+    # 1. Even when bar total matches target_beats, run note-level & rest-level validation.
+    if bar_total_valid:
+        internal_err, diagnostics, internal_repaired, internal_method = (
+            _validate_note_level_when_total_matches(
+                raw_durations,
+                time_sig,
+                target_beats,
+                is_rests=rest_flags,
+                tie_roles=tie_roles,
+                protected_tuplets=protected_tuplets,
+                cv_evidence=cv_evidence,
+                template_library=template_library,
+            )
+        )
+        if internal_repaired is not None and internal_method is not None:
+            return BarRepairResult(
+                durations=internal_repaired,
+                method=internal_method,
+                ambiguous=False,
+                cost=0.1,
+                cv_used=cv_aligned,
+                bar_valid=True,
+                internal_rhythm_error=True,
+                requires_confirmation=True,
+                protected_tuplet_indices=tuple(sorted(protected_tuplets)),
+                note_diagnostics=tuple(diagnostics),
+            )
         return BarRepairResult(
             durations=tuple(float(d) for d in raw_durations),
-            method="already_valid",
-            ambiguous=False,
+            method="tuplet_protected" if protected_tuplets else ("internal_rhythm_warning" if internal_err else "already_valid"),
+            ambiguous=internal_err,
             cost=0.0,
+            cv_used=cv_aligned,
+            bar_valid=True,
+            internal_rhythm_error=internal_err,
+            requires_confirmation=internal_err,
+            protected_tuplet_indices=tuple(sorted(protected_tuplets)),
+            note_diagnostics=tuple(diagnostics),
+        )
+
+    # 2. If the bar contains protected tuplets, freeze tuplet notes and repair only non-tuplet notes.
+    if protected_tuplets:
+        non_tuplet_indices = [i for i in range(n) if i not in protected_tuplets]
+        tuplet_sum = sum(raw_durations[i] for i in protected_tuplets)
+        remaining_beats = target_beats - tuplet_sum
+        if non_tuplet_indices and remaining_beats > _EPS:
+            sub_res = repair_bar_durations(
+                [raw_durations[i] for i in non_tuplet_indices],
+                time_sig,
+                bar_beats=remaining_beats,
+                template_library=None,
+                cv_evidence=([cv_evidence[i] for i in non_tuplet_indices] if cv_aligned else None),
+                is_rests=[rest_flags[i] for i in non_tuplet_indices],
+                tie_starts=([tie_starts[i] for i in non_tuplet_indices] if tie_starts and len(tie_starts) == n else None),
+                tie_continues=([tie_continues[i] for i in non_tuplet_indices] if tie_continues and len(tie_continues) == n else None),
+                explicit_tuplet_indices=(),
+                allow_proportional_fallback=False,
+                top_k=top_k,
+            )
+            if not sub_res.scale_blocked and abs(sum(sub_res.durations) - remaining_beats) <= 0.05:
+                merged = list(float(d) for d in raw_durations)
+                for sub_pos, orig_idx in enumerate(non_tuplet_indices):
+                    merged[orig_idx] = sub_res.durations[sub_pos]
+                diagnostics = tuple(
+                    NoteDurationDiagnostic(
+                        index=i,
+                        is_rest=rest_flags[i],
+                        raw_duration=float(raw_durations[i]),
+                        repaired_duration=merged[i],
+                        issue=(
+                            "repaired_duration"
+                            if i not in protected_tuplets and abs(merged[i] - raw_durations[i]) > 1e-4
+                            else None
+                        ),
+                        protected_tuplet=i in protected_tuplets,
+                        tie_role=tie_roles[i],
+                        confidence=cv_evidence[i].confidence if cv_aligned else 0.85,
+                    )
+                    for i in range(n)
+                )
+                return BarRepairResult(
+                    durations=tuple(merged),
+                    method="tuplet_protected_repair",
+                    ambiguous=sub_res.ambiguous,
+                    cost=sub_res.cost,
+                    cv_used=cv_aligned,
+                    bar_valid=False,
+                    internal_rhythm_error=False,
+                    requires_confirmation=sub_res.ambiguous,
+                    scale_blocked=False,
+                    protected_tuplet_indices=tuple(sorted(protected_tuplets)),
+                    note_diagnostics=diagnostics,
+                )
+
+        diagnostics = tuple(
+            NoteDurationDiagnostic(
+                index=i,
+                is_rest=rest_flags[i],
+                raw_duration=float(raw_durations[i]),
+                repaired_duration=float(raw_durations[i]),
+                issue="tuplet_preserved_bar_mismatch" if i in protected_tuplets else "bar_total_mismatch",
+                protected_tuplet=i in protected_tuplets,
+                tie_role=tie_roles[i],
+                confidence=cv_evidence[i].confidence if cv_aligned else 0.5,
+            )
+            for i in range(n)
+        )
+        return BarRepairResult(
+            durations=tuple(float(d) for d in raw_durations),
+            method="tuplet_protected_unresolved",
+            ambiguous=True,
+            cost=50.0,
+            cv_used=cv_aligned,
+            bar_valid=False,
+            internal_rhythm_error=True,
+            requires_confirmation=True,
+            scale_blocked=True,
+            protected_tuplet_indices=tuple(sorted(protected_tuplets)),
+            note_diagnostics=diagnostics,
         )
 
     bar_units = max(1, round(target_beats / _UNIT))
-    cv_aligned = cv_evidence is not None and len(cv_evidence) == n
     candidates_per_note = [
         _note_candidates(
             raw_durations[i],
             target_beats,
             cv_evidence[i] if cv_aligned else None,
+            is_rest=rest_flags[i],
+            tie_role=tie_roles[i],
         )
         for i in range(n)
     ]
@@ -235,7 +630,6 @@ def repair_bar_durations(
                 bucket = next_states.setdefault(nxt_u, [])
                 for base_c, path in paths:
                     bucket.append((base_c + step_cost + metric_cost, (*path, dur_u)))
-        # Prune each bucket to top_k
         states = {
             u: sorted(bucket, key=lambda item: item[0])[:top_k]
             for u, bucket in next_states.items()
@@ -245,7 +639,33 @@ def repair_bar_durations(
 
     solutions = states.get(bar_units, [])
     if not solutions:
-        # Proportional fallback quantized to 0.125-beat grid
+        if not allow_proportional_fallback:
+            diagnostics = tuple(
+                NoteDurationDiagnostic(
+                    index=i,
+                    is_rest=rest_flags[i],
+                    raw_duration=float(raw_durations[i]),
+                    repaired_duration=float(raw_durations[i]),
+                    issue="unresolved_bar_duration",
+                    protected_tuplet=False,
+                    tie_role=tie_roles[i],
+                    confidence=cv_evidence[i].confidence if cv_aligned else 0.4,
+                )
+                for i in range(n)
+            )
+            return BarRepairResult(
+                durations=tuple(float(d) for d in raw_durations),
+                method="unresolved_no_scaling",
+                ambiguous=True,
+                cost=99.0,
+                cv_used=cv_aligned,
+                bar_valid=False,
+                internal_rhythm_error=True,
+                requires_confirmation=True,
+                scale_blocked=True,
+                note_diagnostics=diagnostics,
+            )
+
         scale = target_beats / total_raw if total_raw > 0 else 1.0
         scaled: list[float] = []
         cursor = 0.0
@@ -262,12 +682,27 @@ def repair_bar_durations(
             ambiguous=True,
             cost=99.0,
             cv_used=cv_aligned,
+            bar_valid=False,
+            internal_rhythm_error=True,
+            requires_confirmation=True,
         )
 
-    # Apply Layer 2 template prior
+    # Apply Layer 2 tiered template prior while protecting high-confidence CV cues
     rescored: list[tuple[float, tuple[int, ...], bool]] = []
     for cost, path in solutions:
-        bonus = template_library.template_bonus(path) if template_library is not None else 0.0
+        bonus = 0.0
+        tier = None
+        if template_library is not None:
+            bonus, tier = template_library.template_bonus_with_tier(path)
+        # Never allow low-confidence auto_inferred templates to override high-confidence CV evidence
+        if tier == "auto_inferred" and cv_aligned:
+            conflicts_high_cv = any(
+                cv_evidence[i].confidence >= 0.70
+                and path[i] != max(1, round(cv_evidence[i].estimated_duration / _UNIT))
+                for i in range(n)
+            )
+            if conflicts_high_cv:
+                bonus = 0.0
         rescored.append((cost + bonus, path, bonus < 0.0))
     rescored.sort(key=lambda item: item[0])
 
@@ -280,17 +715,36 @@ def repair_bar_durations(
     else:
         method = "discrete_metric"
 
+    repaired_durs = tuple(round(u * _UNIT, 6) for u in best_path)
+    diagnostics = tuple(
+        NoteDurationDiagnostic(
+            index=i,
+            is_rest=rest_flags[i],
+            raw_duration=float(raw_durations[i]),
+            repaired_duration=repaired_durs[i],
+            issue=("repaired_duration" if abs(repaired_durs[i] - raw_durations[i]) > 1e-4 else None),
+            protected_tuplet=False,
+            tie_role=tie_roles[i],
+            confidence=cv_evidence[i].confidence if cv_aligned else 0.75,
+        )
+        for i in range(n)
+    )
+
     return BarRepairResult(
-        durations=tuple(round(u * _UNIT, 6) for u in best_path),
+        durations=repaired_durs,
         method=method,
         ambiguous=ambiguous,
         cost=round(best_cost, 4),
         cv_used=cv_aligned,
+        bar_valid=False,
+        internal_rhythm_error=False,
+        requires_confirmation=ambiguous,
+        note_diagnostics=diagnostics,
     )
 
 
 # ---------------------------------------------------------------------------
-# Layer 3: Local CV feature extractor for Jianpu bars (underlines, dots, dashes)
+# Layer 3: Local CV feature extractor for Jianpu bars (underlines, dots, dashes, octave dots)
 # ---------------------------------------------------------------------------
 
 def _group_rows(indices: Sequence[int], max_gap: int = 2) -> list[tuple[int, int]]:
@@ -314,11 +768,7 @@ def extract_cv_bar_features(
     image_path: str | Path | None,
     bar_note_counts: Sequence[int],
 ) -> dict[int, list[NoteCVEvidence]]:
-    """Extract per-note underline/dot/dash evidence per bar from the source image.
-
-    Returns a mapping ``{bar_number (1-based): [NoteCVEvidence, ...]}`` only for
-    bars where CV barline segmentation aligns cleanly with ``bar_note_counts``.
-    """
+    """Extract per-note underline/dot/dash/octave-dot evidence per bar from the source image."""
     if image_path is None or not bar_note_counts:
         return {}
     path = Path(image_path)
@@ -338,21 +788,19 @@ def extract_cv_bar_features(
     h, w = gray.shape
     _, binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
 
-    # Detect vertical barlines via connected components
     n_labels, _labels, stats, _centroids = cv2.connectedComponentsWithStats(binary, 8)
     barline_boxes: list[tuple[int, int, int, int]] = []
     min_bh = max(16, int(h * 0.012))
-    max_bh = max(40, int(h * 0.09))
+    max_bh = max(70, int(h * 0.28))
     for i in range(1, n_labels):
         x, y, bw, bh, area = stats[i]
         if min_bh <= bh <= max_bh and bw <= max(5, int(bh * 0.22)) and area >= bh * 0.65:
             barline_boxes.append((int(x), int(y), int(bw), int(bh)))
 
-    if len(barline_boxes) < 4:
+    if len(barline_boxes) < 2:
         return {}
 
     median_bh = float(np.median([b[3] for b in barline_boxes]))
-    # Cluster barlines into staff/melody rows by vertical center
     barline_boxes.sort(key=lambda b: b[1] + b[3] / 2.0)
     row_clusters: list[list[tuple[int, int, int, int]]] = []
     for box in barline_boxes:
@@ -366,24 +814,20 @@ def extract_cv_bar_features(
         else:
             row_clusters.append([box])
 
-    # Keep genuine melody rows (>= 2 barlines)
     melody_rows = [sorted(r, key=lambda b: b[0]) for r in row_clusters if len(r) >= 2]
     if not melody_rows:
         return {}
 
-    # Build (row_y0, row_y1, x_start, x_end) bar bounding boxes
     cv_bars: list[tuple[int, int, int, int]] = []
     for row in melody_rows:
-        y0 = max(0, min(b[1] for b in row) - int(median_bh * 0.35))
-        y1 = min(h, max(b[1] + b[3] for b in row) + int(median_bh * 0.55))
-        # Deduplicate very close barlines (e.g., double barlines ||)
+        y0 = max(0, min(b[1] for b in row) - int(median_bh * 0.55))
+        y1 = min(h, max(b[1] + b[3] for b in row) + int(median_bh * 0.75))
         xs: list[int] = []
         for b in row:
             if not xs or b[0] - xs[-1] > median_bh * 0.8:
                 xs.append(b[0])
         if len(xs) < 2:
             continue
-        # Check if there's an implicit opening bar before the first barline
         first_x = xs[0]
         if first_x > w * 0.14:
             left_margin = max(0, int(w * 0.03))
@@ -410,27 +854,54 @@ def extract_cv_bar_features(
     return result
 
 
+def _count_small_dots(patch: object, dh: int) -> int:
+    import cv2
+    import numpy as np
+
+    arr = np.asarray(patch)
+    if arr.size == 0:
+        return 0
+    n_c, _l, c_stats, _ = cv2.connectedComponentsWithStats((arr > 0).astype(np.uint8), 8)
+    dots = 0
+    for c_idx in range(1, n_c):
+        _cx, _cy, cw, ch, area = c_stats[c_idx]
+        if 2 <= cw <= max(4, dh * 0.35) and 2 <= ch <= max(4, dh * 0.35) and area >= 3:
+            dots += 1
+    return min(2, dots)
+
+
 def _analyze_bar_patch(
     patch: object,
     expected_notes: int,
     digit_height_est: float,
 ) -> list[NoteCVEvidence]:
+    import cv2
     import numpy as np
 
     arr = np.asarray(patch)
     ph, pw = arr.shape
-    # Find primary digit band vertically (band with peak horizontal ink density)
     row_ink = (arr > 0).sum(axis=1)
     if row_ink.max() == 0:
         return []
 
-    # Estimate digit baseline row and bottom of digits
-    peak_row = int(np.argmax(row_ink))
-    half_band = max(5, int(digit_height_est * 0.45))
-    digit_top = max(0, peak_row - half_band)
-    digit_bot = min(ph, peak_row + half_band)
+    # Locate the digit row band via digit-like connected components (ignoring thin underlines/dots)
+    n_c, _l, c_stats, _ = cv2.connectedComponentsWithStats((arr > 0).astype(np.uint8), 8)
+    digit_boxes: list[tuple[int, int, int, int]] = []
+    min_dh = max(8, int(digit_height_est * 0.22))
+    for c_idx in range(1, n_c):
+        cx, cy, cw, ch, area = c_stats[c_idx]
+        if ch >= min_dh and cw <= max(10, int(ch * 1.8)) and area >= 12:
+            digit_boxes.append((int(cx), int(cy), int(cw), int(ch)))
 
-    # Split horizontally into expected_notes slots using vertical projection minima
+    if digit_boxes:
+        digit_top = max(0, min(b[1] for b in digit_boxes))
+        digit_bot = min(ph, max(b[1] + b[3] for b in digit_boxes))
+    else:
+        peak_row = int(np.argmax(row_ink))
+        half_band = max(5, int(digit_height_est * 0.35))
+        digit_top = max(0, peak_row - half_band)
+        digit_bot = min(ph, peak_row + half_band)
+
     digit_band = arr[digit_top:digit_bot, :]
     col_ink = (digit_band > 0).sum(axis=0)
     non_empty = np.where(col_ink > 0)[0]
@@ -440,6 +911,7 @@ def _analyze_bar_patch(
     span = max(expected_notes * 4, x_max - x_min)
 
     evidences: list[NoteCVEvidence] = []
+    dh = max(6, digit_bot - digit_top)
     for k in range(expected_notes):
         sx0 = max(0, x_min + round(k * span / expected_notes) - 2)
         sx1 = min(pw, x_min + round((k + 1) * span / expected_notes) + 2)
@@ -451,25 +923,34 @@ def _analyze_bar_patch(
         under_y0 = min(ph, digit_bot)
         under_y1 = min(ph, digit_bot + max(6, int(digit_height_est * 0.55)))
         underline_count = 0
+        last_under_row = under_y0
         if under_y1 > under_y0:
             under_patch = arr[under_y0:under_y1, sx0:sx1]
             row_cov = (under_patch > 0).sum(axis=1) / max(1, slot_w)
             line_rows = [int(r) for r in np.where(row_cov >= 0.42)[0]]
-            underline_count = min(2, len(_group_rows(line_rows, max_gap=1)))
+            grouped = _group_rows(line_rows, max_gap=1)
+            underline_count = min(2, len(grouped))
+            if grouped:
+                last_under_row = under_y0 + grouped[-1][1] + 1
 
-        # 2. Augmentation dot / dash to the right side of the slot
+        # 2. Octave dots above digit_top and below underlines (or digit_bot)
+        above_y0 = max(0, digit_top - max(6, int(digit_height_est * 0.55)))
+        above_dots = _count_small_dots(arr[above_y0:digit_top, sx0:sx1], dh)
+        below_y0 = min(ph, max(digit_bot, last_under_row))
+        below_y1 = min(ph, below_y0 + max(6, int(digit_height_est * 0.55)))
+        below_dots = _count_small_dots(arr[below_y0:below_y1, sx0:sx1], dh)
+        octave_dot_conf = 0.78 if (above_dots > 0 or below_dots > 0) else 0.50
+
+        # 3. Augmentation dot / dash to the right side of the slot
         right_x0 = min(sx1, sx0 + int(slot_w * 0.55))
         right_patch = arr[digit_top:digit_bot, right_x0:sx1]
         has_dot = False
         dash_count = 0
         if right_patch.size > 0:
-            import cv2
-
             n_c, _l, c_stats, _ = cv2.connectedComponentsWithStats((right_patch > 0).astype(np.uint8), 8)
-            dh = max(6, digit_bot - digit_top)
             for c_idx in range(1, n_c):
                 _cx, cy, cw, ch, area = c_stats[c_idx]
-                if 2 <= cw <= dh * 0.35 and 2 <= ch <= dh * 0.35 and area >= 3:
+                if 2 <= cw <= max(8.0, dh * 0.45) and 2 <= ch <= max(8.0, dh * 0.45) and area >= 3:
                     if dh * 0.25 <= cy + ch / 2.0 <= dh * 0.85:
                         has_dot = True
                 elif cw >= dh * 0.35 and ch <= max(4, dh * 0.22):
@@ -487,6 +968,9 @@ def _analyze_bar_patch(
                 dash_count=dash_count,
                 estimated_duration=snapped,
                 confidence=conf,
+                octave_dots_above=above_dots,
+                octave_dots_below=below_dots,
+                octave_dot_confidence=octave_dot_conf,
             )
         )
     return evidences

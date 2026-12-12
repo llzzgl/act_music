@@ -105,6 +105,26 @@ class AssetOut(BaseModel):
 class RecognitionStartRequest(BaseModel):
     asset_id: str | None = None
     kind: Literal["staff", "jianpu", "auto"] = "staff"
+    enable_secondary_verification: bool = False
+
+
+class VerificationApplyRequest(BaseModel):
+    decisions: dict[str, Any] = Field(default_factory=dict)
+    accept_high_confidence: bool = False
+    min_confidence: float = Field(default=0.80, ge=0.0, le=1.0)
+    message: str = Field(default="", max_length=500)
+
+
+class VerificationApplyResponse(BaseModel):
+    song_id: str
+    revision: RevisionSummary
+    applied_count: int
+    diff: list[dict[str, Any]] = Field(default_factory=list)
+    report: dict[str, Any] = Field(default_factory=dict)
+
+
+class JianpuSvgRequest(BaseModel):
+    notes: list[dict[str, Any]] | None = None
 
 
 class RecognitionOut(BaseModel):

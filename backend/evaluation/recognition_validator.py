@@ -304,6 +304,8 @@ def _structural_validity(score: Any) -> bool:
 def _quality_report(
     quality: dict[str, Any], score: Any, expected_staves: int | None = None
 ) -> dict[str, Any]:
+    from backend.omr.quality import _compute_bar_rhythm_integrity, _compute_human_review_rate
+
     report: dict[str, Any] = {
         "note_recall": round(float(quality.get("note_recall", 0.0)), 4),
         "note_precision": round(
@@ -311,8 +313,38 @@ def _quality_report(
         )
         if quality.get("recognized_notes")
         else 0.0,
+        "pitch_accuracy": round(float(quality.get("pitch_accuracy", 0.0)), 4),
+        "octave_accuracy": round(float(quality.get("octave_accuracy", 0.0)), 4),
         "onset_accuracy": round(float(quality.get("onset_accuracy", 0.0)), 4),
         "duration_accuracy": round(float(quality.get("duration_accuracy", 0.0)), 4),
+        "strict_musical_duration_accuracy": round(
+            float(quality.get("strict_musical_duration_accuracy", 0.0)), 4
+        ),
+        "mean_onset_beat_error": round(float(quality.get("mean_onset_beat_error", 0.0)), 4),
+        "missing_note_rate": round(float(quality.get("missing_note_rate", 0.0)), 4),
+        "extra_note_rate": round(float(quality.get("extra_note_rate", 0.0)), 4),
+        "bar_rhythm_integrity_rate": round(
+            float(
+                quality.get(
+                    "bar_rhythm_integrity_rate",
+                    _compute_bar_rhythm_integrity(score) if score is not None else 0.0,
+                )
+            ),
+            4,
+        ),
+        "auto_fix_precision": quality.get("auto_fix_precision"),
+        "human_review_rate": round(
+            float(
+                quality.get(
+                    "human_review_rate",
+                    _compute_human_review_rate(score) if score is not None else 0.0,
+                )
+            ),
+            4,
+        ),
+        "octave_error_count": int(quality.get("octave_error_count", 0)),
+        "semitone_error_count": int(quality.get("semitone_error_count", 0)),
+        "duration_error_count": int(quality.get("duration_error_count", 0)),
         "part_coverage": 0.0,
         "structural_validity": False,
         "reference_available": bool(quality.get("reference_notes")),
