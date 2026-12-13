@@ -19,6 +19,7 @@ from pathlib import Path
 import music21
 from music21 import chord as m21chord
 from music21 import converter, freezeThaw, meter, stream, tempo
+from music21 import expressions as m21expressions
 from music21 import key as m21key
 
 from backend.models.song_score import (
@@ -385,6 +386,10 @@ def _notes_and_rests(
             else:
                 pitches = [int(element.pitch.midi)]
                 ties = [element.tie]
+            has_fermata = any(
+                isinstance(expr, m21expressions.Fermata)
+                for expr in getattr(element, "expressions", ())
+            )
             for index, pitch in enumerate(pitches):
                 tie = ties[index] if index < len(ties) else None
                 notes.append(
@@ -398,6 +403,7 @@ def _notes_and_rests(
                         staff_id=staff,
                         voice_id=voice_id,
                         tie=TieState.parse(tie.type if tie is not None else None),
+                        fermata=has_fermata,
                     )
                 )
     return notes, rests

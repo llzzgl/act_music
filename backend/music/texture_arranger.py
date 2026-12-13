@@ -169,6 +169,7 @@ def _body_velocity(
     bar_beats: float,
     note_index: int,
     dynamic: float = 0.55,
+    is_triple_34: bool = False,
 ) -> int:
     if style.startswith("intro"):
         base = 39.0
@@ -178,7 +179,10 @@ def _body_velocity(
         base = 45.0 + 10.0 * min(1.0, hd / 2.5) + 5.0 * tension
     base *= 0.82 + 0.3 * max(0.0, min(1.0, dynamic))
     phase = start_beat % bar_beats
-    accent = 5 if abs(phase) < 0.1 else 2 if abs(phase - bar_beats / 2) < 0.1 else -3
+    if is_triple_34:
+        accent = 5 if abs(phase) < 0.1 else -2
+    else:
+        accent = 5 if abs(phase) < 0.1 else 2 if abs(phase - bar_beats / 2) < 0.1 else -3
     human = (note_index * 7) % 5 - 2
     return _clamp(base + accent + human, 34, 76)
 
@@ -233,6 +237,7 @@ def _add_accompaniment(
     total_end_beat: float,
     dynamic: float = 0.55,
     is_compound_68: bool = False,
+    is_triple_34: bool = False,
 ) -> None:
     start = chord.start_beat
     duration = chord.duration
@@ -246,6 +251,7 @@ def _add_accompaniment(
         bar_beats=bar_beats,
         note_index=note_index,
         dynamic=dynamic,
+        is_triple_34=is_triple_34,
     )
 
     # A single held bass note anchors every chord segment.  Ending just before
@@ -257,10 +263,15 @@ def _add_accompaniment(
         return
 
     if style.startswith("intro") or style == "hymn":
-        for offset in (0.0, duration / 2.0):
+        offsets = (0.0,) if is_triple_34 else (0.0, duration / 2.0)
+        for offset in offsets:
             if offset >= duration - 0.1:
                 continue
-            length = min(1.6, duration - offset - 0.05)
+            length = (
+                duration - offset - 0.05
+                if is_triple_34
+                else min(1.6, duration - offset - 0.05)
+            )
             for tone in tones:
                 _add(
                     notes,
@@ -282,7 +293,8 @@ def _add_accompaniment(
         return
 
     if style == "pop_wide":
-        for offset in (0.0, bar_beats / 2.0):
+        offsets = (0.0,) if is_triple_34 else (0.0, bar_beats / 2.0)
+        for offset in offsets:
             if offset >= duration - 0.1:
                 continue
             for tone in tones:
@@ -290,7 +302,7 @@ def _add_accompaniment(
                     notes,
                     tone,
                     start + offset,
-                    min(1.6, duration - offset - 0.05),
+                    duration - offset - 0.05 if is_triple_34 else min(1.6, duration - offset - 0.05),
                     velocity,
                     voice=VOICE_LEFT,
                 )
@@ -299,8 +311,14 @@ def _add_accompaniment(
     # ballad_arpeggio: quarter notes in low-density phrases, eighths when the
     # plan asks for a fuller phrase.  6/8 compound meter uses eighth-note slots
     # (6 for a full bar, or 3 per compound half-bar on mid-bar chord changes).
+    # 3/4 triple meter uses 3 quarter-note slots (or 6 eighth-note slots).
     if is_compound_68:
         count = 6 if duration >= bar_beats - 0.1 else max(1, min(6, round(duration / 0.5)))
+    elif is_triple_34:
+        if duration >= bar_beats - 0.1:
+            count = 6 if hd >= 1.5 else 3
+        else:
+            count = max(1, min(3, round(duration)))
     elif hd >= 1.5 and duration >= bar_beats - 0.1:
         count = 8
     elif duration >= bar_beats - 0.1:
@@ -315,7 +333,12 @@ def _add_accompaniment(
     pattern = patterns[phrase_index % 2]
     for step in range(count):
         tone = tones[pattern[step % len(pattern)] % len(tones)]
-        is_strong = (step % 3 == 0) if is_compound_68 else (step in (0, count // 2))
+        if is_compound_68:
+            is_strong = step % 3 == 0
+        elif is_triple_34:
+            is_strong = step == 0 or (count == 6 and step % 2 == 0)
+        else:
+            is_strong = step in (0, count // 2)
         accent = 3 if is_strong else -2
         _add(
             notes,
@@ -582,6 +605,7 @@ def _add_right_comp(
     bar_beats: float,
     note_index: int,
     is_compound_68: bool = False,
+    is_triple_34: bool = False,
 ) -> None:
     """Right-hand chord/arpeggio texture for bars without a melody note."""
     start = max(chord.start_beat, bar_start)
@@ -618,6 +642,8 @@ def _add_right_comp(
 
     if is_compound_68:
         count = 6 if duration >= bar_beats - 0.1 else max(1, min(6, round(duration / 0.5)))
+    elif is_triple_34:
+        count = 3 if duration >= bar_beats - 0.1 else max(1, min(3, round(duration)))
     else:
         count = 4 if duration >= bar_beats - 0.1 else 2
     slot = duration / count
@@ -625,7 +651,12 @@ def _add_right_comp(
     pattern = patterns[phrase_index % 2]
     for step in range(count):
         tone = tones[pattern[step % len(pattern)] % len(tones)]
-        is_strong = (step % 3 == 0) if is_compound_68 else (step in (0, count // 2))
+        if is_compound_68:
+            is_strong = step % 3 == 0
+        elif is_triple_34:
+            is_strong = step == 0
+        else:
+            is_strong = step in (0, count // 2)
         accent = 3 if is_strong else -2
         _add(
             notes,
@@ -956,6 +987,10 @@ def arrange_texture(
                             parsed.time_signature.numerator == 6
                             and parsed.time_signature.denominator == 8
                         ),
+                        is_triple_34=(
+                            parsed.time_signature.numerator == 3
+                            and parsed.time_signature.denominator == 4
+                        ),
                     )
 
     fills = 0
@@ -1027,6 +1062,10 @@ def arrange_texture(
             is_compound_68=(
                 parsed.time_signature.numerator == 6
                 and parsed.time_signature.denominator == 8
+            ),
+            is_triple_34=(
+                parsed.time_signature.numerator == 3
+                and parsed.time_signature.denominator == 4
             ),
         )
 

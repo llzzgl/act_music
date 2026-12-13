@@ -228,6 +228,10 @@ def build_score(config: PocConfig) -> SongScore:
         config.time_signature.numerator == 6
         and config.time_signature.denominator == 8
     )
+    is_triple_34 = (
+        config.time_signature.numerator == 3
+        and config.time_signature.denominator == 4
+    )
     for segment in segments:
         chords.extend(segment.chords)
         notes.extend(
@@ -237,6 +241,7 @@ def build_score(config: PocConfig) -> SongScore:
                 velocity_scale=segment.velocity_scale,
                 final_chord=segment.final,
                 is_compound_68=is_compound_68,
+                is_triple_34=is_triple_34,
             )
         )
 
@@ -677,6 +682,176 @@ def _measures_from_bars(
     return with_measure_notes(measures, notes)
 
 
+def _expand_fermata_for_performance(
+    parsed: SongScore,
+    analysis: ChordAnalysis,
+) -> tuple[SongScore, ChordAnalysis]:
+    """Extend each fermata note by one full extra measure for playback/arrangement."""
+    if not any(note.fermata for note in parsed.notes):
+        return parsed, analysis
+
+    insertions: list[tuple[int, float, float, TimeSignature]] = []
+    fermata_bar_for_note: dict[int, tuple[float, float]] = {}
+    for measure in parsed.measures:
+        bar_ts = measure.time_signature or parsed.time_signature
+        bar_fermatas = [
+            (idx, note)
+            for idx, note in enumerate(parsed.notes)
+            if note.fermata
+            and measure.start_beat - EPS <= note.start_beat < measure.end_beat - EPS
+        ]
+        if not bar_fermatas:
+            continue
+        extra = float(bar_ts.bar_beats)
+        insert_point = max(note.end_beat for _, note in bar_fermatas)
+        insertions.append((measure.measure_number, insert_point, extra, bar_ts))
+        for idx, _ in bar_fermatas:
+            fermata_bar_for_note[idx] = (insert_point, extra)
+
+    if not insertions:
+        return parsed, analysis
+
+    def _shift_at(t: float) -> float:
+        return sum(extra for _, pt, extra, _ in insertions if t >= pt - EPS)
+
+    new_notes: list[MusicNote] = []
+    for idx, note in enumerate(parsed.notes):
+        info = fermata_bar_for_note.get(idx)
+        if info is not None:
+            pt, extra = info
+            shift_before = sum(e for _, p, e, _ in insertions if p < pt - EPS)
+            new_notes.append(
+                replace(
+                    note,
+                    start_beat=note.start_beat + shift_before,
+                    duration=note.duration + extra,
+                )
+            )
+        else:
+            new_notes.append(
+                replace(note, start_beat=note.start_beat + _shift_at(note.start_beat))
+            )
+
+    new_rests = tuple(
+        replace(rest, start_beat=rest.start_beat + _shift_at(rest.start_beat))
+        for rest in parsed.rests
+    )
+
+    insert_map = {m_num: (pt, extra, ts) for m_num, pt, extra, ts in insertions}
+    raw_measures: list[Measure] = []
+    shift_m = 0.0
+    for measure in parsed.measures:
+        new_m = Measure(
+            measure_number=len(raw_measures) + 1,
+            start_beat=measure.start_beat + shift_m,
+            duration=measure.duration,
+            source_measure_number=measure.source_measure_number,
+            time_signature=measure.time_signature,
+        )
+        raw_measures.append(new_m)
+        if measure.measure_number in insert_map:
+            _pt, extra, ts = insert_map[measure.measure_number]
+            raw_measures.append(
+                Measure(
+                    measure_number=len(raw_measures) + 1,
+                    start_beat=new_m.end_beat,
+                    duration=extra,
+                    source_measure_number=measure.source_measure_number,
+                    time_signature=ts,
+                )
+            )
+            shift_m += extra
+
+    new_measures = with_measure_notes(raw_measures, new_notes)
+
+    new_tempo_map = tuple(
+        replace(mark, beat=0.0 if abs(mark.beat) <= EPS else mark.beat + _shift_at(mark.beat))
+        for mark in parsed.tempo_map
+    )
+    new_key_events = tuple(
+        replace(ev, beat=0.0 if abs(ev.beat) <= EPS else ev.beat + _shift_at(ev.beat))
+        for ev in parsed.key_signature_events
+    )
+    new_time_events = tuple(
+        replace(ev, beat=0.0 if abs(ev.beat) <= EPS else ev.beat + _shift_at(ev.beat))
+        for ev in parsed.time_signature_events
+    )
+
+    new_events = list(analysis.events)
+    for _m_num, pt, extra, _ts in reversed(insertions):
+        updated_events: list[ChordEvent] = []
+        inserted = False
+        for ev in new_events:
+            if ev.end_beat <= pt + EPS:
+                updated_events.append(ev)
+                if not inserted and abs(ev.end_beat - pt) <= EPS:
+                    updated_events.append(replace(ev, start_beat=pt, duration=extra))
+                    inserted = True
+            elif ev.start_beat < pt - EPS:
+                updated_events.append(replace(ev, duration=ev.duration + extra))
+                inserted = True
+            else:
+                if not inserted:
+                    template = updated_events[-1] if updated_events else ev
+                    updated_events.append(replace(template, start_beat=pt, duration=extra))
+                    inserted = True
+                updated_events.append(replace(ev, start_beat=ev.start_beat + extra))
+        if not inserted and updated_events:
+            last_ev = updated_events[-1]
+            updated_events.append(replace(last_ev, start_beat=last_ev.end_beat, duration=extra))
+        new_events = updated_events
+
+    new_metadata = dict(parsed.metadata)
+    insert_bars = [m_num for m_num, _, _, _ in insertions]
+    if isinstance(new_metadata.get("segments"), list):
+        shifted_segments = []
+        for seg in new_metadata["segments"]:
+            if not isinstance(seg, dict):
+                shifted_segments.append(seg)
+                continue
+            seg_copy = dict(seg)
+            try:
+                sb = int(seg_copy.get("start_bar", 0))
+                eb = int(seg_copy.get("end_bar", 0))
+                if sb > 0:
+                    seg_copy["start_bar"] = sb + sum(1 for b in insert_bars if b < sb)
+                if eb > 0:
+                    seg_copy["end_bar"] = eb + sum(1 for b in insert_bars if b <= eb)
+            except (TypeError, ValueError):
+                pass
+            shifted_segments.append(seg_copy)
+        new_metadata["segments"] = shifted_segments
+    if isinstance(new_metadata.get("lyrics"), list):
+        shifted_lyrics = []
+        for item in new_metadata["lyrics"]:
+            if not isinstance(item, dict):
+                shifted_lyrics.append(item)
+                continue
+            item_copy = dict(item)
+            try:
+                bar_num = int(item_copy.get("bar", 0))
+                if bar_num > 0:
+                    item_copy["bar"] = bar_num + sum(1 for b in insert_bars if b < bar_num)
+            except (TypeError, ValueError):
+                pass
+            shifted_lyrics.append(item_copy)
+        new_metadata["lyrics"] = shifted_lyrics
+    new_metadata["fermata_expanded_bars"] = insert_bars
+
+    expanded_score = replace(
+        parsed,
+        measures=new_measures,
+        notes=tuple(new_notes),
+        rests=new_rests,
+        tempo_map=new_tempo_map,
+        key_signature_events=new_key_events,
+        time_signature_events=new_time_events,
+        metadata=new_metadata,
+    )
+    expanded_analysis = replace(analysis, events=tuple(new_events))
+    return expanded_score, expanded_analysis
+
+
 def build_score_from_analysis(
     parsed: SongScore,
     analysis: ChordAnalysis,
@@ -735,6 +910,8 @@ def build_score_from_analysis(
             "chord windows must cover the parsed score "
             f"({analysis.events[-1].end_beat:g} vs {parsed.total_beats:g} beats)"
         )
+
+    parsed, analysis = _expand_fermata_for_performance(parsed, analysis)
 
     timeline = parsed.timeline()
     if not timeline.bars:
@@ -880,6 +1057,10 @@ def build_score_from_analysis(
             parsed.time_signature.numerator == 6
             and parsed.time_signature.denominator == 8
         )
+        is_triple_34 = (
+            parsed.time_signature.numerator == 3
+            and parsed.time_signature.denominator == 4
+        )
         notes = []
         if intro:
             notes.extend(
@@ -890,6 +1071,7 @@ def build_score_from_analysis(
                     velocity_scale=_INTRO_VELOCITY_SCALE * profile.velocity_scale,
                     densities=density_by_chord,
                     is_compound_68=is_compound_68,
+                    is_triple_34=is_triple_34,
                 )
             )
         notes.extend(
@@ -901,6 +1083,7 @@ def build_score_from_analysis(
                 final_chord=outro_bars == 0 and not interlude,
                 densities=density_by_chord,
                 is_compound_68=is_compound_68,
+                is_triple_34=is_triple_34,
             )
         )
         if interlude:
@@ -912,6 +1095,7 @@ def build_score_from_analysis(
                     velocity_scale=_BODY_VELOCITY_SCALE * profile.velocity_scale,
                     densities=density_by_chord,
                     is_compound_68=is_compound_68,
+                    is_triple_34=is_triple_34,
                 )
             )
         if outro:
@@ -924,6 +1108,7 @@ def build_score_from_analysis(
                     final_chord=True,
                     densities=density_by_chord,
                     is_compound_68=is_compound_68,
+                    is_triple_34=is_triple_34,
                 )
             )
         notes = apply_global_dynamics(notes, global_plan)
@@ -1089,6 +1274,11 @@ def build_score_from_analysis(
             "recommended_tempo": profile.recommended_tempo,
             "tempo_source": tempo_source(profile, tempo),
             "global_plan": global_plan.as_dict(),
+            **(
+                {"fermata_expanded_bars": list(parsed.metadata["fermata_expanded_bars"])}
+                if parsed.metadata.get("fermata_expanded_bars")
+                else {}
+            ),
             **(
                 {
                     "texture": {

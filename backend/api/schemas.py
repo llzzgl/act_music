@@ -11,6 +11,23 @@ class SongCreate(BaseModel):
     title: str = Field(default="", max_length=200)
 
 
+class SongUpdate(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+
+
+class SongBatchRequest(BaseModel):
+    action: Literal["delete", "rename"]
+    song_ids: list[str] = Field(min_length=1, max_length=200)
+    title: str | None = Field(default=None, max_length=200)
+
+
+class SongBatchResponse(BaseModel):
+    action: str
+    affected_count: int
+    song_ids: list[str] = Field(default_factory=list)
+    missing_ids: list[str] = Field(default_factory=list)
+
+
 class RevisionSummary(BaseModel):
     id: str
     revision_no: int
@@ -31,6 +48,13 @@ class SongOut(BaseModel):
     latest_score_revision_id: str | None = None
     created_at: str
     updated_at: str
+    note_count: int = 0
+    measure_count: int = 0
+    key_label: str = ""
+    engine: str = ""
+    arrangement_count: int = 0
+    has_ready_arrangement: bool = False
+    latest_arrangement_id: str | None = None
 
 
 class SongDetail(SongOut):

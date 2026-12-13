@@ -166,14 +166,20 @@ export function JianpuView({
   const notesFingerprint = useMemo(
     () =>
       notes
-        .map((n) => `${n.pitch}:${n.start_beat.toFixed(3)}:${n.duration.toFixed(3)}`)
+        .map(
+          (n) =>
+            `${n.pitch}:${n.start_beat.toFixed(3)}:${n.duration.toFixed(3)}:${n.fermata ? 1 : 0}`,
+        )
         .join("|"),
     [notes],
   );
   const initialFingerprint = useMemo(
     () =>
       score.notes
-        .map((n) => `${n.pitch}:${n.start_beat.toFixed(3)}:${n.duration.toFixed(3)}`)
+        .map(
+          (n) =>
+            `${n.pitch}:${n.start_beat.toFixed(3)}:${n.duration.toFixed(3)}:${n.fermata ? 1 : 0}`,
+        )
         .join("|"),
     [score.notes],
   );
@@ -393,6 +399,7 @@ export function JianpuView({
                   : selectedLabel.octave < 0
                     ? `（低${-selectedLabel.octave}八度）`
                     : "（中音）"}
+                {selectedNote.fermata ? " · 𝄐自由延音" : ""}
               </strong>
             </div>
             <span className="muted">
@@ -578,6 +585,16 @@ export function JianpuView({
                       : "合并后音为连音"}
                   </button>
                 )}
+                <button
+                  type="button"
+                  className={selectedNote.fermata ? "active" : ""}
+                  title="标记自由延音符（𝄐），编配时将自动延长至额外完整一小节"
+                  onClick={() =>
+                    onUpdateNote?.(selectedNoteIndex, { fermata: !selectedNote.fermata })
+                  }
+                >
+                  自由延音 𝄐
+                </button>
                 {onRemoveNote && (
                   <button
                     type="button"

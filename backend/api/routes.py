@@ -27,9 +27,12 @@ from backend.api.schemas import (
     ScoreResponse,
     SegmentsOut,
     SegmentsRequest,
+    SongBatchRequest,
+    SongBatchResponse,
     SongCreate,
     SongDetail,
     SongOut,
+    SongUpdate,
     TransitionPlanOut,
     TransitionPlanRequest,
     VerificationApplyRequest,
@@ -116,9 +119,16 @@ def create_song(body: SongCreate, store: StoreDep) -> SongOut:
 
 
 @router.get("/songs", response_model=list[SongOut])
-def list_songs(store: StoreDep, limit: int = 50) -> list[SongOut]:
-    limit = max(1, min(limit, 200))
-    return [SongOut(**song) for song in store.list_songs(limit)]
+def list_songs(store: StoreDep, limit: int = 200, q: str | None = None) -> list[SongOut]:
+    limit = max(1, min(limit, 500))
+    rows = store.enrich_songs_summary(store.list_songs(limit=limit, q=q))
+    return [SongOut(**song) for song in rows]
+
+
+@router.get("/songs/by-title", response_model=list[SongOut])
+def find_songs_by_title(title: str, store: StoreDep) -> list[SongOut]:
+    rows = store.enrich_songs_summary(store.find_songs_by_title(title))
+    return [SongOut(**song) for song in rows]
 
 
 @router.get("/songs/{song_id}", response_model=SongDetail)
@@ -127,6 +137,66 @@ def get_song(song_id: str, store: StoreDep) -> SongDetail:
     if song is None:
         raise HTTPException(status_code=404, detail=f"song not found: {song_id}")
     return _detail(store, song)
+
+
+def _unlink_asset_files(removed_assets: list[dict[str, Any]]) -> list[str]:
+    removed_files: list[str] = []
+    for asset in removed_assets:
+        raw_path = asset.get("path")
+        if not raw_path:
+            continue
+        path = Path(raw_path)
+        try:
+            if path.is_file():
+                path.unlink()
+                removed_files.append(str(path))
+        except OSError:
+            pass
+    return removed_files
+
+
+@router.patch("/songs/{song_id}", response_model=SongOut)
+def rename_song(song_id: str, body: SongUpdate, store: StoreDep) -> SongOut:
+    cleaned = body.title.strip()
+    if not cleaned:
+        raise HTTPException(status_code=400, detail="song title cannot be empty")
+    updated = store.rename_song(song_id, cleaned)
+    if updated is None:
+        raise HTTPException(status_code=404, detail=f"song not found: {song_id}")
+    enriched = store.enrich_songs_summary([updated])[0]
+    return SongOut(**enriched)
+
+
+@router.delete("/songs/{song_id}")
+def delete_song(song_id: str, store: StoreDep) -> dict[str, Any]:
+    deleted = store.delete_song(song_id)
+    if deleted is None:
+        raise HTTPException(status_code=404, detail=f"song not found: {song_id}")
+    removed_files = _unlink_asset_files(deleted.get("removed_assets", []))
+    return {"deleted": True, "id": song_id, "removed_files": removed_files}
+
+
+@router.post("/songs/batch", response_model=SongBatchResponse)
+def batch_songs(body: SongBatchRequest, store: StoreDep) -> SongBatchResponse:
+    if body.action == "rename":
+        cleaned = (body.title or "").strip()
+        if not cleaned:
+            raise HTTPException(status_code=400, detail="title is required for batch rename")
+        updated_ids, missing_ids = store.batch_rename_songs(body.song_ids, cleaned)
+        return SongBatchResponse(
+            action="rename",
+            affected_count=len(updated_ids),
+            song_ids=updated_ids,
+            missing_ids=missing_ids,
+        )
+    deleted_ids, missing_ids, removed_assets = store.batch_delete_songs(body.song_ids)
+    _unlink_asset_files(removed_assets)
+    return SongBatchResponse(
+        action="delete",
+        affected_count=len(deleted_ids),
+        song_ids=deleted_ids,
+        missing_ids=missing_ids,
+    )
 
 
 @router.get("/songs/{song_id}/score", response_model=ScoreResponse)
@@ -431,6 +501,14 @@ def run_secondary_verification(song_id: str, store: StoreDep) -> dict[str, Any]:
     }
 
 
+def _export_score_title(score: Any, song: dict[str, Any]) -> str:
+    """Prefer the recognized/stored score title over the upload filename."""
+    score_title = (getattr(score, "title", None) or "").strip()
+    if score_title and score_title not in {"Untitled", "Jianpu transcription"}:
+        return score_title
+    return (song.get("title") or "").strip() or score_title or "Untitled"
+
+
 @router.post("/songs/{song_id}/jianpu-svg")
 def render_live_jianpu_svg(
     song_id: str,
@@ -472,7 +550,7 @@ def render_live_jianpu_svg(
             measures=with_measure_notes(score.measures, live_notes),
         )
 
-    exported = export_musicxml(target_score, title=song["title"] or target_score.title)
+    exported = export_musicxml(target_score, title=_export_score_title(target_score, song))
     with tempfile.TemporaryDirectory(prefix="dolce_live_svg_") as tmp_dir:
         xml_path = Path(tmp_dir) / "live.musicxml"
         xml_path.write_text(exported.xml, encoding="utf-8")
@@ -547,7 +625,7 @@ def get_score_musicxml(
 
     if source == "revision":
         try:
-            exported = export_musicxml(score, title=song["title"] or score.title)
+            exported = export_musicxml(score, title=_export_score_title(score, song))
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         headers["X-Export-Warnings"] = str(len(exported.warnings))
@@ -565,7 +643,7 @@ def get_score_musicxml(
         # Jianpu recognisers produce a SongScore directly without a .mxl file;
         # render MusicXML from the stored SongScore so the score viewer works.
         try:
-            exported = export_musicxml(score, title=song["title"] or score.title)
+            exported = export_musicxml(score, title=_export_score_title(score, song))
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         headers["X-Export-Warnings"] = str(len(exported.warnings))

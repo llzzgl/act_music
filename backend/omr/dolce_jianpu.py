@@ -194,27 +194,27 @@ def _is_singing_lyric(text: str) -> bool:
 
 
 def _split_merged_measure_events(
-    events: list[tuple[str, int, float, bool, bool, dict[int, str]]],
+    events: list[tuple[str, int, float, bool, bool, dict[int, str], bool]],
     bar_chords: list[tuple[float, str]],
     bar_beats: float,
     sub_count: int,
-) -> list[tuple[list[tuple[str, int, float, bool, bool, dict[int, str]]], list[tuple[float, str]]]]:
+) -> list[tuple[list[tuple[str, int, float, bool, bool, dict[int, str], bool]], list[tuple[float, str]]]]:
     """Split a merged multi-bar XML measure (missed barline) into ``sub_count`` bars."""
-    buckets: list[list[tuple[str, int, float, bool, bool, dict[int, str]]]] = [[] for _ in range(sub_count)]
+    buckets: list[list[tuple[str, int, float, bool, bool, dict[int, str], bool]]] = [[] for _ in range(sub_count)]
     sub_idx = 0
     sub_cursor = 0.0
-    for kind, midi, dur, has_start, has_stop, lyr in events:
+    for kind, midi, dur, has_start, has_stop, lyr, has_fermata in events:
         rem_dur = dur
         cur_stop = has_stop
         cur_lyr = lyr
         while rem_dur > 1e-4:
             if sub_idx >= sub_count - 1:
-                buckets[sub_idx].append((kind, midi, rem_dur, has_start, cur_stop, cur_lyr))
+                buckets[sub_idx].append((kind, midi, rem_dur, has_start, cur_stop, cur_lyr, has_fermata))
                 sub_cursor += rem_dur
                 break
             space = bar_beats - sub_cursor
             if rem_dur <= space + 1e-4:
-                buckets[sub_idx].append((kind, midi, rem_dur, has_start, cur_stop, cur_lyr))
+                buckets[sub_idx].append((kind, midi, rem_dur, has_start, cur_stop, cur_lyr, has_fermata))
                 sub_cursor += rem_dur
                 if sub_cursor >= bar_beats - 1e-4:
                     sub_idx += 1
@@ -222,7 +222,7 @@ def _split_merged_measure_events(
                 break
             if space > 1e-4:
                 buckets[sub_idx].append(
-                    (kind, midi, space, kind == "note", cur_stop, cur_lyr)
+                    (kind, midi, space, kind == "note", cur_stop, cur_lyr, False)
                 )
                 rem_dur -= space
                 cur_stop = kind == "note"
@@ -557,7 +557,7 @@ def build_score_from_dolce_musicxml(
 
         # Collect notes/rests and harmony offsets in measure order
         local_cursor = 0.0
-        events: list[tuple[str, int, float, bool, bool, dict[int, str]]] = []
+        events: list[tuple[str, int, float, bool, bool, dict[int, str], bool]] = []
         bar_chords: list[tuple[float, str]] = []
 
         for child in m_el:
@@ -587,6 +587,7 @@ def build_score_from_dolce_musicxml(
                 tie_types = {t.attrib.get("type") for t in child.findall("tie")}
                 has_start = "start" in tie_types
                 has_stop = "stop" in tie_types
+                has_fermata = child.find(".//fermata") is not None
                 note_lyric_map: dict[int, str] = {}
                 for lyr_idx, lyr_el in enumerate(child.findall("lyric")):
                     t_txt = (lyr_el.findtext("text") or "").strip()
@@ -600,11 +601,11 @@ def build_score_from_dolce_musicxml(
                             note_lyric_map.get(line_idx, "") + t_txt
                         )
                 if is_rest:
-                    events.append(("rest", 0, dur_beats, False, False, note_lyric_map))
+                    events.append(("rest", 0, dur_beats, False, False, note_lyric_map, has_fermata))
                 else:
                     pitch_el = child.find("pitch")
                     midi = _pitch_to_midi(pitch_el) if pitch_el is not None else 60
-                    events.append(("note", midi, dur_beats, has_start, has_stop, note_lyric_map))
+                    events.append(("note", midi, dur_beats, has_start, has_stop, note_lyric_map, has_fermata))
                 local_cursor += dur_beats
 
         if not events:
@@ -780,7 +781,7 @@ def build_score_from_dolce_musicxml(
         bar_notes: list[MusicNote] = []
         sub_lyric_by_line: dict[int, list[str]] = {}
         bar_cv_list = cv_features.get(bar_no)
-        for ev_idx, (kind, midi, _dur, has_start, has_stop, note_lyr_map) in enumerate(sub_events):
+        for ev_idx, (kind, midi, _dur, has_start, has_stop, note_lyr_map, has_fermata) in enumerate(sub_events):
             if note_lyr_map:
                 for l_idx, l_txt in note_lyr_map.items():
                     if l_txt:
@@ -808,6 +809,7 @@ def build_score_from_dolce_musicxml(
                     part_id="P1",
                     staff_id=1,
                     voice_id=1,
+                    fermata=has_fermata,
                 )
                 bar_notes.append(note)
                 if bar_cv_list is not None and ev_idx < len(bar_cv_list):
@@ -938,7 +940,11 @@ def build_score_from_dolce_musicxml(
             and abs(merged_notes[-1].end_beat - note.start_beat) < 1e-4
         ):
             prev = merged_notes[-1]
-            merged_notes[-1] = replace(prev, duration=note.end_beat - prev.start_beat)
+            merged_notes[-1] = replace(
+                prev,
+                duration=note.end_beat - prev.start_beat,
+                fermata=prev.fermata or note.fermata,
+            )
             tied_count += 1
         else:
             if raw_idx in raw_note_cv_map:

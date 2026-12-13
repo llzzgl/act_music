@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent, PointerEvent as ReactPointerEvent } from "react";
 import { OpenSheetMusicDisplay } from "opensheetmusicdisplay";
 import * as api from "./api";
@@ -124,6 +124,28 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [kind, setKind] = useState<"staff" | "jianpu" | "auto">("auto");
+  const [page, setPage] = useState<"upload" | "library">("upload");
+  const [librarySongs, setLibrarySongs] = useState<api.SongSummary[]>([]);
+  const [libraryLoading, setLibraryLoading] = useState(false);
+  const [librarySearch, setLibrarySearch] = useState("");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [libraryBatchMode, setLibraryBatchMode] = useState(false);
+  const [librarySelectedIds, setLibrarySelectedIds] = useState<string[]>([]);
+  const [libraryBusy, setLibraryBusy] = useState(false);
+  const [renamingGroupKey, setRenamingGroupKey] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [libraryModal, setLibraryModal] = useState<
+    | { kind: "delete"; songIds: string[]; title: string; versionCount: number }
+    | { kind: "batchRename"; songIds: string[]; defaultTitle: string }
+    | { kind: "renameVersion"; songId: string; defaultTitle: string }
+    | null
+  >(null);
+  const [libraryModalInput, setLibraryModalInput] = useState("");
+  const [duplicatePrompt, setDuplicatePrompt] = useState<{
+    file: File;
+    title: string;
+    matches: api.SongSummary[];
+  } | null>(null);
   const [secondaryBusy, setSecondaryBusy] = useState(false);
   const [verificationReport, setVerificationReport] = useState<api.ScoreVerificationReport | null>(null);
   const [activeIssueIndex, setActiveIssueIndex] = useState(0);
@@ -232,7 +254,101 @@ export default function App() {
     };
   }, [xml]);
 
-  const handleFile = useCallback(async (file: File) => {
+  const refreshLibrarySongs = useCallback(async () => {
+    setLibraryLoading(true);
+    try {
+      const items = await api.listSongs(undefined, 200);
+      setLibrarySongs(items);
+    } catch {
+      /* ignore list error */
+    } finally {
+      setLibraryLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshLibrarySongs();
+  }, [refreshLibrarySongs]);
+
+  const loadSongById = useCallback(async (songId: string) => {
+    setBusy(true);
+    setError(null);
+    setXml(null);
+    setScoreDoc(null);
+    setNotes([]);
+    setSelectedNoteIndex(null);
+    setHasUnsavedEdits(false);
+    setPlaybackPos(null);
+    setSaveNote(null);
+    setVerificationReport(null);
+    setActiveIssueIndex(0);
+    setVerificationDecisions({});
+    setNoteUndoStack([]);
+    setFocusedBBox(null);
+    setImageNaturalSize(null);
+    setArrangement(null);
+    setArrangementHistory([]);
+    setChords(null);
+    setSegments([]);
+    setCompareA("");
+    setCompareB("");
+    setTargetKey("");
+    setTransposeSemitones(0);
+    try {
+      const detail = await api.getSong(songId);
+      setSong(detail);
+      setRun(detail.latest_recognition);
+      setAssetId(detail.latest_recognition?.source_asset_id ?? null);
+      if (detail.current_revision) {
+        const [doc, chordData, segData, arrList] = await Promise.all([
+          api.getScoreDoc(songId),
+          api.getChords(songId).catch(() => null),
+          api.getSegments(songId).catch(() => []),
+          api.listArrangements(songId).catch(() => []),
+        ]);
+        setRevision(doc.revision);
+        setScoreDoc(doc.score);
+        setNotes(doc.score.notes.map((note) => ({ ...note })));
+        setChords(chordData);
+        setSegments(segData);
+        const readyArrs = arrList.filter(
+          (item) => item.status === "ready" && (item.score?.total_bars ?? 0) > 0,
+        );
+        setArrangementHistory(readyArrs);
+        if (readyArrs.length > 0) {
+          setArrangement(readyArrs[0]);
+          setCompareB(readyArrs[0].id);
+        }
+        api
+          .getScoreVerification(songId)
+          .then((res) => setVerificationReport(res.report))
+          .catch(() => setVerificationReport(null));
+        const recEngine = detail.latest_recognition?.engine ?? "";
+        const needsRenderedScore =
+          doc.revision.source === "manual" ||
+          recEngine === "rule_based_jianpu" ||
+          recEngine === "gemini_jianpu" ||
+          recEngine === "dolce_jianpu";
+        try {
+          setXml(
+            await api.getMusicXml(
+              songId,
+              needsRenderedScore ? "revision" : "recognition",
+            ),
+          );
+        } catch (xmlCause) {
+          setXml(null);
+          setError(xmlCause instanceof Error ? xmlCause.message : String(xmlCause));
+        }
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
+  const proceedUploadAndRecognize = useCallback(async (file: File) => {
     setBusy(true);
     setError(null);
     setSong(null);
@@ -304,12 +420,28 @@ export default function App() {
           setError(xmlCause instanceof Error ? xmlCause.message : String(xmlCause));
         }
       }
+      void refreshLibrarySongs();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setBusy(false);
     }
-  }, [kind]);
+  }, [kind, refreshLibrarySongs]);
+
+  const handleFile = useCallback(async (file: File) => {
+    const title = file.name.replace(/\.[^.]+$/, "");
+    setError(null);
+    try {
+      const matches = await api.findSongsByTitle(title);
+      if (matches.length > 0) {
+        setDuplicatePrompt({ file, title, matches });
+        return;
+      }
+    } catch {
+      /* if lookup fails, proceed directly */
+    }
+    void proceedUploadAndRecognize(file);
+  }, [proceedUploadAndRecognize]);
 
   const onDrop = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -560,6 +692,7 @@ export default function App() {
         .then((res) => setVerificationReport(res.report))
         .catch(() => null);
       setArrangement(null);
+      void refreshLibrarySongs();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -597,6 +730,7 @@ export default function App() {
       setChords(await api.getChords(song.id));
       setSegments(await api.getSegments(song.id));
       setArrangement(null);
+      void refreshLibrarySongs();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -752,6 +886,7 @@ export default function App() {
       setCompareB(created.id);
       if (created.score.segments) setSegments(created.score.segments);
       await refreshArrangementHistory(song.id);
+      void refreshLibrarySongs();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -769,6 +904,7 @@ export default function App() {
       setCompareA((prev) => (prev === arrangementId ? "" : prev));
       setCompareB((prev) => (prev === arrangementId ? "" : prev));
       await refreshArrangementHistory(song.id);
+      void refreshLibrarySongs();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -929,80 +1065,127 @@ export default function App() {
     })?.lyrics ?? []);
   const hasMultiVerse = new Set(lyricHints.map((item) => item.line ?? 0)).size > 1;
 
-  return (
-    <div className="app">
-      <header className="header">
-        <div>
-          <h1>AI 钢琴伴奏 · 乐谱工作台</h1>
-          <p className="subtitle">上传乐谱图片 → 识别 → 校对 → 生成伴奏</p>
-        </div>
-        <div className={`status status-${status}`}>{STATUS_TEXT[status] ?? status}</div>
-      </header>
+  const groupedLibrarySongs = useMemo(() => {
+    const q = librarySearch.trim().toLowerCase();
+    const filtered = q
+      ? librarySongs.filter(
+          (item) =>
+            item.title.toLowerCase().includes(q) ||
+            (item.key_label ?? "").toLowerCase().includes(q) ||
+            (item.engine ?? "").toLowerCase().includes(q),
+        )
+      : librarySongs;
+    const groups: Array<{ key: string; title: string; items: api.SongSummary[] }> = [];
+    const byKey = new Map<string, { key: string; title: string; items: api.SongSummary[] }>();
+    for (const item of filtered) {
+      const displayTitle = item.title.trim() || "未命名曲目";
+      const normKey = displayTitle.toLowerCase();
+      let group = byKey.get(normKey);
+      if (!group) {
+        group = { key: normKey, title: displayTitle, items: [] };
+        byKey.set(normKey, group);
+        groups.push(group);
+      }
+      group.items.push(item);
+    }
+    return groups;
+  }, [librarySongs, librarySearch]);
 
-      {error && <div className="banner error">{error}</div>}
+  const sameTitleSongs = useMemo(() => {
+    if (!song) return [];
+    const norm = (song.title.trim() || "未命名曲目").toLowerCase();
+    return librarySongs.filter(
+      (item) => (item.title.trim() || "未命名曲目").toLowerCase() === norm,
+    );
+  }, [librarySongs, song]);
 
-      {!song && (
-        <div
-          className={`dropzone ${dragging ? "dragging" : ""}`}
-          onDragOver={(event) => {
-            event.preventDefault();
-            setDragging(true);
-          }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={onDrop}
-          onClick={() => fileRef.current?.click()}
-        >
-          <strong>{busy ? "正在上传并识别…" : "把乐谱图片拖到这里，或点击选择文件"}</strong>
-          <span>支持 PNG / JPG / TIFF / BMP / WebP / PDF，最大 20 MB</span>
-          <span>自动识别会先试五线谱，失败时回退到简谱；也可手动指定</span>
-          <div
-            className="kind-picker"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <label>
-              <input
-                type="radio"
-                name="recognition-kind"
-                checked={kind === "auto"}
-                onChange={() => setKind("auto")}
-              />
-              自动识别（推荐）
-            </label>
-            <label>
-              <input
-                type="radio"
-                name="recognition-kind"
-                checked={kind === "staff"}
-                onChange={() => setKind("staff")}
-              />
-              五线谱
-            </label>
-            <label>
-              <input
-                type="radio"
-                name="recognition-kind"
-                checked={kind === "jianpu"}
-                onChange={() => setKind("jianpu")}
-              />
-              简谱（数字谱图片）
-            </label>
-          </div>
+  const visibleLibraryIds = useMemo(
+    () => groupedLibrarySongs.flatMap((group) => group.items.map((item) => item.id)),
+    [groupedLibrarySongs],
+  );
 
-          <input
-            ref={fileRef}
-            type="file"
-            hidden
-            accept=".png,.jpg,.jpeg,.tif,.tiff,.bmp,.webp,.pdf"
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              if (file) void handleFile(file);
-            }}
-          />
-        </div>
-      )}
+  const allVisibleSelected =
+    visibleLibraryIds.length > 0 &&
+    visibleLibraryIds.every((id) => librarySelectedIds.includes(id));
 
-      {song && (
-        <>
+  const toggleGroupSelection = (items: api.SongSummary[]) => {
+    const ids = items.map((item) => item.id);
+    setLibrarySelectedIds((prev) => {
+      const allIn = ids.every((id) => prev.includes(id));
+      if (allIn) {
+        return prev.filter((id) => !ids.includes(id));
+      }
+      return Array.from(new Set([...prev, ...ids]));
+    });
+  };
+
+  const toggleSelectAllVisible = () => {
+    if (allVisibleSelected) {
+      setLibrarySelectedIds((prev) => prev.filter((id) => !visibleLibraryIds.includes(id)));
+    } else {
+      setLibrarySelectedIds((prev) => Array.from(new Set([...prev, ...visibleLibraryIds])));
+    }
+  };
+
+  const handleRenameSongs = async (songIds: string[], nextTitle: string) => {
+    const trimmed = nextTitle.trim();
+    if (!trimmed) {
+      setError("曲名不能为空");
+      return;
+    }
+    setLibraryBusy(true);
+    setError(null);
+    try {
+      if (songIds.length === 1) {
+        await api.renameSong(songIds[0], trimmed);
+      } else {
+        await api.batchSongs({ action: "rename", song_ids: songIds, title: trimmed });
+      }
+      if (song && songIds.includes(song.id)) {
+        setSong((prev) => (prev ? { ...prev, title: trimmed } : prev));
+      }
+      setRenamingGroupKey(null);
+      setRenameDraft("");
+      setLibraryModal(null);
+      setLibraryModalInput("");
+      await refreshLibrarySongs();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setLibraryBusy(false);
+    }
+  };
+
+  const handleDeleteSongs = async (songIds: string[]) => {
+    if (songIds.length === 0) return;
+    setLibraryBusy(true);
+    setError(null);
+    try {
+      if (songIds.length === 1) {
+        await api.deleteSong(songIds[0]);
+      } else {
+        await api.batchSongs({ action: "delete", song_ids: songIds });
+      }
+      setLibrarySelectedIds((prev) => prev.filter((id) => !songIds.includes(id)));
+      setLibraryModal(null);
+      const remaining = librarySongs.filter((item) => !songIds.includes(item.id));
+      await refreshLibrarySongs();
+      if (song && songIds.includes(song.id)) {
+        if (remaining.length > 0) {
+          await loadSongById(remaining[0].id);
+        } else {
+          reset();
+        }
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setLibraryBusy(false);
+    }
+  };
+
+  const workbenchNode = song ? (
+    <>
         <main className="workbench">
           <aside className="panel quality">
             <div className="panel-title">
@@ -2012,7 +2195,644 @@ export default function App() {
             deletingArrangement={chordBusy}
           />
         )}
+    </>
+  ) : null;
+
+  return (
+    <div className="app">
+      <header className="header">
+        <div>
+          <h1>AI 钢琴伴奏 · 乐谱工作台</h1>
+          <p className="subtitle">上传乐谱图片 → 识别 → 校对 → 生成伴奏</p>
+        </div>
+        <div className="header-right">
+          <nav className="header-nav" aria-label="页面导航">
+            <button
+              type="button"
+              className={page === "upload" ? "active" : ""}
+              onClick={() => setPage("upload")}
+            >
+              新上传识别
+            </button>
+            <button
+              type="button"
+              className={page === "library" ? "active" : ""}
+              onClick={() => {
+                setPage("library");
+                void refreshLibrarySongs();
+                if (!song && librarySongs.length > 0) {
+                  void loadSongById(librarySongs[0].id);
+                }
+              }}
+            >
+              已保存曲库 ({librarySongs.length})
+            </button>
+          </nav>
+          <div className={`status status-${status}`}>{STATUS_TEXT[status] ?? status}</div>
+        </div>
+      </header>
+
+      {error && <div className="banner error">{error}</div>}
+
+      {duplicatePrompt && (
+        <div
+          className="duplicate-modal-backdrop"
+          onClick={() => setDuplicatePrompt(null)}
+        >
+          <div
+            className="duplicate-modal"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h3>曲库中已有同名乐谱「{duplicatePrompt.title}」</h3>
+            <p className="hint">
+              共找到 {duplicatePrompt.matches.length} 个历史版本；最新记录：
+              {duplicatePrompt.matches[0].key_label ?? "未知调性"} ·{" "}
+              {duplicatePrompt.matches[0].note_count} 音符 ·{" "}
+              {duplicatePrompt.matches[0].arrangement_count} 个伴奏版本（
+              {new Date(duplicatePrompt.matches[0].updated_at).toLocaleString()}）
+            </p>
+            <div className="duplicate-modal-actions">
+              <button
+                type="button"
+                className="primary"
+                onClick={() => {
+                  const targetId = duplicatePrompt.matches[0].id;
+                  setDuplicatePrompt(null);
+                  setPage("library");
+                  void loadSongById(targetId);
+                }}
+              >
+                直接查看已有音乐
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const f = duplicatePrompt.file;
+                  setDuplicatePrompt(null);
+                  void proceedUploadAndRecognize(f);
+                }}
+              >
+                仍然重新识别生成
+              </button>
+              <button
+                type="button"
+                className="link"
+                onClick={() => setDuplicatePrompt(null)}
+              >
+                取消
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {page === "upload" && (
+        <>
+          {!song && (
+            <div
+              className={`dropzone ${dragging ? "dragging" : ""}`}
+              onDragOver={(event) => {
+                event.preventDefault();
+                setDragging(true);
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={onDrop}
+              onClick={() => fileRef.current?.click()}
+            >
+              <strong>{busy ? "正在上传并识别…" : "把乐谱图片拖到这里，或点击选择文件"}</strong>
+              <span>支持 PNG / JPG / TIFF / BMP / WebP / PDF，最大 20 MB</span>
+              <span>自动识别会先试五线谱，失败时回退到简谱；也可手动指定</span>
+              <div
+                className="kind-picker"
+                onClick={(event) => event.stopPropagation()}
+              >
+                <label>
+                  <input
+                    type="radio"
+                    name="recognition-kind"
+                    checked={kind === "auto"}
+                    onChange={() => setKind("auto")}
+                  />
+                  自动识别（推荐）
+                </label>
+                <label>
+                  <input
+                    type="radio"
+                    name="recognition-kind"
+                    checked={kind === "staff"}
+                    onChange={() => setKind("staff")}
+                  />
+                  五线谱
+                </label>
+                <label>
+                  <input
+                    type="radio"
+                    name="recognition-kind"
+                    checked={kind === "jianpu"}
+                    onChange={() => setKind("jianpu")}
+                  />
+                  简谱（数字谱图片）
+                </label>
+              </div>
+
+              <input
+                ref={fileRef}
+                type="file"
+                hidden
+                accept=".png,.jpg,.jpeg,.tif,.tiff,.bmp,.webp,.pdf"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (file) void handleFile(file);
+                  event.target.value = "";
+                }}
+              />
+            </div>
+          )}
+          {workbenchNode}
         </>
+      )}
+
+      {page === "library" && (
+        <div className={`library-layout${sidebarCollapsed ? " is-collapsed" : ""}`}>
+          {sidebarCollapsed ? (
+            <div className="library-sidebar-collapsed">
+              <button
+                type="button"
+                className="window-btn"
+                onClick={() => setSidebarCollapsed(false)}
+                title="展开已保存曲库列表"
+              >
+                展开曲库 ▶
+              </button>
+            </div>
+          ) : (
+            <aside className="panel library-sidebar">
+              <div className="panel-title">
+                <h2>已保存曲库</h2>
+                <div className="library-sidebar-actions">
+                  <button
+                    type="button"
+                    className={`window-btn${libraryBatchMode ? " is-active" : ""}`}
+                    onClick={() => {
+                      setLibraryBatchMode((prev) => !prev);
+                      setLibrarySelectedIds([]);
+                      setRenamingGroupKey(null);
+                    }}
+                    disabled={librarySongs.length === 0 || libraryBusy}
+                  >
+                    {libraryBatchMode ? "退出批量" : "批量管理"}
+                  </button>
+                  <button
+                    type="button"
+                    className="link"
+                    onClick={() => void refreshLibrarySongs()}
+                    disabled={libraryLoading || libraryBusy}
+                  >
+                    {libraryLoading ? "刷新中…" : "刷新"}
+                  </button>
+                  <button
+                    type="button"
+                    className="window-btn"
+                    onClick={() => setSidebarCollapsed(true)}
+                  >
+                    收起 ◀
+                  </button>
+                </div>
+              </div>
+
+              {libraryBatchMode && (
+                <div className="library-batch-bar">
+                  <button
+                    type="button"
+                    className="link"
+                    onClick={toggleSelectAllVisible}
+                    disabled={visibleLibraryIds.length === 0 || libraryBusy}
+                  >
+                    {allVisibleSelected ? "取消全选" : "全选"}
+                  </button>
+                  <span className="muted">已选 {librarySelectedIds.length} 项</span>
+                  <div className="library-batch-actions">
+                    <button
+                      type="button"
+                      className="window-btn"
+                      disabled={librarySelectedIds.length === 0 || libraryBusy}
+                      onClick={() => {
+                        const firstSelected = librarySongs.find((item) =>
+                          librarySelectedIds.includes(item.id),
+                        );
+                        const defaultTitle = firstSelected?.title ?? "";
+                        setLibraryModalInput(defaultTitle);
+                        setLibraryModal({
+                          kind: "batchRename",
+                          songIds: librarySelectedIds,
+                          defaultTitle,
+                        });
+                      }}
+                    >
+                      重命名
+                    </button>
+                    <button
+                      type="button"
+                      className="window-btn danger-btn"
+                      disabled={librarySelectedIds.length === 0 || libraryBusy}
+                      onClick={() =>
+                        setLibraryModal({
+                          kind: "delete",
+                          songIds: librarySelectedIds,
+                          title: `已选中的 ${librarySelectedIds.length} 首曲目`,
+                          versionCount: librarySelectedIds.length,
+                        })
+                      }
+                    >
+                      删除
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="library-search">
+                <input
+                  type="text"
+                  value={librarySearch}
+                  placeholder="搜索歌名、调性或引擎…"
+                  onChange={(event) => setLibrarySearch(event.target.value)}
+                />
+                {librarySearch && (
+                  <button
+                    type="button"
+                    className="link"
+                    onClick={() => setLibrarySearch("")}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+
+              <div className="library-group-list">
+                {libraryLoading && librarySongs.length === 0 && (
+                  <div className="placeholder">正在加载曲库…</div>
+                )}
+                {!libraryLoading && groupedLibrarySongs.length === 0 && (
+                  <div className="placeholder">
+                    {librarySearch ? "没有匹配的乐谱" : "还没有保存的乐谱"}
+                  </div>
+                )}
+                {groupedLibrarySongs.map((group) => {
+                  const latest = group.items[0];
+                  const groupIds = group.items.map((item) => item.id);
+                  const isActiveGroup =
+                    song !== null &&
+                    (song.title.trim() || "未命名曲目").toLowerCase() === group.key;
+                  const isGroupSelected =
+                    groupIds.length > 0 &&
+                    groupIds.every((id) => librarySelectedIds.includes(id));
+                  const isRenaming = renamingGroupKey === group.key;
+                  return (
+                    <div
+                      key={group.key}
+                      className={`library-group-item${isActiveGroup ? " is-active" : ""}${isGroupSelected ? " is-selected" : ""}`}
+                      onClick={() => {
+                        if (isRenaming) return;
+                        if (libraryBatchMode) {
+                          toggleGroupSelection(group.items);
+                        } else {
+                          void loadSongById(latest.id);
+                        }
+                      }}
+                    >
+                      {isRenaming ? (
+                        <div
+                          className="library-inline-rename"
+                          onClick={(event) => event.stopPropagation()}
+                        >
+                          <input
+                            type="text"
+                            value={renameDraft}
+                            autoFocus
+                            disabled={libraryBusy}
+                            onChange={(event) => setRenameDraft(event.target.value)}
+                            onKeyDown={(event) => {
+                              if (event.key === "Enter") {
+                                void handleRenameSongs(groupIds, renameDraft);
+                              } else if (event.key === "Escape") {
+                                setRenamingGroupKey(null);
+                                setRenameDraft("");
+                              }
+                            }}
+                          />
+                          <button
+                            type="button"
+                            className="window-btn primary"
+                            disabled={libraryBusy}
+                            onClick={() => void handleRenameSongs(groupIds, renameDraft)}
+                          >
+                            保存
+                          </button>
+                          <button
+                            type="button"
+                            className="link"
+                            disabled={libraryBusy}
+                            onClick={() => {
+                              setRenamingGroupKey(null);
+                              setRenameDraft("");
+                            }}
+                          >
+                            取消
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="library-group-head">
+                            <div className="library-group-title-row">
+                              {libraryBatchMode && (
+                                <input
+                                  type="checkbox"
+                                  className="library-check"
+                                  checked={isGroupSelected}
+                                  onChange={() => toggleGroupSelection(group.items)}
+                                  onClick={(event) => event.stopPropagation()}
+                                />
+                              )}
+                              <strong>{group.title}</strong>
+                            </div>
+                            {group.items.length > 1 && (
+                              <span className="library-version-badge">
+                                {group.items.length} 版
+                              </span>
+                            )}
+                          </div>
+                          <div className="library-group-foot">
+                            <div className="library-group-meta">
+                              <span>{latest.key_label ?? "未知调性"}</span>
+                              <span>{latest.note_count} 音符</span>
+                              <span>
+                                {latest.has_ready_arrangement
+                                  ? `${latest.arrangement_count} 伴奏`
+                                  : "待生成"}
+                              </span>
+                            </div>
+                            {!libraryBatchMode && (
+                              <div
+                                className="library-group-actions"
+                                onClick={(event) => event.stopPropagation()}
+                              >
+                                <button
+                                  type="button"
+                                  className="link"
+                                  disabled={libraryBusy}
+                                  onClick={() => {
+                                    setRenamingGroupKey(group.key);
+                                    setRenameDraft(group.title);
+                                  }}
+                                >
+                                  重命名
+                                </button>
+                                <button
+                                  type="button"
+                                  className="link danger"
+                                  disabled={libraryBusy}
+                                  onClick={() =>
+                                    setLibraryModal({
+                                      kind: "delete",
+                                      songIds: groupIds,
+                                      title: group.title,
+                                      versionCount: group.items.length,
+                                    })
+                                  }
+                                >
+                                  删除
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </aside>
+          )}
+
+          <div className="library-main">
+            {song ? (
+              <>
+                <div className="panel library-version-bar">
+                  <div className="library-version-controls">
+                    <label>
+                      同曲名版本
+                      <select
+                        value={song.id}
+                        onChange={(event) => void loadSongById(event.target.value)}
+                      >
+                        {(sameTitleSongs.length > 0
+                          ? sameTitleSongs
+                          : [
+                              {
+                                id: song.id,
+                                title: song.title,
+                                status: song.status,
+                                created_at: new Date().toISOString(),
+                                updated_at: new Date().toISOString(),
+                                note_count: song.current_revision?.note_count ?? notes.length,
+                                measure_count:
+                                  song.current_revision?.measure_count ??
+                                  scoreDoc?.measures.length ??
+                                  0,
+                                key_label: song.current_revision?.key_label ?? null,
+                                engine: run?.engine ?? null,
+                                arrangement_count: arrangementHistory.length,
+                                has_ready_arrangement: arrangementHistory.length > 0,
+                                latest_arrangement_id: arrangementHistory[0]?.id ?? null,
+                              },
+                            ]
+                        ).map((item, idx) => (
+                          <option key={item.id} value={item.id}>
+                            版本 {idx + 1} · {item.key_label ?? "未知调性"} · {item.note_count}{" "}
+                            音符 · {new Date(item.created_at).toLocaleString()}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    {arrangementHistory.length > 0 && (
+                      <label>
+                        伴奏版本
+                        <select
+                          value={arrangement?.id ?? ""}
+                          onChange={(event) => {
+                            const picked = arrangementHistory.find(
+                              (item) => item.id === event.target.value,
+                            );
+                            if (picked) setArrangement(picked);
+                          }}
+                        >
+                          {arrangementHistory.map((item, idx) => (
+                            <option key={item.id} value={item.id}>
+                              伴奏 {idx + 1} · {item.pattern} · {Math.round(item.tempo)} BPM ·{" "}
+                              {item.id.slice(-6)}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                  </div>
+
+                  <div className="library-version-actions">
+                    <button
+                      type="button"
+                      className="link"
+                      disabled={libraryBusy}
+                      onClick={() => {
+                        setLibraryModalInput(song.title);
+                        setLibraryModal({
+                          kind: "renameVersion",
+                          songId: song.id,
+                          defaultTitle: song.title,
+                        });
+                      }}
+                    >
+                      重命名此版本
+                    </button>
+                    <button
+                      type="button"
+                      className="link danger"
+                      disabled={libraryBusy}
+                      onClick={() =>
+                        setLibraryModal({
+                          kind: "delete",
+                          songIds: [song.id],
+                          title: song.title,
+                          versionCount: 1,
+                        })
+                      }
+                    >
+                      删除此版本
+                    </button>
+                    <button
+                      type="button"
+                      className="link"
+                      onClick={() => {
+                        setPage("upload");
+                        reset();
+                      }}
+                    >
+                      + 上传新版本
+                    </button>
+                  </div>
+                </div>
+                {workbenchNode}
+              </>
+            ) : (
+              <div className="panel">
+                <div className="placeholder">
+                  从左侧曲库选择一首已保存的乐谱，即可查看、修改音符/时值、设置段落与速度并播放
+                  WAV / MIDI
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {libraryModal && (
+        <div
+          className="duplicate-modal-backdrop"
+          onClick={() => {
+            if (!libraryBusy) setLibraryModal(null);
+          }}
+        >
+          <div
+            className="duplicate-modal"
+            onClick={(event) => event.stopPropagation()}
+          >
+            {libraryModal.kind === "delete" ? (
+              <>
+                <h3>确认删除「{libraryModal.title}」</h3>
+                <p className="hint">
+                  {libraryModal.versionCount > 1
+                    ? `将永久删除全部 ${libraryModal.versionCount} 个版本及其关联的乐谱、和弦、伴奏与音频文件，无法恢复。`
+                    : "将永久删除该曲谱及其关联的乐谱、和弦、伴奏与音频文件，无法恢复。"}
+                </p>
+                <div className="duplicate-modal-actions">
+                  <button
+                    type="button"
+                    className="danger-btn"
+                    disabled={libraryBusy}
+                    onClick={() => void handleDeleteSongs(libraryModal.songIds)}
+                  >
+                    {libraryBusy ? "删除中…" : "确认删除"}
+                  </button>
+                  <button
+                    type="button"
+                    className="link"
+                    disabled={libraryBusy}
+                    onClick={() => setLibraryModal(null)}
+                  >
+                    取消
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <h3>
+                  {libraryModal.kind === "batchRename"
+                    ? `批量重命名（${libraryModal.songIds.length} 项）`
+                    : "重命名当前版本"}
+                </h3>
+                <p className="hint">
+                  {libraryModal.kind === "batchRename"
+                    ? "同一歌名下的多个版本会自动合并为一个曲目组。"
+                    : "修改此版本的歌名后，将自动归入对应歌名分组（若与已有曲目同名则合并）。"}
+                </p>
+                <input
+                  type="text"
+                  className="library-modal-input"
+                  value={libraryModalInput}
+                  autoFocus
+                  disabled={libraryBusy}
+                  placeholder="请输入新歌名"
+                  onChange={(event) => setLibraryModalInput(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      const ids =
+                        libraryModal.kind === "batchRename"
+                          ? libraryModal.songIds
+                          : [libraryModal.songId];
+                      void handleRenameSongs(ids, libraryModalInput);
+                    } else if (event.key === "Escape" && !libraryBusy) {
+                      setLibraryModal(null);
+                    }
+                  }}
+                />
+                <div className="duplicate-modal-actions">
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={libraryBusy || !libraryModalInput.trim()}
+                    onClick={() => {
+                      const ids =
+                        libraryModal.kind === "batchRename"
+                          ? libraryModal.songIds
+                          : [libraryModal.songId];
+                      void handleRenameSongs(ids, libraryModalInput);
+                    }}
+                  >
+                    {libraryBusy ? "保存中…" : "保存"}
+                  </button>
+                  <button
+                    type="button"
+                    className="link"
+                    disabled={libraryBusy}
+                    onClick={() => setLibraryModal(null)}
+                  >
+                    取消
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
       )}
     </div>
   );

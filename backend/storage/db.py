@@ -201,11 +201,68 @@ class Store:
         row = self.conn.execute("SELECT * FROM songs WHERE id = ?", (song_id,)).fetchone()
         return _row(row) if row else None
 
-    def list_songs(self, limit: int = 50) -> list[dict[str, Any]]:
+    def list_songs(self, limit: int = 50, q: str | None = None) -> list[dict[str, Any]]:
+        if q and q.strip():
+            pattern = f"%{q.strip().lower()}%"
+            rows = self.conn.execute(
+                "SELECT * FROM songs WHERE LOWER(title) LIKE ? "
+                "ORDER BY updated_at DESC, created_at DESC LIMIT ?",
+                (pattern, limit),
+            ).fetchall()
+        else:
+            rows = self.conn.execute(
+                "SELECT * FROM songs ORDER BY updated_at DESC, created_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [_row(row) for row in rows]
+
+    def find_songs_by_title(self, title: str) -> list[dict[str, Any]]:
+        normalized = title.strip().lower()
+        if not normalized:
+            return []
         rows = self.conn.execute(
-            "SELECT * FROM songs ORDER BY created_at DESC LIMIT ?", (limit,)
+            "SELECT * FROM songs WHERE LOWER(TRIM(title)) = ? "
+            "ORDER BY updated_at DESC, created_at DESC",
+            (normalized,),
         ).fetchall()
         return [_row(row) for row in rows]
+
+    def enrich_songs_summary(self, songs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        if not songs:
+            return []
+        out: list[dict[str, Any]] = []
+        for song in songs:
+            sid = song["id"]
+            rev = self.conn.execute(
+                "SELECT note_count, measure_count, key_label FROM score_revisions "
+                "WHERE song_id = ? AND is_current = 1 LIMIT 1",
+                (sid,),
+            ).fetchone()
+            rec = None
+            if song.get("latest_recognition_run_id"):
+                rec = self.conn.execute(
+                    "SELECT engine FROM recognition_runs WHERE id = ? LIMIT 1",
+                    (song["latest_recognition_run_id"],),
+                ).fetchone()
+            arr_rows = self.conn.execute(
+                "SELECT id, status FROM arrangements WHERE song_id = ? "
+                "ORDER BY created_at DESC, rowid DESC",
+                (sid,),
+            ).fetchall()
+            ready_arrs = [r for r in arr_rows if r["status"] == "ready"]
+            out.append(
+                {
+                    **song,
+                    "note_count": int(rev["note_count"]) if rev else 0,
+                    "measure_count": int(rev["measure_count"]) if rev else 0,
+                    "key_label": str(rev["key_label"]) if rev else "",
+                    "engine": str(rec["engine"]) if rec else "",
+                    "arrangement_count": len(arr_rows),
+                    "has_ready_arrangement": len(ready_arrs) > 0,
+                    "latest_arrangement_id": str(ready_arrs[0]["id"]) if ready_arrs else None,
+                }
+            )
+        return out
 
     def set_song_status(self, song_id: str, status: str) -> None:
         self.conn.execute(
@@ -213,6 +270,72 @@ class Store:
             (status, _now(), song_id),
         )
         self.conn.commit()
+
+    def rename_song(self, song_id: str, title: str) -> dict[str, Any] | None:
+        cleaned = title.strip()
+        if not cleaned:
+            raise ValueError("song title cannot be empty")
+        if self.get_song(song_id) is None:
+            return None
+        self.conn.execute(
+            "UPDATE songs SET title = ?, updated_at = ? WHERE id = ?",
+            (cleaned, _now(), song_id),
+        )
+        self.conn.commit()
+        return self.get_song(song_id)
+
+    def delete_song(self, song_id: str) -> dict[str, Any] | None:
+        song = self.get_song(song_id)
+        if song is None:
+            return None
+        asset_rows = self.conn.execute(
+            "SELECT * FROM assets WHERE song_id = ?", (song_id,)
+        ).fetchall()
+        self.conn.execute("DELETE FROM songs WHERE id = ?", (song_id,))
+        self.conn.commit()
+        return {**song, "removed_assets": [_row(row) for row in asset_rows]}
+
+    def batch_rename_songs(
+        self, song_ids: list[str], title: str
+    ) -> tuple[list[str], list[str]]:
+        cleaned = title.strip()
+        if not cleaned:
+            raise ValueError("song title cannot be empty")
+        unique_ids = list(dict.fromkeys(song_ids))
+        updated: list[str] = []
+        missing: list[str] = []
+        now = _now()
+        for sid in unique_ids:
+            if self.get_song(sid) is None:
+                missing.append(sid)
+                continue
+            self.conn.execute(
+                "UPDATE songs SET title = ?, updated_at = ? WHERE id = ?",
+                (cleaned, now, sid),
+            )
+            updated.append(sid)
+        self.conn.commit()
+        return updated, missing
+
+    def batch_delete_songs(
+        self, song_ids: list[str]
+    ) -> tuple[list[str], list[str], list[dict[str, Any]]]:
+        unique_ids = list(dict.fromkeys(song_ids))
+        deleted: list[str] = []
+        missing: list[str] = []
+        removed_assets: list[dict[str, Any]] = []
+        for sid in unique_ids:
+            if self.get_song(sid) is None:
+                missing.append(sid)
+                continue
+            asset_rows = self.conn.execute(
+                "SELECT * FROM assets WHERE song_id = ?", (sid,)
+            ).fetchall()
+            removed_assets.extend(_row(row) for row in asset_rows)
+            self.conn.execute("DELETE FROM songs WHERE id = ?", (sid,))
+            deleted.append(sid)
+        self.conn.commit()
+        return deleted, missing, removed_assets
 
     # -- assets --------------------------------------------------------
     def add_asset(

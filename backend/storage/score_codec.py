@@ -132,7 +132,7 @@ def score_from_dict(data: dict[str, Any]) -> SongScore:
 
 
 def _note_to_dict(note: MusicNote) -> dict[str, Any]:
-    return {
+    payload: dict[str, Any] = {
         "pitch": note.pitch,
         "start_beat": note.start_beat,
         "duration": note.duration,
@@ -145,6 +145,9 @@ def _note_to_dict(note: MusicNote) -> dict[str, Any]:
         "role": note.role,
         "source": note.source,
     }
+    if note.fermata:
+        payload["fermata"] = True
+    return payload
 
 
 def _note_from_dict(data: dict[str, Any]) -> MusicNote:
@@ -160,6 +163,7 @@ def _note_from_dict(data: dict[str, Any]) -> MusicNote:
         tie=TieState.parse(data.get("tie")),
         role=str(data.get("role", "unknown")),
         source=str(data.get("source", "score")),
+        fermata=bool(data.get("fermata", False)),
     )
 
 

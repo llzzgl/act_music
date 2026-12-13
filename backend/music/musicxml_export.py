@@ -33,6 +33,7 @@ from pathlib import Path
 from music21 import chord as m21chord
 from music21 import clef, layout, metadata, meter, stream, tempo
 from music21 import duration as m21duration
+from music21 import expressions as m21expressions
 from music21 import key as m21key
 from music21 import note as m21note
 from music21 import pitch as m21pitch
@@ -79,6 +80,8 @@ class _NoteSegment:
     pitch: int
     tie_start: bool
     tie_stop: bool
+    fermata: bool = False
+    lyric_beat: float | None = None
 
     @property
     def duration(self) -> float:
@@ -183,6 +186,7 @@ def _build_staff(
     first = measures[score.measures[0].measure_number]
     first.insert(0, clef.TrebleClef() if staff_id == 1 else clef.BassClef())
 
+    lyrics_entries = _extract_lyric_entries(score) if staff_id == 1 else []
     by_measure = _segments_by_measure(score, part_id, staff_id, notes, warnings)
     for measure in score.measures:
         segments = by_measure.get(measure.measure_number, {})
@@ -193,7 +197,43 @@ def _build_staff(
             measure.measure_number,
             warnings,
             _spellings_at(score, measure.start_beat),
+            lyrics_entries=lyrics_entries,
         )
+
+
+def _extract_lyric_entries(score: SongScore) -> list[tuple[float, int, str]]:
+    """Extract sorted ``(start_beat, line_index, syllable)`` tuples from metadata."""
+    raw = score.metadata.get("lyric_alignments")
+    if not isinstance(raw, list):
+        return []
+    entries: list[tuple[float, int, str]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        syllable = str(item.get("syllable") or "").strip()
+        if not syllable:
+            continue
+        try:
+            beat = float(item["start_beat"])
+            line_idx = max(0, int(item.get("line", 0)))
+        except (KeyError, TypeError, ValueError):
+            continue
+        entries.append((beat, line_idx, syllable))
+    entries.sort(key=lambda entry: (entry[0], entry[1]))
+    return entries
+
+
+def _lyrics_for_beat(
+    lyrics_entries: list[tuple[float, int, str]],
+    beat: float | None,
+) -> list[tuple[int, str]]:
+    if beat is None or not lyrics_entries:
+        return []
+    matched: dict[int, str] = {}
+    for entry_beat, line_idx, syllable in lyrics_entries:
+        if abs(entry_beat - beat) <= 0.02 and line_idx not in matched:
+            matched[line_idx] = syllable
+    return sorted(matched.items(), key=lambda item: item[0])
 
 
 def _segments_by_measure(
@@ -255,6 +295,8 @@ def _split_note(
                     pitch=note.pitch,
                     tie_start=tie_start,
                     tie_stop=tie_stop,
+                    fermata=note.fermata and index == last_index,
+                    lyric_beat=note.start_beat if index == 0 else None,
                 ),
             )
         )
@@ -269,6 +311,8 @@ def _fill_measure(
     measure_number: int,
     warnings: list[str],
     spellings: dict[int, str],
+    *,
+    lyrics_entries: list[tuple[float, int, str]] = (),
 ) -> None:
     if not segments_by_voice:
         voice = stream.Voice(id="1")
@@ -277,7 +321,7 @@ def _fill_measure(
         return
 
     next_voice = max(segments_by_voice) + 1
-    for voice_id in sorted(segments_by_voice):
+    for voice_pos, voice_id in enumerate(sorted(segments_by_voice)):
         layers = _split_layers(segments_by_voice[voice_id])
         for index, layer in enumerate(layers):
             if index:
@@ -288,7 +332,13 @@ def _fill_measure(
             rendered = stream.Voice(id=str(voice_id if index == 0 else next_voice))
             if index:
                 next_voice += 1
-            _fill_voice(rendered, layer, bar_duration, spellings)
+            _fill_voice(
+                rendered,
+                layer,
+                bar_duration,
+                spellings,
+                lyrics_entries=lyrics_entries if (voice_pos == 0 and index == 0) else (),
+            )
             measure.insert(0, rendered)
 
 
@@ -313,6 +363,8 @@ def _fill_voice(
     segments: list[_NoteSegment],
     bar_duration: float,
     spellings: dict[int, str],
+    *,
+    lyrics_entries: list[tuple[float, int, str]] = (),
 ) -> None:
     grouped: dict[tuple[float, float], list[_NoteSegment]] = {}
     for segment in segments:
@@ -322,7 +374,7 @@ def _fill_voice(
     for (start, end), members in sorted(grouped.items()):
         if start > cursor + EPS:
             _insert_rest(voice, cursor, start - cursor)
-        _insert_chord(voice, start, end, members, spellings)
+        _insert_chord(voice, start, end, members, spellings, lyrics_entries=lyrics_entries)
         cursor = max(cursor, end)
     if cursor < bar_duration - EPS:
         _insert_rest(voice, cursor, bar_duration - cursor)
@@ -334,9 +386,13 @@ def _insert_chord(
     end: float,
     members: list[_NoteSegment],
     spellings: dict[int, str],
+    *,
+    lyrics_entries: list[tuple[float, int, str]] = (),
 ) -> None:
     parts = _duration_parts(end - start)
     offset = start
+    lyric_beat = next((m.lyric_beat for m in members if m.lyric_beat is not None), None)
+    matched_lyrics = _lyrics_for_beat(list(lyrics_entries), lyric_beat)
     for index, length in enumerate(parts):
         first = index == 0
         last = index == len(parts) - 1
@@ -353,6 +409,11 @@ def _insert_chord(
                 member.tie_start if last else True,
                 member.tie_stop if first else True,
             )
+            if first and matched_lyrics:
+                for line_idx, syllable in matched_lyrics:
+                    rendered.lyrics.append(m21note.Lyric(text=syllable, number=line_idx + 1))
+            if last and member.fermata:
+                rendered.expressions.append(m21expressions.Fermata())
         else:
             for member, chord_note in zip(members, rendered.notes, strict=True):
                 _apply_tie(
@@ -360,6 +421,11 @@ def _insert_chord(
                     member.tie_start if last else True,
                     member.tie_stop if first else True,
                 )
+            if first and matched_lyrics:
+                for line_idx, syllable in matched_lyrics:
+                    rendered.notes[0].lyrics.append(m21note.Lyric(text=syllable, number=line_idx + 1))
+            if last and any(m.fermata for m in members):
+                rendered.expressions.append(m21expressions.Fermata())
         voice.insert(offset, rendered)
         offset += length
 

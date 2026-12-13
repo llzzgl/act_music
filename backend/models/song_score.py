@@ -101,6 +101,7 @@ class MusicNote:
     tie: TieState = TieState.NONE
     role: str = "unknown"
     source: str = "score"
+    fermata: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "start_beat", float(self.start_beat))
@@ -135,6 +136,7 @@ class MusicNote:
         object.__setattr__(self, "tie", TieState.parse(self.tie))
         object.__setattr__(self, "role", role)
         object.__setattr__(self, "source", source)
+        object.__setattr__(self, "fermata", bool(self.fermata))
 
     @property
     def end_beat(self) -> float:

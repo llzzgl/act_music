@@ -9,6 +9,7 @@ export type Issue = {
 export type Recognition = {
   id: string;
   song_id: string;
+  source_asset_id?: string | null;
   status: "queued" | "processing" | "needs_review" | "completed" | "failed";
   grade: string | null;
   manual_review_required: boolean;
@@ -19,6 +20,23 @@ export type Recognition = {
   issues: Issue[];
   statistics: Record<string, number | string>;
   quality: Record<string, unknown>;
+};
+
+export type SongSummary = {
+  id: string;
+  title: string;
+  status: string;
+  latest_recognition_run_id: string | null;
+  latest_score_revision_id: string | null;
+  created_at: string;
+  updated_at: string;
+  note_count: number;
+  measure_count: number;
+  key_label: string;
+  engine: string;
+  arrangement_count: number;
+  has_ready_arrangement: boolean;
+  latest_arrangement_id: string | null;
 };
 
 export type Song = {
@@ -51,6 +69,51 @@ export async function createSong(title: string): Promise<Song> {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ title }),
+  });
+}
+
+export async function listSongs(q?: string, limit = 200): Promise<SongSummary[]> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (q && q.trim()) params.set("q", q.trim());
+  return request<SongSummary[]>(`/songs?${params.toString()}`);
+}
+
+export async function findSongsByTitle(title: string): Promise<SongSummary[]> {
+  const params = new URLSearchParams({ title });
+  return request<SongSummary[]>(`/songs/by-title?${params.toString()}`);
+}
+
+export async function renameSong(songId: string, title: string): Promise<SongSummary> {
+  return request<SongSummary>(`/songs/${songId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title }),
+  });
+}
+
+export async function deleteSong(
+  songId: string,
+): Promise<{ deleted: boolean; id: string; removed_files?: string[] }> {
+  return request<{ deleted: boolean; id: string; removed_files?: string[] }>(
+    `/songs/${songId}`,
+    { method: "DELETE" },
+  );
+}
+
+export async function batchSongs(body: {
+  action: "delete" | "rename";
+  song_ids: string[];
+  title?: string;
+}): Promise<{
+  action: string;
+  affected_count: number;
+  song_ids: string[];
+  missing_ids: string[];
+}> {
+  return request(`/songs/batch`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
   });
 }
 
@@ -206,6 +269,7 @@ export type ScoreNote = {
   staff_id: number;
   voice_id: number;
   tie: string;
+  fermata?: boolean;
 };
 
 export type ScoreDoc = {

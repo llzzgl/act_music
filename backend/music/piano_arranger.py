@@ -64,6 +64,7 @@ def _block(
     density: float = 1.0,
     *,
     is_compound_68: bool = False,
+    is_triple_34: bool = False,
 ) -> list[MusicNote]:
     bar = chord.duration
     half = bar / 2.0
@@ -77,6 +78,14 @@ def _block(
         elif density >= 1.05 and bar >= 2.5:
             offsets = (0.0, half)
             slot = half
+        else:
+            offsets = (0.0,)
+            slot = bar
+    elif is_triple_34:
+        if density >= 1.35 and bar >= 2.5:
+            beat = bar / 3.0
+            offsets = (0.0, beat, 2.0 * beat)
+            slot = beat
         else:
             offsets = (0.0,)
             slot = bar
@@ -120,6 +129,7 @@ def _arpeggio(
     density: float = 1.0,
     *,
     is_compound_68: bool = False,
+    is_triple_34: bool = False,
 ) -> list[MusicNote]:
     bar = chord.duration
     from backend.music.theory import CHORD_INTERVALS
@@ -137,6 +147,19 @@ def _arpeggio(
             count = 2 if bar >= 2.5 else 1
             accent_period = 1
         shape = [0, intervals[1], intervals[2], 12, intervals[2], intervals[1]]
+    elif is_triple_34:
+        if density >= 2.2:
+            count = 12
+            accent_period = 4
+            shape = [0, intervals[1], intervals[2], 12]
+        elif density >= 1.35:
+            count = 6
+            accent_period = 2
+            shape = [0, intervals[1], intervals[2], 12, intervals[2], intervals[1]]
+        else:
+            count = 3
+            accent_period = 3
+            shape = [0, intervals[1], intervals[2]]
     else:
         count = 16 if density >= 2.2 else (8 if density >= 1.35 else 4)
         accent_period = 4
@@ -182,6 +205,7 @@ def _bass_chord(
     density: float = 1.0,
     *,
     is_compound_68: bool = False,
+    is_triple_34: bool = False,
 ) -> list[MusicNote]:
     bar = chord.duration
     half = bar / 2.0
@@ -211,6 +235,24 @@ def _bass_chord(
             if not rh_offsets:
                 rh_offsets = (0.0,)
         rh_dur = slot * _ARTICULATION
+    elif is_triple_34:
+        beat = bar / 3.0
+        notes.append(
+            MusicNote(
+                pitch=_bass_pitch(chord, config.left_hand_octave),
+                start_beat=chord.start_beat,
+                duration=bar * _ARTICULATION,
+                velocity=_lh_velocity(config, scale),
+                voice=VOICE_LEFT,
+            )
+        )
+        if density >= 2.2 and bar >= 2.5:
+            rh_offsets = (0.0, beat, 2.0 * beat)
+        elif bar >= 2.5:
+            rh_offsets = (beat, 2.0 * beat)
+        else:
+            rh_offsets = (0.0,)
+        rh_dur = (beat if bar >= 2.5 else bar) * _ARTICULATION
     else:
         quarter = bar / 4.0
         for offset in (0.0, half):
@@ -258,6 +300,7 @@ def arrange_chord(
     velocity_scale: float = 1.0,
     density: float = 1.5,
     is_compound_68: bool = False,
+    is_triple_34: bool = False,
 ) -> list[MusicNote]:
     """Arrange one chord bar with the configured pattern.
 
@@ -276,6 +319,7 @@ def arrange_chord(
         max(0.0, velocity_scale),
         density,
         is_compound_68=is_compound_68,
+        is_triple_34=is_triple_34,
     )
 
 
@@ -323,6 +367,7 @@ def arrange_progression(
     final_chord: bool = False,
     densities: Sequence[float] | None = None,
     is_compound_68: bool = False,
+    is_triple_34: bool = False,
 ) -> list[MusicNote]:
     """Arrange a chord sequence; optionally sustain the last chord as an ending.
 
@@ -346,6 +391,7 @@ def arrange_progression(
                     velocity_scale=velocity_scale,
                     density=density,
                     is_compound_68=is_compound_68,
+                    is_triple_34=is_triple_34,
                 )
             )
     return notes
