@@ -837,9 +837,6 @@ def extract_cv_bar_features(
         for j in range(len(xs) - 1):
             cv_bars.append((y0, y1, xs[j] + 3, xs[j + 1] - 2))
 
-    if len(cv_bars) != len(bar_note_counts):
-        return {}
-
     result: dict[int, list[NoteCVEvidence]] = {}
     for bar_idx, (bbox, expected_notes) in enumerate(zip(cv_bars, bar_note_counts), start=1):
         if expected_notes <= 0:
@@ -884,40 +881,42 @@ def _analyze_bar_patch(
     if row_ink.max() == 0:
         return []
 
-    # Locate the digit row band via digit-like connected components (ignoring thin underlines/dots)
+    # Locate actual digit boxes via connected components (ignoring thin underlines/dots)
     n_c, _l, c_stats, _ = cv2.connectedComponentsWithStats((arr > 0).astype(np.uint8), 8)
-    digit_boxes: list[tuple[int, int, int, int]] = []
+    raw_boxes: list[tuple[int, int, int, int]] = []
     min_dh = max(8, int(digit_height_est * 0.22))
     for c_idx in range(1, n_c):
         cx, cy, cw, ch, area = c_stats[c_idx]
         if ch >= min_dh and cw <= max(10, int(ch * 1.8)) and area >= 12:
-            digit_boxes.append((int(cx), int(cy), int(cw), int(ch)))
+            if ch <= 5 and cw >= ch * 2.5:
+                continue
+            raw_boxes.append((int(cx), int(cy), int(cw), int(ch)))
 
-    if digit_boxes:
-        digit_top = max(0, min(b[1] for b in digit_boxes))
-        digit_bot = min(ph, max(b[1] + b[3] for b in digit_boxes))
-    else:
-        peak_row = int(np.argmax(row_ink))
-        half_band = max(5, int(digit_height_est * 0.35))
-        digit_top = max(0, peak_row - half_band)
-        digit_bot = min(ph, peak_row + half_band)
+    raw_boxes.sort(key=lambda b: b[0])
+    digit_boxes: list[tuple[int, int, int, int]] = []
+    for cx, cy, cw, ch in raw_boxes:
+        if digit_boxes and cx < digit_boxes[-1][0] + digit_boxes[-1][2] * 0.65:
+            px, py, pw_b, ph_b = digit_boxes[-1]
+            nx = min(px, cx)
+            ny = min(py, cy)
+            nx2 = max(px + pw_b, cx + cw)
+            ny2 = max(py + ph_b, cy + ch)
+            digit_boxes[-1] = (nx, ny, nx2 - nx, ny2 - ny)
+        else:
+            digit_boxes.append((cx, cy, cw, ch))
 
-    digit_band = arr[digit_top:digit_bot, :]
-    col_ink = (digit_band > 0).sum(axis=0)
-    non_empty = np.where(col_ink > 0)[0]
-    if len(non_empty) == 0:
+    # Do NOT fall back to equal-width slot division when digit localization mismatches
+    if len(digit_boxes) != expected_notes:
         return []
-    x_min, x_max = int(non_empty[0]), int(non_empty[-1]) + 1
-    span = max(expected_notes * 4, x_max - x_min)
 
     evidences: list[NoteCVEvidence] = []
-    dh = max(6, digit_bot - digit_top)
-    for k in range(expected_notes):
-        sx0 = max(0, x_min + round(k * span / expected_notes) - 2)
-        sx1 = min(pw, x_min + round((k + 1) * span / expected_notes) + 2)
-        if sx1 <= sx0:
-            continue
-        slot_w = sx1 - sx0
+    for cx, cy, cw, ch in digit_boxes:
+        dh = max(6, ch)
+        sx0 = max(0, cx - max(3, int(cw * 0.3)))
+        sx1 = min(pw, cx + cw + max(3, int(cw * 0.3)))
+        slot_w = max(1, sx1 - sx0)
+        digit_top = cy
+        digit_bot = cy + ch
 
         # 1. Underlines: horizontal ink rows directly below digit_bot
         under_y0 = min(ph, digit_bot)
@@ -939,28 +938,29 @@ def _analyze_bar_patch(
         below_y0 = min(ph, max(digit_bot, last_under_row))
         below_y1 = min(ph, below_y0 + max(6, int(digit_height_est * 0.55)))
         below_dots = _count_small_dots(arr[below_y0:below_y1, sx0:sx1], dh)
-        octave_dot_conf = 0.78 if (above_dots > 0 or below_dots > 0) else 0.50
+        octave_dot_conf = 0.72 if (above_dots > 0 or below_dots > 0) else 0.55
 
-        # 3. Augmentation dot / dash to the right side of the slot
-        right_x0 = min(sx1, sx0 + int(slot_w * 0.55))
-        right_patch = arr[digit_top:digit_bot, right_x0:sx1]
+        # 3. Augmentation dot / dash to the right side of the digit
+        right_x0 = min(pw, cx + cw)
+        right_x1 = min(pw, right_x0 + max(14, int(cw * 1.8)))
+        right_patch = arr[digit_top:digit_bot, right_x0:right_x1]
         has_dot = False
         dash_count = 0
         if right_patch.size > 0:
             n_c, _l, c_stats, _ = cv2.connectedComponentsWithStats((right_patch > 0).astype(np.uint8), 8)
             for c_idx in range(1, n_c):
-                _cx, cy, cw, ch, area = c_stats[c_idx]
-                if 2 <= cw <= max(8.0, dh * 0.45) and 2 <= ch <= max(8.0, dh * 0.45) and area >= 3:
-                    if dh * 0.25 <= cy + ch / 2.0 <= dh * 0.85:
+                _cx, rcy, rcw, rch, area = c_stats[c_idx]
+                if 2 <= rcw <= max(8.0, dh * 0.45) and 2 <= rch <= max(8.0, dh * 0.45) and area >= 3:
+                    if dh * 0.25 <= rcy + rch / 2.0 <= dh * 0.85:
                         has_dot = True
-                elif cw >= dh * 0.35 and ch <= max(4, dh * 0.22):
-                    if dh * 0.3 <= cy + ch / 2.0 <= dh * 0.7:
+                elif rcw >= dh * 0.35 and rch <= max(4, dh * 0.22):
+                    if dh * 0.3 <= rcy + rch / 2.0 <= dh * 0.7:
                         dash_count += 1
 
         base = (1.0 + dash_count) / (2.0 ** underline_count)
         est = base * (1.5 if has_dot else 1.0)
         snapped = _snap_duration(est) or est
-        conf = 0.65 if (underline_count > 0 or has_dot or dash_count > 0) else 0.45
+        conf = 0.62 if (underline_count > 0 or has_dot or dash_count > 0) else 0.50
         evidences.append(
             NoteCVEvidence(
                 underline_count=underline_count,

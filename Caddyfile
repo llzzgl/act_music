@@ -1,0 +1,15 @@
+{$SITE_DOMAIN::80} {
+    request_body {
+        max_size 25MB
+    }
+
+    reverse_proxy app:8000
+
+    encode gzip zstd
+
+    header {
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "SAMEORIGIN"
+        Referrer-Policy "strict-origin-when-cross-origin"
+    }
+}

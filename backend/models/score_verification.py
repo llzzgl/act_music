@@ -73,6 +73,7 @@ class VisualSymbolEvidence:
     underline_count: int = 0
     octave_dots_above: int = 0
     octave_dots_below: int = 0
+    octave_dot_status: str = "unknown"  # "detected" | "confirmed_none" | "unknown"
     has_dot: bool = False
     dash_count: int = 0
     tuplet_bracket: bool = False
@@ -103,6 +104,7 @@ class VisualSymbolEvidence:
             "underline_count": self.underline_count,
             "octave_dots_above": self.octave_dots_above,
             "octave_dots_below": self.octave_dots_below,
+            "octave_dot_status": self.octave_dot_status,
             "has_dot": self.has_dot,
             "dash_count": self.dash_count,
             "tuplet_bracket": self.tuplet_bracket,

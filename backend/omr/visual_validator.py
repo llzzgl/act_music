@@ -1,8 +1,13 @@
 """Visual symbol localization and bounding-box evidence extractor.
 
-Prioritizes actual connected-component / symbol-cluster OCR bounding boxes and
-Dolce native SVG coordinates rather than naive equal-width bar slicing, while
-preserving original image-space coordinates for UI click-to-locate.
+Organizes image-space coordinates into three explicit layers:
+1. System / melody row bands
+2. Barline regions per system
+3. Digit-centered local symbol regions (above/below octave dots, underlines, right dots/dashes)
+
+Avoids equal-width bar-slot division fallbacks and distinguishes uncalibrated
+connected-component candidates (``connected_component_candidate``) from true
+OCR/SVG semantic boxes (``ocr_symbol_box`` / ``dolce_svg``).
 """
 
 from __future__ import annotations
@@ -43,25 +48,8 @@ class VisualValidator:
 
         return evidence
 
-    def _extract_jianpu_from_image(
-        self, score: SongScore, image_path: Path
-    ) -> dict[tuple[int, int], VisualSymbolEvidence]:
-        if not image_path.is_file():
-            return {}
-        try:
-            import cv2  # type: ignore
-            import numpy as np  # type: ignore
-        except Exception:
-            return {}
-
-        img = cv2.imread(str(image_path), cv2.IMREAD_GRAYSCALE)
-        if img is None:
-            return {}
-
-        h, w = img.shape[:2]
-        _, bw = cv2.threshold(img, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
-
-        # Locate melody rows using horizontal ink projection
+    def _detect_melody_systems(self, bw: Any, w: int, h: int) -> list[tuple[int, int]]:
+        """Layer 1: Locate horizontal melody/system bands."""
         row_sum = (bw > 0).sum(axis=1)
         active = row_sum > max(4, int(w * 0.015))
         raw_bands: list[tuple[int, int]] = []
@@ -78,31 +66,56 @@ class VisualValidator:
         if in_band and h - b_start >= 10:
             raw_bands.append((b_start, h))
 
-        # Merge closely spaced bands (e.g. digits + underlines + octave dots)
         merged_bands: list[tuple[int, int]] = []
         for y0, y1 in raw_bands:
             if merged_bands and y0 - merged_bands[-1][1] <= max(6, int(h * 0.01)):
                 merged_bands[-1] = (merged_bands[-1][0], y1)
             else:
                 merged_bands.append((y0, y1))
+        return merged_bands
 
-        # Detect barlines inside each band
+    def _detect_barlines_in_system(
+        self, bw: Any, y0: int, y1: int, w: int
+    ) -> list[tuple[int, int, int, int]]:
+        """Layer 2: Detect barline-delimited bar rectangles within one system."""
+        band = bw[y0:y1, :]
+        bh = y1 - y0
+        if bh < 14:
+            return []
+        col_frac = (band > 0).sum(axis=0) / float(bh)
+        bar_cols = [x for x in range(w) if col_frac[x] >= 0.55]
+        clusters: list[int] = []
+        for x in bar_cols:
+            if not clusters or x - clusters[-1] > 4:
+                clusters.append(x)
         bar_rects: list[tuple[int, int, int, int]] = []
-        for y0, y1 in merged_bands:
-            band = bw[y0:y1, :]
-            bh = y1 - y0
-            if bh < 14:
-                continue
-            col_frac = (band > 0).sum(axis=0) / float(bh)
-            bar_cols = [x for x in range(w) if col_frac[x] >= 0.55]
-            clusters: list[int] = []
-            for x in bar_cols:
-                if not clusters or x - clusters[-1] > 4:
-                    clusters.append(x)
-            if len(clusters) >= 2:
-                for x0, x1 in zip(clusters[:-1], clusters[1:]):
-                    if x1 - x0 >= 18:
-                        bar_rects.append((x0, y0, x1, y1))
+        if len(clusters) >= 2:
+            for x0, x1 in zip(clusters[:-1], clusters[1:]):
+                if x1 - x0 >= 18:
+                    bar_rects.append((x0, y0, x1, y1))
+        return bar_rects
+
+    def _extract_jianpu_from_image(
+        self, score: SongScore, image_path: Path
+    ) -> dict[tuple[int, int], VisualSymbolEvidence]:
+        if not image_path.is_file():
+            return {}
+        try:
+            import cv2  # type: ignore
+        except Exception:
+            return {}
+
+        img = cv2.imread(str(image_path), cv2.IMREAD_GRAYSCALE)
+        if img is None:
+            return {}
+
+        h, w = img.shape[:2]
+        _, bw = cv2.threshold(img, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+
+        systems = self._detect_melody_systems(bw, w, h)
+        bar_rects: list[tuple[int, int, int, int]] = []
+        for y0, y1 in systems:
+            bar_rects.extend(self._detect_barlines_in_system(bw, y0, y1, w))
 
         if not bar_rects:
             return {}
@@ -120,39 +133,34 @@ class VisualValidator:
             if ph < 8 or pw < 8:
                 continue
 
-            # Connected-component OCR symbol-box detection
+            # Layer 3: Digit-centered connected-component candidate detection
             digit_boxes = self._detect_jianpu_digit_boxes(patch, x_offset=x0, y_offset=y0)
-            use_ocr_boxes = len(digit_boxes) == n_notes
-            source_method = "ocr_symbol_box" if use_ocr_boxes else "bar_slot_fallback"
-
-            for note_idx in range(n_notes):
-                if use_ocr_boxes:
-                    d_box = digit_boxes[note_idx]
-                    sx0 = max(x0, int(d_box.x) - 4)
-                    sx1 = min(x1, int(d_box.x + d_box.width) + 6)
-                else:
-                    slot_w = pw / max(1, n_notes)
-                    sx0 = x0 + int(note_idx * slot_w)
-                    sx1 = x0 + int((note_idx + 1) * slot_w)
-                    d_box = VisualBBox(
-                        x=float(sx0 + 2),
-                        y=float(y0 + ph * 0.2),
-                        width=float(max(4, sx1 - sx0 - 4)),
-                        height=float(max(6, ph * 0.45)),
+            if len(digit_boxes) == n_notes:
+                for note_idx, d_box in enumerate(digit_boxes):
+                    ev = self._analyze_digit_centered_region(
+                        bw=bw,
+                        digit_box=d_box,
+                        bar_x0=x0,
+                        bar_x1=x1,
+                        y0=y0,
+                        y1=y1,
+                        bar_number=measure.measure_number,
+                        note_index=note_idx,
+                        source_method="connected_component_candidate",
                     )
-
-                ev = self._analyze_jianpu_slot(
-                    bw=bw,
-                    digit_box=d_box,
-                    sx0=sx0,
-                    sx1=sx1,
-                    y0=y0,
-                    y1=y1,
-                    bar_number=measure.measure_number,
-                    note_index=note_idx,
-                    source_method=source_method,
-                )
-                out[(measure.measure_number, note_idx)] = ev
+                    out[(measure.measure_number, note_idx)] = ev
+            else:
+                # Honest unlocalized fallback: never fabricate equal-width slot boxes
+                for note_idx in range(n_notes):
+                    out[(measure.measure_number, note_idx)] = VisualSymbolEvidence(
+                        bar_number=measure.measure_number,
+                        note_index=note_idx,
+                        score_type="jianpu",
+                        digit_box=None,
+                        octave_dot_status="unknown",
+                        confidence=0.25,
+                        source_method="localization_mismatch",
+                    )
         return out
 
     def _detect_jianpu_digit_boxes(
@@ -170,8 +178,10 @@ class VisualValidator:
         for idx in range(1, num_labels):
             cx, cy, cw, ch, area = [int(v) for v in stats[idx]]
             if min_h <= ch <= max_h and min_w <= cw <= max_w and area >= 10:
-                # Filter out vertical barlines at edges
                 if cw <= 3 and ch > ph * 0.75:
+                    continue
+                # Skip thin horizontal underlines/dashes
+                if ch <= 5 and cw >= ch * 2.5:
                     continue
                 candidates.append(
                     VisualBBox(
@@ -182,7 +192,6 @@ class VisualValidator:
                     )
                 )
         candidates.sort(key=lambda b: b.x)
-        # Merge overlapping horizontal fragments belonging to the same glyph
         merged: list[VisualBBox] = []
         for box in candidates:
             if merged and box.x < merged[-1].x + merged[-1].width * 0.65:
@@ -196,73 +205,116 @@ class VisualValidator:
                 merged.append(box)
         return merged
 
-    def _analyze_jianpu_slot(
+    def _analyze_digit_centered_region(
         self,
         *,
         bw: Any,
         digit_box: VisualBBox,
-        sx0: int,
-        sx1: int,
+        bar_x0: int,
+        bar_x1: int,
         y0: int,
         y1: int,
         bar_number: int,
         note_index: int,
         source_method: str,
     ) -> VisualSymbolEvidence:
+        """Build digit-centered symbol regions for octave dots, underlines, and rhythm dots/dashes."""
         import cv2  # type: ignore
 
+        img_h, img_w = bw.shape[:2]
+        dx0 = max(bar_x0, int(digit_box.x))
+        dx1 = min(bar_x1, int(digit_box.x + digit_box.width))
         dy0 = max(y0, int(digit_box.y))
         dy1 = min(y1, int(digit_box.y + digit_box.height))
-        above_band = bw[y0:dy0, sx0:sx1]
-        below_band = bw[dy1:y1, sx0:sx1]
+        dh = max(6, dy1 - dy0)
+        dw = max(4, dx1 - dx0)
 
+        # Horizontal window centered on the digit
+        sym_x0 = max(bar_x0, dx0 - max(3, int(dw * 0.3)))
+        sym_x1 = min(bar_x1, dx1 + max(3, int(dw * 0.3)))
+
+        # 1. Above region: octave dots above digit
+        above_y0 = max(0, max(y0, dy0 - max(8, int(dh * 0.9))))
         octave_above_boxes: list[VisualBBox] = []
-        if above_band.size > 0:
+        if dy0 > above_y0 and sym_x1 > sym_x0:
+            above_band = bw[above_y0:dy0, sym_x0:sym_x1]
             n_lbl, _, st, _ = cv2.connectedComponentsWithStats(above_band, connectivity=8)
             for i in range(1, n_lbl):
                 cx, cy, cw, ch, area = [int(v) for v in st[i]]
-                if 2 <= area <= 140 and cw <= 14 and ch <= 14:
+                if 2 <= area <= 140 and cw <= max(10, int(dw * 0.9)) and ch <= max(10, int(dh * 0.6)):
                     octave_above_boxes.append(
-                        VisualBBox(float(sx0 + cx), float(y0 + cy), float(cw), float(ch))
+                        VisualBBox(float(sym_x0 + cx), float(above_y0 + cy), float(cw), float(ch))
                     )
 
+        # 2. Below region step A: underlines directly beneath digit
+        under_y1 = min(img_h, min(y1, dy1 + max(8, int(dh * 0.75))))
         underline_boxes: list[VisualBBox] = []
-        octave_below_boxes: list[VisualBBox] = []
-        if below_band.size > 0:
-            n_lbl, _, st, _ = cv2.connectedComponentsWithStats(below_band, connectivity=8)
-            slot_w = max(1, sx1 - sx0)
+        last_under_y = dy1
+        if under_y1 > dy1 and sym_x1 > sym_x0:
+            under_band = bw[dy1:under_y1, sym_x0:sym_x1]
+            n_lbl, _, st, _ = cv2.connectedComponentsWithStats(under_band, connectivity=8)
             for i in range(1, n_lbl):
                 cx, cy, cw, ch, area = [int(v) for v in st[i]]
-                if cw >= max(8, int(slot_w * 0.45)) and ch <= 6:
-                    underline_boxes.append(
-                        VisualBBox(float(sx0 + cx), float(dy1 + cy), float(cw), float(ch))
-                    )
-                elif 2 <= area <= 140 and cw <= 14 and ch <= 14:
+                if cw >= max(6, int(dw * 0.6)) and ch <= max(6, int(dh * 0.3)):
+                    ub = VisualBBox(float(sym_x0 + cx), float(dy1 + cy), float(cw), float(ch))
+                    underline_boxes.append(ub)
+                    last_under_y = max(last_under_y, dy1 + cy + ch)
+
+        # 3. Below region step B: octave dots below underlines (or below digit)
+        below_y0 = last_under_y
+        below_y1 = min(img_h, min(y1, below_y0 + max(8, int(dh * 0.9))))
+        octave_below_boxes: list[VisualBBox] = []
+        if below_y1 > below_y0 and sym_x1 > sym_x0:
+            below_band = bw[below_y0:below_y1, sym_x0:sym_x1]
+            n_lbl, _, st, _ = cv2.connectedComponentsWithStats(below_band, connectivity=8)
+            for i in range(1, n_lbl):
+                cx, cy, cw, ch, area = [int(v) for v in st[i]]
+                if 2 <= area <= 140 and cw <= max(10, int(dw * 0.9)) and ch <= max(10, int(dh * 0.6)):
                     octave_below_boxes.append(
-                        VisualBBox(float(sx0 + cx), float(dy1 + cy), float(cw), float(ch))
+                        VisualBBox(float(sym_x0 + cx), float(below_y0 + cy), float(cw), float(ch))
                     )
 
-        # Check right side of digit for rhythm dot
-        dot_x0 = min(bw.shape[1], int(digit_box.x + digit_box.width))
-        dot_x1 = min(bw.shape[1], dot_x0 + max(8, int(digit_box.width * 0.9)))
+        # 4. Right region: augmentation dot & prolongation dashes
+        right_x0 = min(img_w, dx1)
+        right_x1 = min(img_w, min(bar_x1, right_x0 + max(8, int(dw * 1.1))))
         dot_box: VisualBBox | None = None
-        if dot_x1 > dot_x0 and dy1 > dy0:
-            dot_patch = bw[dy0:dy1, dot_x0:dot_x1]
-            n_lbl, _, st, _ = cv2.connectedComponentsWithStats(dot_patch, connectivity=8)
+        dash_boxes: list[VisualBBox] = []
+        if right_x1 > right_x0 and dy1 > dy0:
+            right_patch = bw[dy0:dy1, right_x0:right_x1]
+            n_lbl, _, st, _ = cv2.connectedComponentsWithStats(right_patch, connectivity=8)
             for i in range(1, n_lbl):
                 cx, cy, cw, ch, area = [int(v) for v in st[i]]
-                if 2 <= area <= 100 and cw <= 10 and ch <= 10:
-                    dot_box = VisualBBox(
-                        float(dot_x0 + cx), float(dy0 + cy), float(cw), float(ch)
+                if 2 <= area <= 100 and cw <= max(8, int(dw * 0.6)) and ch <= max(8, int(dh * 0.5)):
+                    if dot_box is None:
+                        dot_box = VisualBBox(
+                            float(right_x0 + cx), float(dy0 + cy), float(cw), float(ch)
+                        )
+                elif cw >= max(6, int(dw * 0.5)) and ch <= max(5, int(dh * 0.28)):
+                    dash_boxes.append(
+                        VisualBBox(float(right_x0 + cx), float(dy0 + cy), float(cw), float(ch))
                     )
-                    break
 
         underline_count = min(3, len(underline_boxes))
         has_dot = dot_box is not None
-        est_dur = 1.0 / (2 ** underline_count)
+        dash_count = min(3, len(dash_boxes))
+        est_dur = (1.0 + dash_count) / (2 ** underline_count)
         if has_dot:
             est_dur *= 1.5
-        conf = 0.85 if source_method == "ocr_symbol_box" else 0.55
+
+        # Honest calibrated confidence for unverified connected-component candidates
+        if source_method == "ocr_symbol_box":
+            conf = 0.85
+        elif source_method == "connected_component_candidate":
+            conf = 0.62
+        else:
+            conf = 0.40
+
+        if octave_above_boxes or octave_below_boxes:
+            oct_status = "detected"
+        elif conf >= 0.55 and (dy0 - y0) >= 4 and (y1 - dy1) >= 4:
+            oct_status = "confirmed_none"
+        else:
+            oct_status = "unknown"
 
         return VisualSymbolEvidence(
             bar_number=bar_number,
@@ -273,10 +325,13 @@ class VisualValidator:
             octave_below_boxes=tuple(octave_below_boxes),
             underline_boxes=tuple(underline_boxes),
             dot_box=dot_box,
+            dash_boxes=tuple(dash_boxes),
             underline_count=underline_count,
             octave_dots_above=len(octave_above_boxes),
             octave_dots_below=len(octave_below_boxes),
+            octave_dot_status=oct_status,
             has_dot=has_dot,
+            dash_count=dash_count,
             estimated_duration=round(est_dur, 4),
             confidence=conf,
             source_method=source_method,
@@ -303,7 +358,6 @@ class VisualValidator:
         if not staff_rows:
             return {}
 
-        # Group staff rows into 5-line systems
         systems: list[tuple[float, ...]] = []
         cur: list[float] = [staff_rows[0]]
         for y in staff_rows[1:]:

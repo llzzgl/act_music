@@ -13,7 +13,7 @@ from backend.models.score_verification import (
     VerificationIssue,
     VisualSymbolEvidence,
 )
-from backend.models.song_score import SongScore, TimeSignature
+from backend.models.song_score import MusicNote, Rest, SongScore, TieState, TimeSignature
 from backend.omr.rhythm_repair import (
     NoteCVEvidence,
     VerifiedRhythmLibrary,
@@ -33,6 +33,16 @@ _STANDARD_DURATIONS: tuple[float, ...] = (
     3.0,
     4.0,
 )
+
+_EPS = 1e-4
+
+
+def _voice_key(item: MusicNote | Rest) -> tuple[str, int, int]:
+    return (item.part_id, int(item.staff_id), int(item.voice_id))
+
+
+def _interval_slice(start_beat: float, end_beat: float, b0: float, b1: float) -> float:
+    return max(0.0, min(end_beat, b1) - max(start_beat, b0))
 
 
 class DurationValidator:
@@ -65,156 +75,337 @@ class DurationValidator:
             if isinstance(p, dict)
         }
 
+        all_notes = list(score.all_notes)
+        all_rests = list(score.rests)
+
         for measure in score.measures:
             bar_no = measure.measure_number
             ts = measure.time_signature or score.time_signature
             target_beats = ts.bar_beats
-            bar_notes = list(measure.notes)
-            bar_rests = [
-                r
-                for r in score.rests
-                if measure.start_beat - 1e-4 <= r.start_beat < measure.end_beat - 1e-4
-            ]
+            b0 = measure.start_beat
+            b1 = measure.end_beat
 
-            # Combine notes & rests in chronological order within bar
-            events: list[tuple[str, int | None, float, float]] = []
-            for n_idx, note in enumerate(bar_notes):
-                events.append(("note", n_idx, note.start_beat, note.duration))
-            for rest in bar_rests:
-                events.append(("rest", None, rest.start_beat, rest.duration))
-            events.sort(key=lambda item: item[2])
-
-            if not events:
-                continue
-
-            raw_durs = [ev[3] for ev in events]
-            protected_tuplets = detect_protected_tuplet_indices(raw_durs)
-
-            # Check if bar is a confirmed pickup bar
             if bar_no in pickup_bars:
                 continue
 
-            total_dur = sum(raw_durs)
-            is_sum_mismatch = abs(total_dur - target_beats) > 0.05
+            # Map measure.notes to their local index in measure.notes
+            bar_notes = list(measure.notes)
+            note_local_idx: dict[int, int] = {id(n): idx for idx, n in enumerate(bar_notes)}
 
-            # Per-note candidate generation
-            per_event_candidates: list[list[VerificationCandidate]] = []
-            suspicious_indices: list[int] = []
+            # Collect notes & rests overlapping [b0, b1) grouped by voice
+            voices: dict[tuple[str, int, int], list[dict[str, Any]]] = {}
 
-            for ev_idx, (kind, n_idx, _sb, dur) in enumerate(events):
-                ev = visual_evidence.get((bar_no, n_idx)) if n_idx is not None else None
-                is_tuplet = ev_idx in protected_tuplets
-                cands = self._generate_note_candidates(
-                    dur=dur,
-                    kind=kind,
-                    ev=ev,
-                    is_tuplet=is_tuplet,
+            # Notes starting inside this bar (editable in this bar)
+            for n_idx, note in enumerate(bar_notes):
+                vk = _voice_key(note)
+                voices.setdefault(vk, []).append(
+                    {
+                        "kind": "note",
+                        "note_index": n_idx,
+                        "rest_index": None,
+                        "start_beat": note.start_beat,
+                        "end_beat": note.end_beat,
+                        "duration": note.duration,
+                        "slice_duration": _interval_slice(note.start_beat, note.end_beat, b0, b1),
+                        "cross_bar": note.end_beat > b1 + _EPS or note.tie in (TieState.START, TieState.CONTINUE),
+                        "carried_in": False,
+                    }
                 )
-                per_event_candidates.append(cands)
 
-                valid_dur = is_valid_note_duration(dur, allow_tuplet=True)
-                cv_mismatch = (
-                    ev is not None
-                    and ev.estimated_duration is not None
-                    and ev.confidence >= 0.70
-                    and abs(ev.estimated_duration - dur) > 0.08
-                    and not is_tuplet
-                )
-                if not valid_dur or cv_mismatch:
-                    suspicious_indices.append(ev_idx)
-
-            # Run Beam Search if total mismatch OR internal suspicious events exist
-            best_seq, seq_score = self._beam_search_bar_durations(
-                raw_durs=raw_durs,
-                per_event_candidates=per_event_candidates,
-                target_beats=target_beats,
-                protected_tuplets=protected_tuplets,
-                template_library=template_library,
-            )
-
-            # Emit per-note issues for any event where best_seq differs or event is suspicious
-            emitted_for_bar = False
-            for ev_idx, (kind, n_idx, sb, dur) in enumerate(events):
-                ev = visual_evidence.get((bar_no, n_idx)) if n_idx is not None else None
-                suggested = best_seq[ev_idx]
-                differs = abs(suggested - dur) > 0.03
-                if not differs and ev_idx not in suspicious_indices:
+            # Notes starting in earlier bars and sustaining into [b0, b1)
+            for note in all_notes:
+                if id(note) in note_local_idx:
                     continue
-
-                emitted_for_bar = True
-                cands = tuple(per_event_candidates[ev_idx][: self.top_k])
-                ev_sources = [EvidenceSource.METRIC_GRID.value]
-                if ev is not None and ev.estimated_duration is not None:
-                    ev_sources.append(EvidenceSource.VISUAL_CV.value)
-                if template_library is not None and template_library.templates:
-                    ev_sources.append(EvidenceSource.PHRASE_SIMILARITY.value)
-
-                conf = max(
-                    (c.confidence for c in cands if abs(float(c.value) - suggested) < 1e-4),
-                    default=0.65,
-                )
-                if bar_no in pending_pickups:
-                    conf = min(conf, 0.55)
-
-                reason_parts: list[str] = []
-                if is_sum_mismatch:
-                    reason_parts.append(f"小节总拍数({total_dur:g})与拍号({target_beats:g})不一致")
-                if not is_valid_note_duration(dur, allow_tuplet=True):
-                    reason_parts.append(f"{'休止符' if kind == 'rest' else '音符'}时值({dur:g})不符合标准节奏")
-                if (
-                    ev is not None
-                    and ev.estimated_duration is not None
-                    and abs(ev.estimated_duration - dur) > 0.08
-                ):
-                    reason_parts.append(
-                        f"视觉特征估计时值({ev.estimated_duration:g})与当前值({dur:g})不一致"
+                if note.start_beat < b0 - _EPS and note.end_beat > b0 + _EPS:
+                    vk = _voice_key(note)
+                    voices.setdefault(vk, []).append(
+                        {
+                            "kind": "note",
+                            "note_index": None,
+                            "rest_index": None,
+                            "start_beat": note.start_beat,
+                            "end_beat": note.end_beat,
+                            "duration": note.duration,
+                            "slice_duration": _interval_slice(note.start_beat, note.end_beat, b0, b1),
+                            "cross_bar": True,
+                            "carried_in": True,
+                        }
                     )
 
-                issues.append(
-                    VerificationIssue(
-                        issue_id=f"dur-b{bar_no}-e{ev_idx}",
-                        bar_number=bar_no,
-                        note_index=n_idx,
-                        note_start_beat=sb,
-                        category=IssueCategory.DURATION,
-                        severity=IssueSeverity.ERROR if is_sum_mismatch else IssueSeverity.WARNING,
-                        original_value=round(dur, 4),
-                        suggested_value=round(suggested, 4),
-                        candidates=cands,
-                        reason="；".join(reason_parts) or "局部节奏序列 Beam Search 建议调整",
-                        evidence_sources=tuple(dict.fromkeys(ev_sources)),
-                        confidence=round(conf, 3),
-                        auto_applicable=conf >= 0.80 and abs(sum(best_seq) - target_beats) <= 0.05,
-                        bbox=ev.primary_bbox if ev else None,
-                        metadata={
-                            "event_kind": kind,
-                            "beam_score": round(seq_score, 4),
-                            "protected_tuplet": ev_idx in protected_tuplets,
-                        },
+            # Rests overlapping [b0, b1)
+            for r_idx, rest in enumerate(all_rests):
+                if rest.end_beat > b0 + _EPS and rest.start_beat < b1 - _EPS:
+                    vk = _voice_key(rest)
+                    voices.setdefault(vk, []).append(
+                        {
+                            "kind": "rest",
+                            "note_index": None,
+                            "rest_index": r_idx,
+                            "start_beat": rest.start_beat,
+                            "end_beat": rest.end_beat,
+                            "duration": rest.duration,
+                            "slice_duration": _interval_slice(rest.start_beat, rest.end_beat, b0, b1),
+                            "cross_bar": rest.start_beat < b0 - _EPS or rest.end_beat > b1 + _EPS,
+                            "carried_in": rest.start_beat < b0 - _EPS,
+                        }
                     )
-                )
 
-            # If bar total is wrong even though Beam Search couldn't resolve cleanly
-            if is_sum_mismatch and not emitted_for_bar:
-                issues.append(
-                    VerificationIssue(
-                        issue_id=f"dur-b{bar_no}-bar",
-                        bar_number=bar_no,
-                        note_index=0 if bar_notes else None,
-                        note_start_beat=measure.start_beat,
-                        category=IssueCategory.DURATION,
-                        severity=IssueSeverity.ERROR,
-                        original_value=round(total_dur, 4),
-                        suggested_value=round(target_beats, 4),
-                        candidates=(),
-                        reason=f"小节总拍数({total_dur:g})与拍号({target_beats:g})不一致，需人工核对",
-                        evidence_sources=(EvidenceSource.METRIC_GRID.value,),
-                        confidence=0.50,
-                        auto_applicable=False,
-                    )
+            if not voices:
+                continue
+
+            for vk, voice_events in sorted(voices.items()):
+                voice_events.sort(key=lambda item: (item["start_beat"], 0 if item["kind"] == "note" else 1))
+                self._validate_voice_in_bar(
+                    issues=issues,
+                    bar_no=bar_no,
+                    b0=b0,
+                    b1=b1,
+                    ts=ts,
+                    target_beats=target_beats,
+                    voice_key=vk,
+                    voice_events=voice_events,
+                    visual_evidence=visual_evidence,
+                    template_library=template_library,
+                    pending_pickups=pending_pickups,
                 )
 
         return issues
+
+    def _validate_voice_in_bar(
+        self,
+        *,
+        issues: list[VerificationIssue],
+        bar_no: int,
+        b0: float,
+        b1: float,
+        ts: TimeSignature,
+        target_beats: float,
+        voice_key: tuple[str, int, int],
+        voice_events: list[dict[str, Any]],
+        visual_evidence: dict[tuple[int, int], VisualSymbolEvidence],
+        template_library: VerifiedRhythmLibrary | None,
+        pending_pickups: dict[int, dict[str, Any]],
+    ) -> None:
+        voice_tag = f"{voice_key[0]}.{voice_key[1]}.{voice_key[2]}"
+
+        # Group simultaneous onsets (e.g. chord tones in the same voice) so they are
+        # not double-counted when computing occupied beats in the bar.
+        onset_groups: list[list[dict[str, Any]]] = []
+        for ev in voice_events:
+            eff_start = max(ev["start_beat"], b0)
+            if onset_groups and abs(eff_start - max(onset_groups[-1][0]["start_beat"], b0)) <= _EPS:
+                onset_groups[-1].append(ev)
+            else:
+                onset_groups.append([ev])
+
+        # Compute occupied beats in [b0, b1) via interval slicing over onset groups
+        carried_beats = 0.0
+        editable_events: list[dict[str, Any]] = []
+        for grp in onset_groups:
+            grp_slice = max(item["slice_duration"] for item in grp)
+            has_carried_or_cross = any(item["carried_in"] or item["cross_bar"] for item in grp)
+            if has_carried_or_cross:
+                carried_beats += grp_slice
+                continue
+            # Representative event for this onset in the bar; if multiple chord tones share
+            # the exact same start_beat and duration, validate the primary onset once.
+            primary = grp[0]
+            editable_events.append(primary)
+
+        occupied_beats = carried_beats + sum(ev["slice_duration"] for ev in editable_events)
+        is_sum_mismatch = abs(occupied_beats - target_beats) > 0.05
+
+        if not editable_events:
+            return
+
+        # Target beats remaining for the in-bar editable events
+        remaining_target = max(0.0, target_beats - carried_beats)
+        raw_durs = [float(ev["duration"]) for ev in editable_events]
+        protected_tuplets = detect_protected_tuplet_indices(raw_durs)
+
+        per_event_candidates: list[list[VerificationCandidate]] = []
+        suspicious_indices: list[int] = []
+
+        for ev_idx, ev_item in enumerate(editable_events):
+            n_idx = ev_item["note_index"]
+            kind = ev_item["kind"]
+            dur = float(ev_item["duration"])
+            ev = visual_evidence.get((bar_no, n_idx)) if n_idx is not None else None
+            is_tuplet = ev_idx in protected_tuplets
+            cands = self._generate_note_candidates(
+                dur=dur,
+                kind=kind,
+                ev=ev,
+                is_tuplet=is_tuplet,
+            )
+            per_event_candidates.append(cands)
+
+            valid_dur = is_valid_note_duration(dur, allow_tuplet=True)
+            cv_mismatch = (
+                ev is not None
+                and ev.estimated_duration is not None
+                and ev.confidence >= 0.70
+                and abs(ev.estimated_duration - dur) > 0.08
+                and not is_tuplet
+            )
+            if not valid_dur or cv_mismatch:
+                suspicious_indices.append(ev_idx)
+
+        if not is_sum_mismatch and not suspicious_indices:
+            return
+
+        best_seq, seq_score, score_gap = self._beam_search_bar_durations(
+            raw_durs=raw_durs,
+            per_event_candidates=per_event_candidates,
+            target_beats=remaining_target,
+            protected_tuplets=protected_tuplets,
+            template_library=template_library,
+            time_signature=ts,
+        )
+
+        emitted_for_voice = False
+        for ev_idx, ev_item in enumerate(editable_events):
+            n_idx = ev_item["note_index"]
+            r_idx = ev_item["rest_index"]
+            kind = ev_item["kind"]
+            sb = float(ev_item["start_beat"])
+            dur = float(ev_item["duration"])
+            ev = visual_evidence.get((bar_no, n_idx)) if n_idx is not None else None
+            suggested = best_seq[ev_idx]
+            differs = abs(suggested - dur) > 0.03
+            if not differs and ev_idx not in suspicious_indices:
+                continue
+
+            emitted_for_voice = True
+            cands = self._select_top_k_with_suggested(
+                per_event_candidates[ev_idx],
+                suggested=suggested,
+                kind=kind,
+            )
+
+            ev_sources = [EvidenceSource.METRIC_GRID.value]
+            if ev is not None and ev.estimated_duration is not None:
+                ev_sources.append(EvidenceSource.VISUAL_CV.value)
+            if template_library is not None and template_library.templates:
+                ev_sources.append(EvidenceSource.PHRASE_SIMILARITY.value)
+
+            conf = max(
+                (c.confidence for c in cands if abs(float(c.value) - suggested) < 1e-4),
+                default=0.65,
+            )
+            if bar_no in pending_pickups:
+                conf = min(conf, 0.55)
+
+            reason_parts: list[str] = []
+            if is_sum_mismatch:
+                reason_parts.append(
+                    f"小节声部({voice_tag})实占拍数({occupied_beats:g})与拍号({target_beats:g})不一致"
+                )
+            if not is_valid_note_duration(dur, allow_tuplet=True):
+                reason_parts.append(f"{'休止符' if kind == 'rest' else '音符'}时值({dur:g})不符合标准节奏")
+            if (
+                ev is not None
+                and ev.estimated_duration is not None
+                and abs(ev.estimated_duration - dur) > 0.08
+            ):
+                reason_parts.append(
+                    f"视觉特征估计时值({ev.estimated_duration:g})与当前值({dur:g})不一致"
+                )
+
+            close_score_ambiguity = score_gap < 0.15
+            auto_ok = (
+                conf >= 0.80
+                and abs(sum(best_seq) - remaining_target) <= 0.05
+                and not close_score_ambiguity
+            )
+            event_id = (
+                f"note:b{bar_no}:v{voice_tag}:i{n_idx}"
+                if kind == "note"
+                else f"rest:b{bar_no}:v{voice_tag}:r{r_idx}"
+            )
+            issue_id = (
+                f"dur-b{bar_no}-v{voice_tag}-e{ev_idx}"
+                if voice_tag != "P1.1.1"
+                else f"dur-b{bar_no}-e{ev_idx}"
+            )
+
+            issues.append(
+                VerificationIssue(
+                    issue_id=issue_id,
+                    bar_number=bar_no,
+                    note_index=n_idx,
+                    note_start_beat=sb,
+                    category=IssueCategory.DURATION,
+                    severity=IssueSeverity.ERROR if is_sum_mismatch else IssueSeverity.WARNING,
+                    original_value=round(dur, 4),
+                    suggested_value=round(suggested, 4),
+                    candidates=cands,
+                    reason="；".join(reason_parts) or "局部节奏序列 Beam Search 建议调整",
+                    evidence_sources=tuple(dict.fromkeys(ev_sources)),
+                    confidence=round(conf, 3),
+                    auto_applicable=auto_ok,
+                    bbox=ev.primary_bbox if ev else None,
+                    metadata={
+                        "event_id": event_id,
+                        "event_kind": kind,
+                        "rest_index": r_idx,
+                        "voice_key": list(voice_key),
+                        "beam_score": round(seq_score, 4),
+                        "beam_score_gap": round(score_gap, 4),
+                        "protected_tuplet": ev_idx in protected_tuplets,
+                    },
+                )
+            )
+
+        if is_sum_mismatch and not emitted_for_voice:
+            first_note_idx = next((e["note_index"] for e in editable_events if e["note_index"] is not None), None)
+            issues.append(
+                VerificationIssue(
+                    issue_id=f"dur-b{bar_no}-v{voice_tag}-bar" if voice_tag != "P1.1.1" else f"dur-b{bar_no}-bar",
+                    bar_number=bar_no,
+                    note_index=first_note_idx,
+                    note_start_beat=b0,
+                    category=IssueCategory.DURATION,
+                    severity=IssueSeverity.ERROR,
+                    original_value=round(occupied_beats, 4),
+                    suggested_value=round(target_beats, 4),
+                    candidates=(),
+                    reason=f"小节声部({voice_tag})实占拍数({occupied_beats:g})与拍号({target_beats:g})不一致，需人工核对",
+                    evidence_sources=(EvidenceSource.METRIC_GRID.value,),
+                    confidence=0.50,
+                    auto_applicable=False,
+                    metadata={"voice_key": list(voice_key)},
+                )
+            )
+
+    def _select_top_k_with_suggested(
+        self,
+        candidates: list[VerificationCandidate],
+        *,
+        suggested: float,
+        kind: str,
+    ) -> tuple[VerificationCandidate, ...]:
+        top = list(candidates[: self.top_k])
+        if any(abs(float(c.value) - suggested) < 1e-4 for c in top):
+            return tuple(top)
+        match = next(
+            (c for c in candidates if abs(float(c.value) - suggested) < 1e-4),
+            None,
+        )
+        if match is None:
+            match = VerificationCandidate(
+                value=round(suggested, 4),
+                label=f"{round(suggested, 4):g} 拍",
+                score=0.75,
+                confidence=0.70,
+                reason=f"{kind}_beam_search_selected",
+                evidence_sources=(EvidenceSource.METRIC_GRID.value,),
+            )
+        if len(top) >= self.top_k:
+            top[-1] = match
+        else:
+            top.append(match)
+        return tuple(top)
 
     def _build_phrase_library(self, score: SongScore) -> VerifiedRhythmLibrary:
         bars: list[list[float]] = []
@@ -246,10 +437,8 @@ class DurationValidator:
             ]
 
         raw_pool: dict[float, tuple[float, float, str, list[str]]] = {}
-        # Original duration candidate
         raw_pool[round(dur, 4)] = (0.55, 0.65, "original_omr_duration", [EvidenceSource.METRIC_GRID.value])
 
-        # Visual evidence candidate
         if ev is not None and ev.estimated_duration is not None:
             est = round(ev.estimated_duration, 4)
             raw_pool[est] = (
@@ -259,7 +448,20 @@ class DurationValidator:
                 [EvidenceSource.VISUAL_CV.value],
             )
 
-        # Standard neighboring rhythmic perturbations (dot/underline/dash)
+        # If current duration is non-standard, include the 2 closest standard durations
+        if not is_valid_note_duration(dur, allow_tuplet=False):
+            for std in sorted(_STANDARD_DURATIONS, key=lambda s: abs(s - dur))[:2]:
+                key_v = round(std, 4)
+                if key_v not in raw_pool:
+                    dist = abs(math.log2(max(1e-4, std) / max(1e-4, dur)))
+                    base_score = max(0.35, 0.78 - 0.18 * dist)
+                    raw_pool[key_v] = (
+                        base_score,
+                        round(min(0.85, base_score), 3),
+                        f"{kind}_nearest_standard_duration",
+                        [EvidenceSource.METRIC_GRID.value],
+                    )
+
         for cand in (dur * 0.5, dur * 2.0, dur * 1.5, dur / 1.5, dur + 1.0, dur - 1.0):
             if cand <= 0.06:
                 continue
@@ -289,6 +491,22 @@ class DurationValidator:
             for val, (sc, conf, rsn, srcs) in ranked[: max(self.top_k, 4)]
         ]
 
+    def _metric_boundary_bonus(self, beat_pos: float, ts: TimeSignature) -> float:
+        is_compound = ts.denominator == 8 and ts.numerator % 3 == 0 and ts.numerator >= 6
+        if is_compound:
+            if abs((beat_pos / 1.5) - round(beat_pos / 1.5)) <= 1e-4:
+                return 0.12
+            if abs(beat_pos * 2.0 - round(beat_pos * 2.0)) <= 1e-4:
+                return 0.04
+            return 0.0
+        if ts.numerator == 4 and abs(beat_pos - 2.0) <= 1e-4:
+            return 0.12
+        if abs(beat_pos - round(beat_pos)) <= 1e-4:
+            return 0.10
+        if abs(beat_pos * 2.0 - round(beat_pos * 2.0)) <= 1e-4:
+            return 0.05
+        return 0.0
+
     def _beam_search_bar_durations(
         self,
         *,
@@ -297,9 +515,9 @@ class DurationValidator:
         target_beats: float,
         protected_tuplets: frozenset[int],
         template_library: VerifiedRhythmLibrary | None,
-    ) -> tuple[list[float], float]:
+        time_signature: TimeSignature,
+    ) -> tuple[list[float], float, float]:
         n = len(raw_durs)
-        # Beams: (cumulative_score, running_sum, chosen_list)
         beams: list[tuple[float, float, list[float]]] = [(0.0, 0.0, [])]
 
         for idx in range(n):
@@ -314,17 +532,14 @@ class DurationValidator:
                     step_score = cand.score
                     if idx in protected_tuplets and abs(val - raw_durs[idx]) < 1e-4:
                         step_score += 0.5
-                    # Metric boundary bonus for landing on clean half/quarter beats
-                    if abs(new_sum * 2.0 - round(new_sum * 2.0)) <= 1e-4:
-                        step_score += 0.08
+                    step_score += self._metric_boundary_bonus(new_sum, time_signature)
                     next_beams.append((score_so_far + step_score, new_sum, [*seq, val]))
             if not next_beams:
-                return list(raw_durs), 0.0
+                return list(raw_durs), 0.0, 1.0
             next_beams.sort(key=lambda b: -b[0])
             beams = next_beams[: self.beam_width]
 
-        best_seq = list(raw_durs)
-        best_total = -1e9
+        scored: list[tuple[float, list[float]]] = []
         for b_score, b_sum, seq in beams:
             bar_err = abs(b_sum - target_beats)
             if bar_err > 0.05:
@@ -335,7 +550,13 @@ class DurationValidator:
                 seq_units = tuple(max(1, round(d / 0.125)) for d in seq)
                 bonus, _tier = template_library.template_bonus_with_tier(seq_units)
                 final_score += min(0.6, (-bonus) * 0.2)
-            if final_score > best_total:
-                best_total = final_score
-                best_seq = seq
-        return best_seq, best_total
+            scored.append((final_score, seq))
+
+        scored.sort(key=lambda item: -item[0])
+        best_total, best_seq = scored[0]
+        runner_up = next(
+            (sc for sc, seq in scored[1:] if any(abs(a - b) > 1e-4 for a, b in zip(seq, best_seq))),
+            None,
+        )
+        score_gap = (best_total - runner_up) if runner_up is not None else 1.0
+        return best_seq, best_total, score_gap

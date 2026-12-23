@@ -39,6 +39,7 @@ from backend.api.schemas import (
     VerificationApplyResponse,
     JianpuSvgRequest,
 )
+from backend.auth import ActiveUserDep, AuthConfigDep
 from backend.audio.audio_renderer import AudioRenderError, list_soundfonts, resolve_soundfont
 from backend.music.musicxml_export import MUSICXML_MEDIA_TYPE, export_musicxml
 from backend.music.phrase_analysis import analyze_bar_pickup
@@ -56,6 +57,69 @@ def get_store(request: Request) -> Store:
 
 
 StoreDep = Annotated[Store, Depends(get_store)]
+
+
+def _user_id(user: dict[str, Any] | None) -> str | None:
+    return str(user["id"]) if user is not None else None
+
+
+def _require_song_access(
+    store: Store, song_id: str, user: dict[str, Any] | None
+) -> dict[str, Any]:
+    song = store.get_song(song_id, user_id=_user_id(user))
+    if song is None:
+        raise HTTPException(status_code=404, detail=f"song not found: {song_id}")
+    return song
+
+
+def _require_asset_access(
+    store: Store, asset_id: str, user: dict[str, Any] | None
+) -> dict[str, Any]:
+    asset = store.get_asset(asset_id)
+    if asset is None:
+        raise HTTPException(status_code=404, detail=f"asset not found: {asset_id}")
+    if user is not None:
+        _require_song_access(store, asset["song_id"], user)
+    return asset
+
+
+def _require_recognition_access(
+    store: Store, run_id: str, user: dict[str, Any] | None
+) -> dict[str, Any]:
+    row = store.get_recognition_run(run_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"recognition run not found: {run_id}")
+    if user is not None:
+        _require_song_access(store, row["song_id"], user)
+    return row
+
+
+def _require_arrangement_access(
+    store: Store, arrangement_id: str, user: dict[str, Any] | None
+) -> dict[str, Any]:
+    row = store.get_arrangement(arrangement_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="arrangement not found")
+    if user is not None:
+        _require_song_access(store, row["song_id"], user)
+    return row
+
+
+def _check_daily_quota(
+    store: Store,
+    user: dict[str, Any] | None,
+    action: str,
+    limit: int,
+) -> None:
+    if user is None or limit <= 0:
+        return
+    used = store.count_usage_today(str(user["id"]), action)
+    if used >= limit:
+        label = "识别" if action == "recognition" else "伴奏生成"
+        raise HTTPException(
+            status_code=429,
+            detail=f"今日{label}次数已达上限（{limit} 次）",
+        )
 
 
 def _revision_summary(row: dict[str, Any]) -> RevisionSummary:
@@ -97,9 +161,10 @@ def get_soundfonts() -> list[dict[str, Any]]:
 
 
 @router.get("/songs/{song_id}/pickup")
-def get_bar_pickup(song_id: str, start_bar: int, store: StoreDep) -> dict[str, Any]:
-    if store.get_song(song_id) is None:
-        raise HTTPException(status_code=404, detail=f"song not found: {song_id}")
+def get_bar_pickup(
+    song_id: str, start_bar: int, store: StoreDep, user: ActiveUserDep
+) -> dict[str, Any]:
+    _require_song_access(store, song_id, user)
     current = store.current_score(song_id)
     if current is None:
         raise HTTPException(status_code=404, detail="song has no confirmed score revision")
@@ -114,28 +179,32 @@ def get_bar_pickup(song_id: str, start_bar: int, store: StoreDep) -> dict[str, A
 
 
 @router.post("/songs", response_model=SongOut, status_code=201)
-def create_song(body: SongCreate, store: StoreDep) -> SongOut:
-    return SongOut(**store.create_song(body.title.strip()))
+def create_song(body: SongCreate, store: StoreDep, user: ActiveUserDep) -> SongOut:
+    return SongOut(**store.create_song(body.title.strip(), user_id=_user_id(user)))
 
 
 @router.get("/songs", response_model=list[SongOut])
-def list_songs(store: StoreDep, limit: int = 200, q: str | None = None) -> list[SongOut]:
+def list_songs(
+    store: StoreDep, user: ActiveUserDep, limit: int = 200, q: str | None = None
+) -> list[SongOut]:
     limit = max(1, min(limit, 500))
-    rows = store.enrich_songs_summary(store.list_songs(limit=limit, q=q))
+    rows = store.enrich_songs_summary(
+        store.list_songs(limit=limit, q=q, user_id=_user_id(user))
+    )
     return [SongOut(**song) for song in rows]
 
 
 @router.get("/songs/by-title", response_model=list[SongOut])
-def find_songs_by_title(title: str, store: StoreDep) -> list[SongOut]:
-    rows = store.enrich_songs_summary(store.find_songs_by_title(title))
+def find_songs_by_title(title: str, store: StoreDep, user: ActiveUserDep) -> list[SongOut]:
+    rows = store.enrich_songs_summary(
+        store.find_songs_by_title(title, user_id=_user_id(user))
+    )
     return [SongOut(**song) for song in rows]
 
 
 @router.get("/songs/{song_id}", response_model=SongDetail)
-def get_song(song_id: str, store: StoreDep) -> SongDetail:
-    song = store.get_song(song_id)
-    if song is None:
-        raise HTTPException(status_code=404, detail=f"song not found: {song_id}")
+def get_song(song_id: str, store: StoreDep, user: ActiveUserDep) -> SongDetail:
+    song = _require_song_access(store, song_id, user)
     return _detail(store, song)
 
 
@@ -156,11 +225,13 @@ def _unlink_asset_files(removed_assets: list[dict[str, Any]]) -> list[str]:
 
 
 @router.patch("/songs/{song_id}", response_model=SongOut)
-def rename_song(song_id: str, body: SongUpdate, store: StoreDep) -> SongOut:
+def rename_song(
+    song_id: str, body: SongUpdate, store: StoreDep, user: ActiveUserDep
+) -> SongOut:
     cleaned = body.title.strip()
     if not cleaned:
         raise HTTPException(status_code=400, detail="song title cannot be empty")
-    updated = store.rename_song(song_id, cleaned)
+    updated = store.rename_song(song_id, cleaned, user_id=_user_id(user))
     if updated is None:
         raise HTTPException(status_code=404, detail=f"song not found: {song_id}")
     enriched = store.enrich_songs_summary([updated])[0]
@@ -168,8 +239,8 @@ def rename_song(song_id: str, body: SongUpdate, store: StoreDep) -> SongOut:
 
 
 @router.delete("/songs/{song_id}")
-def delete_song(song_id: str, store: StoreDep) -> dict[str, Any]:
-    deleted = store.delete_song(song_id)
+def delete_song(song_id: str, store: StoreDep, user: ActiveUserDep) -> dict[str, Any]:
+    deleted = store.delete_song(song_id, user_id=_user_id(user))
     if deleted is None:
         raise HTTPException(status_code=404, detail=f"song not found: {song_id}")
     removed_files = _unlink_asset_files(deleted.get("removed_assets", []))
@@ -177,19 +248,24 @@ def delete_song(song_id: str, store: StoreDep) -> dict[str, Any]:
 
 
 @router.post("/songs/batch", response_model=SongBatchResponse)
-def batch_songs(body: SongBatchRequest, store: StoreDep) -> SongBatchResponse:
+def batch_songs(
+    body: SongBatchRequest, store: StoreDep, user: ActiveUserDep
+) -> SongBatchResponse:
+    uid = _user_id(user)
     if body.action == "rename":
         cleaned = (body.title or "").strip()
         if not cleaned:
             raise HTTPException(status_code=400, detail="title is required for batch rename")
-        updated_ids, missing_ids = store.batch_rename_songs(body.song_ids, cleaned)
+        updated_ids, missing_ids = store.batch_rename_songs(body.song_ids, cleaned, user_id=uid)
         return SongBatchResponse(
             action="rename",
             affected_count=len(updated_ids),
             song_ids=updated_ids,
             missing_ids=missing_ids,
         )
-    deleted_ids, missing_ids, removed_assets = store.batch_delete_songs(body.song_ids)
+    deleted_ids, missing_ids, removed_assets = store.batch_delete_songs(
+        body.song_ids, user_id=uid
+    )
     _unlink_asset_files(removed_assets)
     return SongBatchResponse(
         action="delete",
@@ -200,9 +276,8 @@ def batch_songs(body: SongBatchRequest, store: StoreDep) -> SongBatchResponse:
 
 
 @router.get("/songs/{song_id}/score", response_model=ScoreResponse)
-def get_score(song_id: str, store: StoreDep) -> ScoreResponse:
-    if store.get_song(song_id) is None:
-        raise HTTPException(status_code=404, detail=f"song not found: {song_id}")
+def get_score(song_id: str, store: StoreDep, user: ActiveUserDep) -> ScoreResponse:
+    _require_song_access(store, song_id, user)
     current = store.current_score(song_id)
     if current is None:
         raise HTTPException(status_code=404, detail="song has no confirmed score revision")
@@ -217,7 +292,8 @@ def get_score(song_id: str, store: StoreDep) -> ScoreResponse:
 
 
 @router.get("/songs/{song_id}/segments", response_model=SegmentsOut)
-def get_segments(song_id: str, store: StoreDep) -> SegmentsOut:
+def get_segments(song_id: str, store: StoreDep, user: ActiveUserDep) -> SegmentsOut:
+    _require_song_access(store, song_id, user)
     try:
         revision, _score, segments = segment_service.load_segments(store, song_id)
     except segment_service.SegmentError as exc:
@@ -234,7 +310,9 @@ def put_segments(
     song_id: str,
     body: SegmentsRequest,
     store: StoreDep,
+    user: ActiveUserDep,
 ) -> SegmentsOut:
+    _require_song_access(store, song_id, user)
     try:
         revision, _score, segments = segment_service.replace_segments(
             store,
@@ -251,20 +329,23 @@ def put_segments(
 
 
 @router.get("/songs/{song_id}/revisions", response_model=list[RevisionSummary])
-def list_revisions(song_id: str, store: StoreDep) -> list[RevisionSummary]:
-    if store.get_song(song_id) is None:
-        raise HTTPException(status_code=404, detail=f"song not found: {song_id}")
+def list_revisions(
+    song_id: str, store: StoreDep, user: ActiveUserDep
+) -> list[RevisionSummary]:
+    _require_song_access(store, song_id, user)
     return [_revision_summary(row) for row in store.list_revisions(song_id)]
 
 
 @router.patch("/songs/{song_id}/score", response_model=ScorePatchResponse)
-def patch_score(song_id: str, body: ScorePatch, store: StoreDep) -> ScorePatchResponse:
+def patch_score(
+    song_id: str, body: ScorePatch, store: StoreDep, user: ActiveUserDep
+) -> ScorePatchResponse:
     """Append a manual revision from a full edited score payload.
 
     The OMR revision stays immutable; measure-grid changes are rejected here and
     belong to a later milestone.
     """
-
+    _require_song_access(store, song_id, user)
     try:
         revision, _score = apply_score_edit(store, song_id, body.score, message=body.message)
     except ScoreEditError as exc:
@@ -311,11 +392,17 @@ def _recognition_out(row: dict[str, Any]) -> RecognitionOut:
 def upload_asset(
     song_id: str,
     store: StoreDep,
+    user: ActiveUserDep,
+    cfg: AuthConfigDep,
     file: Annotated[UploadFile, File(...)],
 ) -> AssetOut:
-    if store.get_song(song_id) is None:
-        raise HTTPException(status_code=404, detail=f"song not found: {song_id}")
+    _require_song_access(store, song_id, user)
     data = file.file.read()
+    max_bytes = cfg.max_upload_mb * 1024 * 1024
+    if len(data) > max_bytes:
+        raise HTTPException(
+            status_code=413, detail=f"文件超过大小上限（最大 {cfg.max_upload_mb} MB）"
+        )
     try:
         asset = save_original(
             store,
@@ -334,10 +421,12 @@ def create_recognition(
     song_id: str,
     request: Request,
     store: StoreDep,
+    user: ActiveUserDep,
+    cfg: AuthConfigDep,
     body: RecognitionStartRequest | None = None,
 ) -> RecognitionOut:
-    if store.get_song(song_id) is None:
-        raise HTTPException(status_code=404, detail=f"song not found: {song_id}")
+    _require_song_access(store, song_id, user)
+    _check_daily_quota(store, user, "recognition", cfg.daily_recognition_quota)
     try:
         run = start_recognition(
             store,
@@ -351,17 +440,20 @@ def create_recognition(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if user is not None:
+        store.record_usage(str(user["id"]), "recognition")
     row = store.get_recognition_run(run["id"])
     assert row is not None
     return _recognition_out(row)
 
 
 @router.get("/songs/{song_id}/verification")
-def get_score_verification(song_id: str, store: StoreDep) -> dict[str, Any]:
+def get_score_verification(
+    song_id: str, store: StoreDep, user: ActiveUserDep
+) -> dict[str, Any]:
     from backend.omr.score_verifier import ScoreVerifier
 
-    if store.get_song(song_id) is None:
-        raise HTTPException(status_code=404, detail=f"song not found: {song_id}")
+    _require_song_access(store, song_id, user)
     current = store.current_score(song_id)
     if current is None:
         raise HTTPException(status_code=404, detail="song has no confirmed score revision")
@@ -378,12 +470,12 @@ def apply_score_verification(
     song_id: str,
     body: VerificationApplyRequest,
     store: StoreDep,
+    user: ActiveUserDep,
 ) -> VerificationApplyResponse:
     from dataclasses import replace as dc_replace
     from backend.omr.score_verifier import ScoreVerifier, apply_verification_decisions
 
-    if store.get_song(song_id) is None:
-        raise HTTPException(status_code=404, detail=f"song not found: {song_id}")
+    _require_song_access(store, song_id, user)
     current = store.current_score(song_id)
     if current is None:
         raise HTTPException(status_code=404, detail="song has no confirmed score revision")
@@ -449,14 +541,14 @@ def apply_score_verification(
 
 
 @router.post("/songs/{song_id}/verification/secondary")
-def run_secondary_verification(song_id: str, store: StoreDep) -> dict[str, Any]:
+def run_secondary_verification(
+    song_id: str, store: StoreDep, user: ActiveUserDep
+) -> dict[str, Any]:
     """Run targeted Gemini secondary recognition only on suspicious bars after initial OMR."""
     from backend.omr.multi_engine_verifier import MultiEngineVerifier
     from backend.omr.score_verifier import ScoreVerifier
 
-    song = store.get_song(song_id)
-    if song is None:
-        raise HTTPException(status_code=404, detail=f"song not found: {song_id}")
+    song = _require_song_access(store, song_id, user)
     current = store.current_score(song_id)
     if current is None:
         raise HTTPException(status_code=404, detail="song has no confirmed score revision")
@@ -513,6 +605,7 @@ def _export_score_title(score: Any, song: dict[str, Any]) -> str:
 def render_live_jianpu_svg(
     song_id: str,
     store: StoreDep,
+    user: ActiveUserDep,
     body: JianpuSvgRequest | None = None,
 ) -> dict[str, Any]:
     """Render current or live-edited notes via Dolce native Jianpu SVG typesetter."""
@@ -521,9 +614,7 @@ def render_live_jianpu_svg(
     from backend.models.song_score import MusicNote, with_measure_notes
     from backend.omr.dolce_jianpu import render_dolce_jianpu_svg
 
-    song = store.get_song(song_id)
-    if song is None:
-        raise HTTPException(status_code=404, detail=f"song not found: {song_id}")
+    song = _require_song_access(store, song_id, user)
     current = store.current_score(song_id)
     if current is None:
         raise HTTPException(status_code=404, detail="song has no confirmed score revision")
@@ -561,18 +652,18 @@ def render_live_jianpu_svg(
 
 
 @router.get("/recognitions/{run_id}", response_model=RecognitionOut)
-def get_recognition(run_id: str, store: StoreDep) -> RecognitionOut:
-    row = store.get_recognition_run(run_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail=f"recognition run not found: {run_id}")
+def get_recognition(
+    run_id: str, store: StoreDep, user: ActiveUserDep
+) -> RecognitionOut:
+    row = _require_recognition_access(store, run_id, user)
     return _recognition_out(row)
 
 
 @router.get("/assets/{asset_id}/file", response_class=FileResponse)
-def get_asset_file(asset_id: str, store: StoreDep) -> FileResponse:
-    asset = store.get_asset(asset_id)
-    if asset is None:
-        raise HTTPException(status_code=404, detail=f"asset not found: {asset_id}")
+def get_asset_file(
+    asset_id: str, store: StoreDep, user: ActiveUserDep
+) -> FileResponse:
+    asset = _require_asset_access(store, asset_id, user)
     path = Path(asset["path"])
     if not path.is_file():
         raise HTTPException(status_code=404, detail="asset file is missing on disk")
@@ -598,6 +689,7 @@ def _mxl_to_xml(path: Path) -> str:
 def get_score_musicxml(
     song_id: str,
     store: StoreDep,
+    user: ActiveUserDep,
     source: Literal["recognition", "revision"] = "recognition",
     download: bool = False,
 ) -> PlainTextResponse:
@@ -607,9 +699,7 @@ def get_score_musicxml(
     original notation. ``source=revision`` re-renders the current ``SongScore``
     so manual note corrections are what the score viewer shows.
     """
-    song = store.get_song(song_id)
-    if song is None:
-        raise HTTPException(status_code=404, detail=f"song not found: {song_id}")
+    song = _require_song_access(store, song_id, user)
     current = store.current_score(song_id)
     if current is None:
         raise HTTPException(status_code=404, detail="song has no confirmed score revision")
@@ -698,7 +788,8 @@ def _chord_error(exc: Exception) -> HTTPException:
 
 
 @router.get("/songs/{song_id}/chords", response_model=ChordAnalysisOut)
-def get_chords(song_id: str, store: StoreDep) -> ChordAnalysisOut:
+def get_chords(song_id: str, store: StoreDep, user: ActiveUserDep) -> ChordAnalysisOut:
+    _require_song_access(store, song_id, user)
     try:
         row, analysis = chord_service.get_analysis(store, song_id)
     except chord_service.ChordEditError as exc:
@@ -707,7 +798,10 @@ def get_chords(song_id: str, store: StoreDep) -> ChordAnalysisOut:
 
 
 @router.post("/songs/{song_id}/chords/recompute", response_model=ChordAnalysisOut)
-def recompute_chords(song_id: str, store: StoreDep) -> ChordAnalysisOut:
+def recompute_chords(
+    song_id: str, store: StoreDep, user: ActiveUserDep
+) -> ChordAnalysisOut:
+    _require_song_access(store, song_id, user)
     try:
         row, analysis = chord_service.recompute_analysis(store, song_id)
     except chord_service.ChordEditError as exc:
@@ -717,8 +811,13 @@ def recompute_chords(song_id: str, store: StoreDep) -> ChordAnalysisOut:
 
 @router.patch("/songs/{song_id}/chords/{index}", response_model=ChordAnalysisOut)
 def edit_chord(
-    song_id: str, index: int, payload: ChordEditRequest, store: StoreDep
+    song_id: str,
+    index: int,
+    payload: ChordEditRequest,
+    store: StoreDep,
+    user: ActiveUserDep,
 ) -> ChordAnalysisOut:
+    _require_song_access(store, song_id, user)
     try:
         row, analysis = chord_service.edit_window(
             store,
@@ -736,8 +835,13 @@ def edit_chord(
 
 @router.post("/songs/{song_id}/chords/{index}/split", response_model=ChordAnalysisOut)
 def split_chord(
-    song_id: str, index: int, payload: ChordSplitRequest, store: StoreDep
+    song_id: str,
+    index: int,
+    payload: ChordSplitRequest,
+    store: StoreDep,
+    user: ActiveUserDep,
 ) -> ChordAnalysisOut:
+    _require_song_access(store, song_id, user)
     try:
         row, analysis = chord_service.split_window(store, song_id, index, payload.at_beat)
     except chord_service.ChordEditError as exc:
@@ -746,7 +850,10 @@ def split_chord(
 
 
 @router.post("/songs/{song_id}/chords/{index}/restore", response_model=ChordAnalysisOut)
-def restore_chord(song_id: str, index: int, store: StoreDep) -> ChordAnalysisOut:
+def restore_chord(
+    song_id: str, index: int, store: StoreDep, user: ActiveUserDep
+) -> ChordAnalysisOut:
+    _require_song_access(store, song_id, user)
     try:
         row, analysis = chord_service.restore_window(store, song_id, index)
     except chord_service.ChordEditError as exc:
@@ -755,7 +862,10 @@ def restore_chord(song_id: str, index: int, store: StoreDep) -> ChordAnalysisOut
 
 
 @router.post("/songs/{song_id}/chords/restore-all", response_model=ChordAnalysisOut)
-def restore_chords(song_id: str, store: StoreDep) -> ChordAnalysisOut:
+def restore_chords(
+    song_id: str, store: StoreDep, user: ActiveUserDep
+) -> ChordAnalysisOut:
+    _require_song_access(store, song_id, user)
     try:
         row, analysis = chord_service.restore_all(store, song_id)
     except chord_service.ChordEditError as exc:
@@ -765,8 +875,14 @@ def restore_chords(song_id: str, store: StoreDep) -> ChordAnalysisOut:
 
 @router.post("/songs/{song_id}/arrangements", response_model=ArrangementOut)
 def create_arrangement(
-    song_id: str, payload: ArrangeRequest, store: StoreDep
+    song_id: str,
+    payload: ArrangeRequest,
+    store: StoreDep,
+    user: ActiveUserDep,
+    cfg: AuthConfigDep,
 ) -> ArrangementOut:
+    _require_song_access(store, song_id, user)
+    _check_daily_quota(store, user, "arrangement", cfg.daily_arrangement_quota)
     try:
         sf_path = resolve_soundfont(payload.soundfont)
         out = chord_service.render_arrangement(
@@ -793,19 +909,24 @@ def create_arrangement(
         )
     except (chord_service.ChordEditError, AudioRenderError, ValueError) as exc:
         raise _chord_error(exc) from exc
+    if user is not None:
+        store.record_usage(str(user["id"]), "arrangement")
     return ArrangementOut(**out)
 
 
 @router.get("/songs/{song_id}/arrangements", response_model=list[ArrangementOut])
-def list_arrangements(song_id: str, store: StoreDep) -> list[ArrangementOut]:
+def list_arrangements(
+    song_id: str, store: StoreDep, user: ActiveUserDep
+) -> list[ArrangementOut]:
+    _require_song_access(store, song_id, user)
     return [ArrangementOut(**item) for item in chord_service.list_arrangements(store, song_id)]
 
 
 @router.get("/arrangements/{arrangement_id}", response_model=ArrangementOut)
-def get_arrangement(arrangement_id: str, store: StoreDep) -> ArrangementOut:
-    row = store.get_arrangement(arrangement_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail="arrangement not found")
+def get_arrangement(
+    arrangement_id: str, store: StoreDep, user: ActiveUserDep
+) -> ArrangementOut:
+    row = _require_arrangement_access(store, arrangement_id, user)
     midi_path = None
     wav_path = None
     if row.get("midi_asset_id"):
@@ -819,10 +940,10 @@ def get_arrangement(arrangement_id: str, store: StoreDep) -> ArrangementOut:
     )
 
 
-def _arrangement_file(store: Store, arrangement_id: str, kind: str) -> FileResponse:
-    row = store.get_arrangement(arrangement_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail="arrangement not found")
+def _arrangement_file(
+    store: Store, arrangement_id: str, kind: str, user: dict[str, Any] | None
+) -> FileResponse:
+    row = _require_arrangement_access(store, arrangement_id, user)
     asset_id = row.get(f"{kind}_asset_id")
     asset = store.get_asset(asset_id) if asset_id else None
     if asset is None:
@@ -833,17 +954,24 @@ def _arrangement_file(store: Store, arrangement_id: str, kind: str) -> FileRespo
 
 
 @router.get("/arrangements/{arrangement_id}/midi")
-def get_arrangement_midi(arrangement_id: str, store: StoreDep) -> FileResponse:
-    return _arrangement_file(store, arrangement_id, "midi")
+def get_arrangement_midi(
+    arrangement_id: str, store: StoreDep, user: ActiveUserDep
+) -> FileResponse:
+    return _arrangement_file(store, arrangement_id, "midi", user)
 
 
 @router.get("/arrangements/{arrangement_id}/audio")
-def get_arrangement_audio(arrangement_id: str, store: StoreDep) -> FileResponse:
-    return _arrangement_file(store, arrangement_id, "wav")
+def get_arrangement_audio(
+    arrangement_id: str, store: StoreDep, user: ActiveUserDep
+) -> FileResponse:
+    return _arrangement_file(store, arrangement_id, "wav", user)
 
 
 @router.delete("/arrangements/{arrangement_id}")
-def delete_arrangement(arrangement_id: str, store: StoreDep) -> dict[str, Any]:
+def delete_arrangement(
+    arrangement_id: str, store: StoreDep, user: ActiveUserDep
+) -> dict[str, Any]:
+    _require_arrangement_access(store, arrangement_id, user)
     try:
         return chord_service.delete_arrangement(store, arrangement_id)
     except chord_service.ChordEditError as exc:
@@ -852,13 +980,15 @@ def delete_arrangement(arrangement_id: str, store: StoreDep) -> dict[str, Any]:
 
 @router.post("/songs/{song_id}/transition-plan", response_model=TransitionPlanOut)
 def create_transition_plan(
-    song_id: str, payload: TransitionPlanRequest, store: StoreDep
+    song_id: str,
+    payload: TransitionPlanRequest,
+    store: StoreDep,
+    user: ActiveUserDep,
 ) -> TransitionPlanOut:
     from backend.music.bridge_generator import generate_bridge
     from backend.music.transition_engine import plan_transition
 
-    if store.get_song(song_id) is None:
-        raise HTTPException(status_code=404, detail=f"song not found: {song_id}")
+    _require_song_access(store, song_id, user)
     current = store.current_score(song_id)
     if current is None:
         raise HTTPException(status_code=404, detail="song has no confirmed score revision")

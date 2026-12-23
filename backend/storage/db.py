@@ -24,8 +24,35 @@ CREATE TABLE IF NOT EXISTS schema_meta (
     version INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    email TEXT NOT NULL UNIQUE,
+    username TEXT NOT NULL DEFAULT '',
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'user',
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    user_agent TEXT NOT NULL DEFAULT '',
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS usage_events (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    action TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS songs (
     id TEXT PRIMARY KEY,
+    user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
     title TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'uploaded',
     latest_recognition_run_id TEXT,
@@ -130,6 +157,8 @@ CREATE INDEX IF NOT EXISTS idx_assets_song ON assets(song_id, kind);
 CREATE INDEX IF NOT EXISTS idx_revisions_song ON score_revisions(song_id, revision_no);
 CREATE INDEX IF NOT EXISTS idx_runs_song ON recognition_runs(song_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_arrangements_song ON arrangements(song_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_usage_user_action ON usage_events(user_id, action, created_at);
 """
 
 
@@ -160,6 +189,10 @@ def connect(path: str | Path) -> sqlite3.Connection:
 def init_db(conn: sqlite3.Connection) -> None:
     conn.executescript(_SCHEMA)
     _ensure_column(conn, "recognition_runs", "issues_json", "TEXT NOT NULL DEFAULT '[]'")
+    _ensure_column(conn, "songs", "user_id", "TEXT")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_songs_user_updated ON songs(user_id, updated_at)"
+    )
     row = conn.execute("SELECT version FROM schema_meta").fetchone()
     if row is None:
         conn.execute("INSERT INTO schema_meta(version) VALUES (?)", (SCHEMA_VERSION,))
@@ -186,45 +219,156 @@ class Store:
     def __init__(self, conn: sqlite3.Connection):
         self.conn = conn
 
+    # -- users / sessions / quotas -------------------------------------
+    def create_user(
+        self,
+        email: str,
+        password_hash: str,
+        *,
+        username: str = "",
+        role: str = "user",
+    ) -> dict[str, Any]:
+        normalized_email = email.strip().lower()
+        if not normalized_email or "@" not in normalized_email:
+            raise ValueError("invalid email address")
+        clean_username = username.strip() or normalized_email.split("@", 1)[0]
+        now = _now()
+        user_id = _new_id("user")
+        self.conn.execute(
+            "INSERT INTO users(id, email, username, password_hash, role, is_active,"
+            " created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
+            (user_id, normalized_email, clean_username, password_hash, role, 1, now, now),
+        )
+        self.conn.commit()
+        user = self.get_user(user_id)
+        assert user is not None
+        return user
+
+    def get_user(self, user_id: str) -> dict[str, Any] | None:
+        row = self.conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        return _row(row) if row else None
+
+    def get_user_by_email(self, email: str) -> dict[str, Any] | None:
+        normalized = email.strip().lower()
+        row = self.conn.execute(
+            "SELECT * FROM users WHERE LOWER(email) = ?", (normalized,)
+        ).fetchone()
+        return _row(row) if row else None
+
+    def create_session(
+        self,
+        user_id: str,
+        token_hash: str,
+        *,
+        expires_at: str,
+        user_agent: str = "",
+    ) -> None:
+        now = _now()
+        self.conn.execute(
+            "INSERT INTO sessions(token_hash, user_id, user_agent, expires_at, created_at)"
+            " VALUES (?,?,?,?,?)",
+            (token_hash, user_id, user_agent[:255], expires_at, now),
+        )
+        self.conn.commit()
+
+    def get_user_by_session_hash(self, token_hash: str) -> dict[str, Any] | None:
+        now = _now()
+        row = self.conn.execute(
+            "SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id "
+            "WHERE s.token_hash = ? AND s.expires_at > ? AND u.is_active = 1 LIMIT 1",
+            (token_hash, now),
+        ).fetchone()
+        return _row(row) if row else None
+
+    def delete_session(self, token_hash: str) -> None:
+        self.conn.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash,))
+        self.conn.commit()
+
+    def delete_expired_sessions(self) -> int:
+        cur = self.conn.execute("DELETE FROM sessions WHERE expires_at <= ?", (_now(),))
+        self.conn.commit()
+        return int(cur.rowcount or 0)
+
+    def record_usage(self, user_id: str, action: str) -> None:
+        self.conn.execute(
+            "INSERT INTO usage_events(id, user_id, action, created_at) VALUES (?,?,?,?)",
+            (_new_id("use"), user_id, action, _now()),
+        )
+        self.conn.commit()
+
+    def count_usage_today(self, user_id: str, action: str) -> int:
+        day_prefix = _now()[:10]
+        row = self.conn.execute(
+            "SELECT COUNT(*) AS cnt FROM usage_events "
+            "WHERE user_id = ? AND action = ? AND created_at LIKE ?",
+            (user_id, action, f"{day_prefix}%"),
+        ).fetchone()
+        return int(row["cnt"]) if row else 0
+
+    def assign_orphan_songs(self, user_id: str) -> int:
+        cur = self.conn.execute(
+            "UPDATE songs SET user_id = ? WHERE user_id IS NULL", (user_id,)
+        )
+        self.conn.commit()
+        return int(cur.rowcount or 0)
+
     # -- songs ---------------------------------------------------------
-    def create_song(self, title: str = "") -> dict[str, Any]:
+    def create_song(self, title: str = "", *, user_id: str | None = None) -> dict[str, Any]:
         now = _now()
         song_id = _new_id("song")
         self.conn.execute(
-            "INSERT INTO songs(id, title, status, created_at, updated_at) VALUES (?,?,?,?,?)",
-            (song_id, title, "uploaded", now, now),
+            "INSERT INTO songs(id, user_id, title, status, created_at, updated_at)"
+            " VALUES (?,?,?,?,?,?)",
+            (song_id, user_id, title, "uploaded", now, now),
         )
         self.conn.commit()
         return self.get_song(song_id)
 
-    def get_song(self, song_id: str) -> dict[str, Any] | None:
-        row = self.conn.execute("SELECT * FROM songs WHERE id = ?", (song_id,)).fetchone()
+    def get_song(self, song_id: str, *, user_id: str | None = None) -> dict[str, Any] | None:
+        if user_id is not None:
+            row = self.conn.execute(
+                "SELECT * FROM songs WHERE id = ? AND user_id = ?", (song_id, user_id)
+            ).fetchone()
+        else:
+            row = self.conn.execute("SELECT * FROM songs WHERE id = ?", (song_id,)).fetchone()
         return _row(row) if row else None
 
-    def list_songs(self, limit: int = 50, q: str | None = None) -> list[dict[str, Any]]:
+    def list_songs(
+        self, limit: int = 50, q: str | None = None, *, user_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if user_id is not None:
+            clauses.append("user_id = ?")
+            params.append(user_id)
         if q and q.strip():
-            pattern = f"%{q.strip().lower()}%"
-            rows = self.conn.execute(
-                "SELECT * FROM songs WHERE LOWER(title) LIKE ? "
-                "ORDER BY updated_at DESC, created_at DESC LIMIT ?",
-                (pattern, limit),
-            ).fetchall()
-        else:
-            rows = self.conn.execute(
-                "SELECT * FROM songs ORDER BY updated_at DESC, created_at DESC LIMIT ?",
-                (limit,),
-            ).fetchall()
+            clauses.append("LOWER(title) LIKE ?")
+            params.append(f"%{q.strip().lower()}%")
+        where = f"WHERE {' AND '.join(clauses)} " if clauses else ""
+        rows = self.conn.execute(
+            f"SELECT * FROM songs {where}ORDER BY updated_at DESC, created_at DESC LIMIT ?",
+            (*params, limit),
+        ).fetchall()
         return [_row(row) for row in rows]
 
-    def find_songs_by_title(self, title: str) -> list[dict[str, Any]]:
+    def find_songs_by_title(
+        self, title: str, *, user_id: str | None = None
+    ) -> list[dict[str, Any]]:
         normalized = title.strip().lower()
         if not normalized:
             return []
-        rows = self.conn.execute(
-            "SELECT * FROM songs WHERE LOWER(TRIM(title)) = ? "
-            "ORDER BY updated_at DESC, created_at DESC",
-            (normalized,),
-        ).fetchall()
+        if user_id is not None:
+            rows = self.conn.execute(
+                "SELECT * FROM songs WHERE user_id = ? AND LOWER(TRIM(title)) = ? "
+                "ORDER BY updated_at DESC, created_at DESC",
+                (user_id, normalized),
+            ).fetchall()
+        else:
+            rows = self.conn.execute(
+                "SELECT * FROM songs WHERE LOWER(TRIM(title)) = ? "
+                "ORDER BY updated_at DESC, created_at DESC",
+                (normalized,),
+            ).fetchall()
         return [_row(row) for row in rows]
 
     def enrich_songs_summary(self, songs: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -271,21 +415,25 @@ class Store:
         )
         self.conn.commit()
 
-    def rename_song(self, song_id: str, title: str) -> dict[str, Any] | None:
+    def rename_song(
+        self, song_id: str, title: str, *, user_id: str | None = None
+    ) -> dict[str, Any] | None:
         cleaned = title.strip()
         if not cleaned:
             raise ValueError("song title cannot be empty")
-        if self.get_song(song_id) is None:
+        if self.get_song(song_id, user_id=user_id) is None:
             return None
         self.conn.execute(
             "UPDATE songs SET title = ?, updated_at = ? WHERE id = ?",
             (cleaned, _now(), song_id),
         )
         self.conn.commit()
-        return self.get_song(song_id)
+        return self.get_song(song_id, user_id=user_id)
 
-    def delete_song(self, song_id: str) -> dict[str, Any] | None:
-        song = self.get_song(song_id)
+    def delete_song(
+        self, song_id: str, *, user_id: str | None = None
+    ) -> dict[str, Any] | None:
+        song = self.get_song(song_id, user_id=user_id)
         if song is None:
             return None
         asset_rows = self.conn.execute(
@@ -296,7 +444,7 @@ class Store:
         return {**song, "removed_assets": [_row(row) for row in asset_rows]}
 
     def batch_rename_songs(
-        self, song_ids: list[str], title: str
+        self, song_ids: list[str], title: str, *, user_id: str | None = None
     ) -> tuple[list[str], list[str]]:
         cleaned = title.strip()
         if not cleaned:
@@ -306,7 +454,7 @@ class Store:
         missing: list[str] = []
         now = _now()
         for sid in unique_ids:
-            if self.get_song(sid) is None:
+            if self.get_song(sid, user_id=user_id) is None:
                 missing.append(sid)
                 continue
             self.conn.execute(
@@ -318,14 +466,14 @@ class Store:
         return updated, missing
 
     def batch_delete_songs(
-        self, song_ids: list[str]
+        self, song_ids: list[str], *, user_id: str | None = None
     ) -> tuple[list[str], list[str], list[dict[str, Any]]]:
         unique_ids = list(dict.fromkeys(song_ids))
         deleted: list[str] = []
         missing: list[str] = []
         removed_assets: list[dict[str, Any]] = []
         for sid in unique_ids:
-            if self.get_song(sid) is None:
+            if self.get_song(sid, user_id=user_id) is None:
                 missing.append(sid)
                 continue
             asset_rows = self.conn.execute(

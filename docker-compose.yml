@@ -1,0 +1,67 @@
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      AUTH_REQUIRED: "${AUTH_REQUIRED:-true}"
+      ALLOW_REGISTRATION: "${ALLOW_REGISTRATION:-true}"
+      INVITE_CODE: "${INVITE_CODE:-}"
+      COOKIE_SECURE: "${COOKIE_SECURE:-true}"
+      DAILY_RECOGNITION_QUOTA: "${DAILY_RECOGNITION_QUOTA:-30}"
+      DAILY_ARRANGEMENT_QUOTA: "${DAILY_ARRANGEMENT_QUOTA:-60}"
+      MAX_UPLOAD_MB: "${MAX_UPLOAD_MB:-20}"
+      MIDI_DB_PATH: /app/storage/app/midi.sqlite3
+    volumes:
+      - ./storage:/app/storage
+    expose:
+      - "8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: "${POSTGRES_DB:-ai_piano}"
+      POSTGRES_USER: "${POSTGRES_USER:-ai_piano}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-change-me-in-env}"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./backend/storage/postgres_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ai_piano}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    volumes:
+      - redisdata:/data
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      SITE_DOMAIN: "${SITE_DOMAIN:-:80}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+
+volumes:
+  pgdata:
+  redisdata:
+  caddy_data:
+  caddy_config:

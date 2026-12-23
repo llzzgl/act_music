@@ -189,37 +189,53 @@ class ScoreVerifier:
         return issues
 
 
+def _voice_key(item: Any) -> tuple[str, int, int]:
+    return (item.part_id, int(item.staff_id), int(item.voice_id))
+
+
 def apply_verification_decisions(
     score: SongScore,
     issues: list[VerificationIssue] | tuple[VerificationIssue, ...],
     *,
     selected_values: dict[str, Any] | None = None,
 ) -> tuple[SongScore, list[dict[str, Any]]]:
-    """Apply accepted/auto-fixable verification decisions without mutating original score."""
-    selected_values = selected_values or {}
-    issue_by_bar_note: dict[tuple[int, int], list[VerificationIssue]] = {}
-    for issue in issues:
-        if issue.note_index is None:
-            continue
-        if issue.issue_id in selected_values or issue.status == "accepted":
-            issue_by_bar_note.setdefault((issue.bar_number, issue.note_index), []).append(issue)
+    """Apply accepted/auto-fixable verification decisions without mutating original score.
 
-    if not issue_by_bar_note:
+    - Pitch/octave corrections modify ONLY ``pitch`` and never touch ``start_beat`` or ``duration``.
+    - Duration corrections operate per voice ``(part_id, staff_id, voice_id)`` inside each bar,
+      preserving simultaneous chord onsets, rest gaps, cross-bar sustained notes, and other voices.
+    """
+    selected_values = selected_values or {}
+    note_issues_by_bar_idx: dict[tuple[int, int], list[VerificationIssue]] = {}
+    rest_issues_by_idx: dict[int, list[VerificationIssue]] = {}
+
+    for issue in issues:
+        if issue.issue_id not in selected_values and issue.status != "accepted":
+            continue
+        meta = issue.metadata or {}
+        if meta.get("event_kind") == "rest" and meta.get("rest_index") is not None:
+            rest_issues_by_idx.setdefault(int(meta["rest_index"]), []).append(issue)
+        elif issue.note_index is not None:
+            note_issues_by_bar_idx.setdefault((issue.bar_number, issue.note_index), []).append(issue)
+
+    if not note_issues_by_bar_idx and not rest_issues_by_idx:
         return score, []
 
     diff_records: list[dict[str, Any]] = []
-    new_measures: list[Measure] = []
-    new_all_notes: list[MusicNote] = []
-    running_beat = 0.0
+    # Key note updates by (bar_number, note_index_in_measure) so it never depends on object id()
+    note_updates: dict[tuple[int, int], MusicNote] = {}
+    rest_updates: dict[int, Any] = {}
+    duration_changes: dict[tuple[int, tuple[str, int, int]], list[tuple[float, float, float, float, tuple[str, Any]]]] = {}
 
     for measure in score.measures:
         bar_no = measure.measure_number
-        cursor = running_beat
-        updated_bar_notes: list[MusicNote] = []
         for n_idx, note in enumerate(measure.notes):
+            matched = note_issues_by_bar_idx.get((bar_no, n_idx), [])
+            if not matched:
+                continue
             new_pitch = note.pitch
             new_dur = note.duration
-            for issue in issue_by_bar_note.get((bar_no, n_idx), []):
+            for issue in matched:
                 chosen = selected_values.get(issue.issue_id, issue.suggested_value)
                 if issue.category in (IssueCategory.PITCH, IssueCategory.OCTAVE):
                     try:
@@ -260,21 +276,136 @@ def apply_verification_decisions(
                     except (TypeError, ValueError):
                         pass
 
-            updated_note = replace(note, pitch=new_pitch, start_beat=cursor, duration=new_dur)
-            updated_bar_notes.append(updated_note)
-            new_all_notes.append(updated_note)
-            cursor += new_dur
+            if new_pitch != note.pitch or abs(new_dur - note.duration) > 1e-6:
+                note_key = (bar_no, n_idx)
+                note_updates[note_key] = replace(note, pitch=new_pitch, duration=new_dur)
+                if abs(new_dur - note.duration) > 1e-6:
+                    vk = _voice_key(note)
+                    duration_changes.setdefault((bar_no, vk), []).append(
+                        (note.start_beat, note.end_beat, new_dur - note.duration, new_dur, ("note", note_key))
+                    )
 
-        bar_dur = max(measure.duration, cursor - running_beat) if updated_bar_notes else measure.duration
-        new_measures.append(
-            replace(
-                measure,
-                start_beat=running_beat,
-                duration=bar_dur,
-                notes=tuple(updated_bar_notes),
-            )
+    for r_idx, rest in enumerate(score.rests):
+        matched = rest_issues_by_idx.get(r_idx, [])
+        if not matched:
+            continue
+        new_dur = rest.duration
+        bar_no = next(
+            (
+                m.measure_number
+                for m in score.measures
+                if m.start_beat - 1e-4 <= rest.start_beat < m.end_beat - 1e-4
+            ),
+            1,
         )
-        running_beat += bar_dur
+        for issue in matched:
+            if issue.category is IssueCategory.DURATION:
+                chosen = selected_values.get(issue.issue_id, issue.suggested_value)
+                try:
+                    cand_d = float(chosen)
+                    if cand_d > 0.05 and abs(cand_d - new_dur) > 1e-4:
+                        diff_records.append(
+                            {
+                                "issue_id": issue.issue_id,
+                                "bar": bar_no,
+                                "note_index": None,
+                                "rest_index": r_idx,
+                                "field": "duration",
+                                "before": round(new_dur, 4),
+                                "after": round(cand_d, 4),
+                                "reason": issue.reason,
+                                "confidence": issue.confidence,
+                            }
+                        )
+                        new_dur = cand_d
+                except (TypeError, ValueError):
+                    pass
+        if abs(new_dur - rest.duration) > 1e-6:
+            rest_updates[r_idx] = replace(rest, duration=new_dur)
+            vk = _voice_key(rest)
+            duration_changes.setdefault((bar_no, vk), []).append(
+                (rest.start_beat, rest.end_beat, new_dur - rest.duration, new_dur, ("rest", r_idx))
+            )
+
+    if not diff_records:
+        return score, []
+
+    if duration_changes:
+        for (bar_no, vk), changes in duration_changes.items():
+            measure = score.measures[bar_no - 1]
+            b0, b1 = measure.start_beat, measure.end_beat
+            voice_bar_items: list[tuple[str, Any, float, float]] = []
+            for n_idx, note in enumerate(measure.notes):
+                if _voice_key(note) == vk:
+                    note_key = (bar_no, n_idx)
+                    cur = note_updates.get(note_key, note)
+                    voice_bar_items.append(("note", note_key, note.start_beat, cur.duration))
+            for r_idx, rest in enumerate(score.rests):
+                if _voice_key(rest) == vk and b0 - 1e-4 <= rest.start_beat < b1 - 1e-4:
+                    cur_r = rest_updates.get(r_idx, rest)
+                    voice_bar_items.append(("rest", r_idx, rest.start_beat, cur_r.duration))
+
+            voice_bar_items.sort(key=lambda it: it[2])
+            changes.sort(key=lambda c: c[0])
+
+            cumulative_delta = 0.0
+            last_orig_end: float | None = None
+            last_new_end: float | None = None
+            delta_by_ref = {c[4]: c[2] for c in changes}
+
+            idx = 0
+            while idx < len(voice_bar_items):
+                grp_orig_start = voice_bar_items[idx][2]
+                grp: list[tuple[str, Any, float, float]] = []
+                while idx < len(voice_bar_items) and abs(voice_bar_items[idx][2] - grp_orig_start) <= 1e-4:
+                    grp.append(voice_bar_items[idx])
+                    idx += 1
+
+                shift = 0.0
+                if last_orig_end is not None and last_new_end is not None:
+                    is_contiguous = abs(grp_orig_start - last_orig_end) <= 1e-4
+                    would_overlap = last_new_end > grp_orig_start + 1e-4
+                    if is_contiguous or would_overlap:
+                        shift = cumulative_delta
+                    else:
+                        cumulative_delta = 0.0
+
+                new_start = max(b0, grp_orig_start + shift)
+                grp_max_orig_end = grp_orig_start
+                grp_max_new_end = new_start
+                grp_delta = 0.0
+
+                for kind, ref_id, orig_sb, cur_dur in grp:
+                    if abs(shift) > 1e-6:
+                        if kind == "note":
+                            _b, _ni = ref_id
+                            base_n = note_updates.get(ref_id, measure.notes[_ni])
+                            note_updates[ref_id] = replace(base_n, start_beat=new_start)
+                        else:
+                            base_r = rest_updates.get(ref_id, score.rests[ref_id])
+                            rest_updates[ref_id] = replace(base_r, start_beat=new_start)
+
+                    ref_key = (kind, ref_id)
+                    if ref_key in delta_by_ref:
+                        grp_delta = delta_by_ref[ref_key]
+                        orig_dur = cur_dur - grp_delta
+                    else:
+                        orig_dur = cur_dur
+                    grp_max_orig_end = max(grp_max_orig_end, orig_sb + orig_dur)
+                    grp_max_new_end = max(grp_max_new_end, new_start + cur_dur)
+
+                cumulative_delta += grp_delta
+                last_orig_end = grp_max_orig_end
+                last_new_end = grp_max_new_end
+
+    # Rebuild notes from measure.notes + note_updates so deserialized scores always update cleanly
+    new_all_notes_list: list[MusicNote] = []
+    for measure in score.measures:
+        bar_no = measure.measure_number
+        for n_idx, note in enumerate(measure.notes):
+            new_all_notes_list.append(note_updates.get((bar_no, n_idx), note))
+    new_all_notes = tuple(sorted(new_all_notes_list, key=lambda n: (n.start_beat, n.pitch, n.voice)))
+    new_rests = tuple(rest_updates.get(idx, r) for idx, r in enumerate(score.rests))
 
     new_meta = {
         **score.metadata,
@@ -282,10 +413,10 @@ def apply_verification_decisions(
     }
     revised = replace(
         score,
-        measures=tuple(new_measures),
-        notes=tuple(new_all_notes),
+        notes=new_all_notes,
+        rests=new_rests,
+        measures=with_measure_notes(score.measures, new_all_notes),
         metadata=new_meta,
     )
-    revised = replace(revised, measures=with_measure_notes(revised.measures, revised.notes))
     revised.validate()
     return revised, diff_records

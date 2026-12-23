@@ -15,8 +15,6 @@ from backend.models.score_verification import (
 from backend.models.song_score import SongScore
 from backend.music.theory import parse_key_name, scale_pitch_classes
 
-_MAJOR_DEGREE_TO_OFFSET = {0: 1, 2: 2, 4: 3, 5: 4, 7: 5, 9: 6, 11: 7}
-
 
 class PitchValidator:
     """Validate pitch class and octave separately without forcing chromatic notes into scale."""
@@ -29,32 +27,47 @@ class PitchValidator:
         base_octave: int | None = None,
     ) -> list[VerificationIssue]:
         source_type = str(score.metadata.get("source_type") or "jianpu").lower()
-        resolved_base_octave = int(
-            base_octave
-            if base_octave is not None
-            else score.metadata.get("base_octave", 4 if source_type == "jianpu" else 4)
-        )
+        if base_octave is not None:
+            resolved_base_octave = int(base_octave)
+            base_octave_source = "explicit_arg"
+        elif "base_octave" in score.metadata and score.metadata["base_octave"] is not None:
+            resolved_base_octave = int(score.metadata["base_octave"])
+            base_octave_source = "score_metadata"
+        else:
+            resolved_base_octave = 4
+            base_octave_source = "default_jianpu_4" if source_type == "jianpu" else "default_staff_4"
+
         tonic_pc, mode = parse_key_name(score.key)
         scale_pcs = set(scale_pitch_classes(tonic_pc, mode))
         visual_evidence = visual_evidence or {}
 
-        issues: list[VerificationIssue] = []
-        all_notes_flat = list(score.notes)
-        note_pos_lookup = {id(n): idx for idx, n in enumerate(all_notes_flat)}
+        # Group notes by voice (part_id, staff_id, voice_id) so melodic leaps are checked per voice
+        voice_notes: dict[tuple[str, int, int], list[Any]] = {}
+        for n in score.notes:
+            vk = (n.part_id, int(n.staff_id), int(n.voice_id))
+            voice_notes.setdefault(vk, []).append(n)
 
+        voice_pos_lookup: dict[int, tuple[tuple[str, int, int], int]] = {}
+        for vk, vlist in voice_notes.items():
+            vlist.sort(key=lambda n: (n.start_beat, n.pitch))
+            for idx, n in enumerate(vlist):
+                voice_pos_lookup[id(n)] = (vk, idx)
+
+        issues: list[VerificationIssue] = []
         for measure in score.measures:
             bar_no = measure.measure_number
             for n_idx, note in enumerate(measure.notes):
                 ev = visual_evidence.get((bar_no, n_idx))
-                global_idx = note_pos_lookup.get(id(note), -1)
-                prev_note = all_notes_flat[global_idx - 1] if global_idx > 0 else None
-                next_note = (
-                    all_notes_flat[global_idx + 1]
-                    if 0 <= global_idx < len(all_notes_flat) - 1
-                    else None
-                )
+                vk_info = voice_pos_lookup.get(id(note))
+                if vk_info is not None:
+                    vk, v_idx = vk_info
+                    vlist = voice_notes[vk]
+                    prev_note = vlist[v_idx - 1] if v_idx > 0 else None
+                    next_note = vlist[v_idx + 1] if v_idx < len(vlist) - 1 else None
+                else:
+                    prev_note = None
+                    next_note = None
 
-                # 1. Octave validation (separate from pitch class)
                 octave_issue = self._check_octave(
                     bar_no=bar_no,
                     note_idx=n_idx,
@@ -64,12 +77,12 @@ class PitchValidator:
                     ev=ev,
                     tonic_pc=tonic_pc,
                     base_octave=resolved_base_octave,
+                    base_octave_source=base_octave_source,
                     source_type=source_type,
                 )
                 if octave_issue is not None:
                     issues.append(octave_issue)
 
-                # 2. Pitch-class / chromatic alteration validation (never force chromatic to diatonic)
                 pitch_issue = self._check_pitch_class(
                     bar_no=bar_no,
                     note_idx=n_idx,
@@ -77,7 +90,6 @@ class PitchValidator:
                     prev_note=prev_note,
                     next_note=next_note,
                     ev=ev,
-                    tonic_pc=tonic_pc,
                     scale_pcs=scale_pcs,
                     source_type=source_type,
                 )
@@ -85,6 +97,15 @@ class PitchValidator:
                     issues.append(pitch_issue)
 
         return issues
+
+    def _resolve_octave_dot_state(self, ev: VisualSymbolEvidence | None) -> str:
+        if ev is None:
+            return "unknown"
+        if ev.octave_dots_above > 0 or ev.octave_dots_below > 0:
+            return "detected"
+        if ev.octave_dot_status in ("detected", "confirmed_none", "unknown"):
+            return ev.octave_dot_status
+        return "unknown"
 
     def _check_octave(
         self,
@@ -97,15 +118,17 @@ class PitchValidator:
         ev: VisualSymbolEvidence | None,
         tonic_pc: int,
         base_octave: int,
+        base_octave_source: str,
         source_type: str,
     ) -> VerificationIssue | None:
         p = int(note.pitch)
         tonic_midi = (base_octave + 1) * 12 + tonic_pc
+        dot_state = self._resolve_octave_dot_state(ev)
 
-        # Visual octave-dot evidence in Jianpu (supports single & double dots)
-        if source_type == "jianpu" and ev is not None and ev.confidence >= 0.65:
-            expected_oct_shift = ev.octave_dots_above - ev.octave_dots_below
-            if expected_oct_shift != 0:
+        # Visual octave-dot evidence in Jianpu (3-state: detected / confirmed_none / unknown)
+        if source_type == "jianpu" and ev is not None and ev.confidence >= 0.60:
+            if dot_state == "detected":
+                expected_oct_shift = ev.octave_dots_above - ev.octave_dots_below
                 rel_oct = (p - tonic_midi) // 12
                 if rel_oct != expected_oct_shift:
                     target_p = max(21, min(108, p + (expected_oct_shift - rel_oct) * 12))
@@ -146,10 +169,59 @@ class PitchValidator:
                             metadata={
                                 "octave_dots_above": ev.octave_dots_above,
                                 "octave_dots_below": ev.octave_dots_below,
+                                "octave_dot_status": dot_state,
+                                "base_octave": base_octave,
+                                "base_octave_source": base_octave_source,
+                            },
+                        )
+            elif dot_state == "confirmed_none":
+                rel_oct = (p - tonic_midi) // 12
+                if rel_oct != 0:
+                    target_p = max(21, min(108, p - rel_oct * 12))
+                    if target_p != p:
+                        cands = (
+                            VerificationCandidate(
+                                value=target_p,
+                                label=f"MIDI {target_p} (无八度点=中音区)",
+                                score=0.82,
+                                confidence=round(ev.confidence, 3),
+                                reason="visual_confirmed_no_octave_dots",
+                                evidence_sources=(EvidenceSource.VISUAL_CV.value,),
+                            ),
+                            VerificationCandidate(
+                                value=p,
+                                label=f"保留原音高 {p}",
+                                score=0.45,
+                                confidence=0.45,
+                                reason="original_omr_pitch",
+                                evidence_sources=(EvidenceSource.DOLCE_SVG.value,),
+                            ),
+                        )
+                        return VerificationIssue(
+                            issue_id=f"oct-b{bar_no}-n{note_idx}",
+                            bar_number=bar_no,
+                            note_index=note_idx,
+                            note_start_beat=note.start_beat,
+                            category=IssueCategory.OCTAVE,
+                            severity=IssueSeverity.WARNING,
+                            original_value=p,
+                            suggested_value=target_p,
+                            candidates=cands,
+                            reason="原图确认上下均无八度点，但当前音高偏离基准八度",
+                            evidence_sources=(EvidenceSource.VISUAL_CV.value,),
+                            confidence=round(ev.confidence, 3),
+                            auto_applicable=ev.confidence >= 0.85,
+                            bbox=ev.primary_bbox if ev else None,
+                            metadata={
+                                "octave_dots_above": 0,
+                                "octave_dots_below": 0,
+                                "octave_dot_status": "confirmed_none",
+                                "base_octave": base_octave,
+                                "base_octave_source": base_octave_source,
                             },
                         )
 
-        # Melodic contour check: generate (original, +12, -12) candidates, but NEVER auto-override without visual proof
+        # Melodic contour check (per voice): never auto-override without visual proof
         if prev_note is not None and next_note is not None:
             d_prev = p - prev_note.pitch
             d_next = p - next_note.pitch
@@ -157,8 +229,7 @@ class PitchValidator:
             is_isolated_low_spike = d_prev <= -9 and d_next <= -9 and p + 12 <= 108
 
             if is_isolated_high_spike or is_isolated_low_spike:
-                # If visual octave dots explicitly confirm this register, protect it
-                if ev is not None and (
+                if ev is not None and dot_state == "detected" and (
                     (is_isolated_high_spike and ev.octave_dots_above > 0)
                     or (is_isolated_low_spike and ev.octave_dots_below > 0)
                 ):
@@ -208,11 +279,16 @@ class PitchValidator:
                         original_value=p,
                         suggested_value=best_alt,
                         candidates=cands,
-                        reason="旋律出现孤立大跳，建议人工核对八度点（低置信度不自动覆盖）",
+                        reason="同声部旋律出现孤立大跳，建议人工核对八度点（低置信度不自动覆盖）",
                         evidence_sources=(EvidenceSource.MUSIC_THEORY.value,),
                         confidence=0.58,
                         auto_applicable=False,
                         bbox=ev.primary_bbox if ev else None,
+                        metadata={
+                            "octave_dot_status": dot_state,
+                            "base_octave": base_octave,
+                            "base_octave_source": base_octave_source,
+                        },
                     )
         return None
 
@@ -225,14 +301,11 @@ class PitchValidator:
         prev_note: Any | None,
         next_note: Any | None,
         ev: VisualSymbolEvidence | None,
-        tonic_pc: int,
         scale_pcs: set[int],
         source_type: str,
     ) -> VerificationIssue | None:
         p = int(note.pitch)
         pc = p % 12
-        # Never force chromatic notes into scale! Only flag as low-severity review if it creates
-        # an extreme melodic leap (>= 11 semitones) AND is chromatic, or if staff/jianpu range is extreme.
         if p < 36 or p > 100:
             return VerificationIssue(
                 issue_id=f"pit-b{bar_no}-n{note_idx}",
@@ -262,8 +335,6 @@ class PitchValidator:
             )
 
         if pc not in scale_pcs and prev_note is not None and next_note is not None:
-            # Chromatic alteration is allowed! Only surface an informational/review candidate
-            # when it forms a harsh non-stepwise leap (> 6 semitones on both sides).
             if abs(p - prev_note.pitch) >= 7 and abs(p - next_note.pitch) >= 7:
                 nearest_diatonic = min(
                     [cand for cand in range(p - 2, p + 3) if cand % 12 in scale_pcs] or [p],
@@ -277,7 +348,7 @@ class PitchValidator:
                     category=IssueCategory.PITCH,
                     severity=IssueSeverity.INFO,
                     original_value=p,
-                    suggested_value=p,  # Keep chromatic original by default; do not force override
+                    suggested_value=p,
                     candidates=(
                         VerificationCandidate(
                             value=p,
