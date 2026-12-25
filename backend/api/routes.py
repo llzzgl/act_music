@@ -40,6 +40,7 @@ from backend.api.schemas import (
     JianpuSvgRequest,
 )
 from backend.auth import ActiveUserDep, AuthConfigDep
+from backend.security import DEFAULT_STORAGE_ROOT, resolve_path_within_roots
 from backend.audio.audio_renderer import AudioRenderError, list_soundfonts, resolve_soundfont
 from backend.music.musicxml_export import MUSICXML_MEDIA_TYPE, export_musicxml
 from backend.music.phrase_analysis import analyze_bar_pickup
@@ -208,18 +209,36 @@ def get_song(song_id: str, store: StoreDep, user: ActiveUserDep) -> SongDetail:
     return _detail(store, song)
 
 
-def _unlink_asset_files(removed_assets: list[dict[str, Any]]) -> list[str]:
+def _allowed_asset_roots(db_path: str | None) -> tuple[Path, ...]:
+    roots = [DEFAULT_STORAGE_ROOT]
+    if db_path:
+        roots.append(Path(db_path).resolve(strict=False).parent)
+    return tuple(roots)
+
+
+def _safe_asset_path(request: Request, raw_path: str | Path) -> Path:
+    allowed = _allowed_asset_roots(getattr(request.app.state, "db_path", None))
+    try:
+        return resolve_path_within_roots(raw_path, allowed)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail="forbidden asset path") from exc
+
+
+def _unlink_asset_files(
+    removed_assets: list[dict[str, Any]], *, db_path: str | None = None
+) -> list[str]:
+    allowed = _allowed_asset_roots(db_path)
     removed_files: list[str] = []
     for asset in removed_assets:
         raw_path = asset.get("path")
         if not raw_path:
             continue
-        path = Path(raw_path)
         try:
+            path = resolve_path_within_roots(raw_path, allowed)
             if path.is_file():
                 path.unlink()
                 removed_files.append(str(path))
-        except OSError:
+        except (PermissionError, OSError):
             pass
     return removed_files
 
@@ -239,17 +258,21 @@ def rename_song(
 
 
 @router.delete("/songs/{song_id}")
-def delete_song(song_id: str, store: StoreDep, user: ActiveUserDep) -> dict[str, Any]:
+def delete_song(
+    song_id: str, request: Request, store: StoreDep, user: ActiveUserDep
+) -> dict[str, Any]:
     deleted = store.delete_song(song_id, user_id=_user_id(user))
     if deleted is None:
         raise HTTPException(status_code=404, detail=f"song not found: {song_id}")
-    removed_files = _unlink_asset_files(deleted.get("removed_assets", []))
+    removed_files = _unlink_asset_files(
+        deleted.get("removed_assets", []), db_path=getattr(request.app.state, "db_path", None)
+    )
     return {"deleted": True, "id": song_id, "removed_files": removed_files}
 
 
 @router.post("/songs/batch", response_model=SongBatchResponse)
 def batch_songs(
-    body: SongBatchRequest, store: StoreDep, user: ActiveUserDep
+    body: SongBatchRequest, request: Request, store: StoreDep, user: ActiveUserDep
 ) -> SongBatchResponse:
     uid = _user_id(user)
     if body.action == "rename":
@@ -266,7 +289,7 @@ def batch_songs(
     deleted_ids, missing_ids, removed_assets = store.batch_delete_songs(
         body.song_ids, user_id=uid
     )
-    _unlink_asset_files(removed_assets)
+    _unlink_asset_files(removed_assets, db_path=getattr(request.app.state, "db_path", None))
     return SongBatchResponse(
         action="delete",
         affected_count=len(deleted_ids),
@@ -661,10 +684,10 @@ def get_recognition(
 
 @router.get("/assets/{asset_id}/file", response_class=FileResponse)
 def get_asset_file(
-    asset_id: str, store: StoreDep, user: ActiveUserDep
+    asset_id: str, request: Request, store: StoreDep, user: ActiveUserDep
 ) -> FileResponse:
     asset = _require_asset_access(store, asset_id, user)
-    path = Path(asset["path"])
+    path = _safe_asset_path(request, asset["path"])
     if not path.is_file():
         raise HTTPException(status_code=404, detail="asset file is missing on disk")
     return FileResponse(
@@ -688,6 +711,7 @@ def _mxl_to_xml(path: Path) -> str:
 @router.get("/songs/{song_id}/score/musicxml", response_class=PlainTextResponse)
 def get_score_musicxml(
     song_id: str,
+    request: Request,
     store: StoreDep,
     user: ActiveUserDep,
     source: Literal["recognition", "revision"] = "recognition",
@@ -743,8 +767,9 @@ def get_score_musicxml(
     asset = store.get_asset(run["mxl_asset_id"])
     if asset is None:
         raise HTTPException(status_code=404, detail="MusicXML asset not found")
+    safe_path = _safe_asset_path(request, asset["path"])
     try:
-        xml = _mxl_to_xml(Path(asset["path"]))
+        xml = _mxl_to_xml(safe_path)
     except (OSError, ValueError, zipfile.BadZipFile) as exc:
         raise HTTPException(status_code=422, detail=f"cannot read MusicXML: {exc}") from exc
     return PlainTextResponse(xml, media_type=MUSICXML_MEDIA_TYPE, headers=headers)
@@ -941,7 +966,11 @@ def get_arrangement(
 
 
 def _arrangement_file(
-    store: Store, arrangement_id: str, kind: str, user: dict[str, Any] | None
+    request: Request,
+    store: Store,
+    arrangement_id: str,
+    kind: str,
+    user: dict[str, Any] | None,
 ) -> FileResponse:
     row = _require_arrangement_access(store, arrangement_id, user)
     asset_id = row.get(f"{kind}_asset_id")
@@ -949,22 +978,23 @@ def _arrangement_file(
     if asset is None:
         label = "MIDI" if kind == "midi" else "WAV"
         raise HTTPException(status_code=404, detail=f"arrangement has no {label} asset")
+    safe_path = _safe_asset_path(request, asset["path"])
     media = "audio/midi" if kind == "midi" else "audio/wav"
-    return FileResponse(asset["path"], media_type=media, filename=Path(asset["path"]).name)
+    return FileResponse(safe_path, media_type=media, filename=safe_path.name)
 
 
 @router.get("/arrangements/{arrangement_id}/midi")
 def get_arrangement_midi(
-    arrangement_id: str, store: StoreDep, user: ActiveUserDep
+    arrangement_id: str, request: Request, store: StoreDep, user: ActiveUserDep
 ) -> FileResponse:
-    return _arrangement_file(store, arrangement_id, "midi", user)
+    return _arrangement_file(request, store, arrangement_id, "midi", user)
 
 
 @router.get("/arrangements/{arrangement_id}/audio")
 def get_arrangement_audio(
-    arrangement_id: str, store: StoreDep, user: ActiveUserDep
+    arrangement_id: str, request: Request, store: StoreDep, user: ActiveUserDep
 ) -> FileResponse:
-    return _arrangement_file(store, arrangement_id, "wav", user)
+    return _arrangement_file(request, store, arrangement_id, "wav", user)
 
 
 @router.delete("/arrangements/{arrangement_id}")

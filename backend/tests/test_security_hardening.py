@@ -119,3 +119,40 @@ def test_auth_endpoints_rate_limited_per_forwarded_ip(tmp_path: Path, monkeypatc
         headers=ip_a,
     )
     assert reg_blocked.status_code == 429
+
+
+def test_path_traversal_and_workspace_escape_blocked(tmp_path: Path, monkeypatch):
+    client = _make_client(tmp_path, monkeypatch)
+
+    # Raw/encoded traversal attempts rejected before routing
+    for bad_path in [
+        "/app/../../etc/passwd",
+        "/app/%2e%2e/%2e%2e/etc/passwd",
+        "/api/v1/assets/..%2f..%2fetc%2fpasswd/file",
+        "/app/assets/foo\\bar",
+    ]:
+        res = client.get(bad_path)
+        assert res.status_code in (400, 404), f"expected 400/404 for {bad_path}, got {res.status_code}"
+
+    # Register user and verify DB asset pointing outside workspace returns 403
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "owner@example.com",
+            "password": "password123",
+            "username": "Owner",
+            "invite_code": "SECRET_LONG_CODE",
+        },
+    )
+    assert reg.status_code == 201
+    token = reg.json()["token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    song = client.post("/api/v1/songs", json={"title": "Test"}, headers=headers)
+    assert song.status_code == 201
+    song_id = song.json()["id"]
+
+    outside_file = Path("/etc/hosts")
+    store = client.app.state.store
+    asset = store.add_asset(song_id, "original", str(outside_file), content_type="text/plain")
+    escape_res = client.get(f"/api/v1/assets/{asset['id']}/file", headers=headers)
+    assert escape_res.status_code == 403

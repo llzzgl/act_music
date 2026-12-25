@@ -6,10 +6,15 @@ import os
 import threading
 import time
 from collections import deque
+from pathlib import Path
+from urllib.parse import unquote
 
 from fastapi import Request
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse, PlainTextResponse, Response
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_STORAGE_ROOT = (PROJECT_ROOT / "storage").resolve()
 
 # Exact prefixes (lowercased) commonly probed by internet-wide vulnerability scanners.
 BLOCKED_PREFIXES = (
@@ -61,6 +66,31 @@ BLOCKED_SUFFIXES = (
     ".bak",
     ".swp",
 )
+
+
+def has_path_traversal(raw_path: str) -> bool:
+    """Detect path traversal, backslashes, or null bytes in raw/encoded request paths."""
+    lowered = raw_path.lower()
+    if "\x00" in raw_path or "%00" in lowered or "%5c" in lowered or "\\" in raw_path:
+        return True
+    decoded = unquote(unquote(raw_path))
+    if "\x00" in decoded or "\\" in decoded:
+        return True
+    segments = [seg for seg in decoded.split("/") if seg]
+    return any(seg == ".." for seg in segments)
+
+
+def resolve_path_within_roots(
+    raw_path: str | Path,
+    allowed_roots: tuple[Path, ...],
+) -> Path:
+    """Resolve a filesystem path and ensure it stays strictly inside allowed_roots."""
+    candidate = Path(raw_path).resolve(strict=False)
+    for root in allowed_roots:
+        resolved_root = root.resolve(strict=False)
+        if candidate.is_relative_to(resolved_root):
+            return candidate
+    raise PermissionError(f"path escapes allowed workspace roots: {candidate}")
 
 
 def is_scanner_probe_path(path: str) -> bool:
@@ -179,7 +209,11 @@ class SecurityHardeningMiddleware(BaseHTTPMiddleware):
         self._limiter = SlidingWindowRateLimiter()
 
     async def dispatch(self, request: Request, call_next) -> Response:
+        raw_path = request.scope.get("raw_path", b"").decode("latin-1", errors="ignore")
         path = request.url.path
+
+        if has_path_traversal(raw_path or path) or has_path_traversal(path):
+            return _apply_security_headers(PlainTextResponse("", status_code=400))
 
         if is_scanner_probe_path(path):
             return _apply_security_headers(PlainTextResponse("", status_code=404))

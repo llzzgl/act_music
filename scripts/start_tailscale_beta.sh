@@ -9,6 +9,14 @@ HOST="${HOST:-127.0.0.1}"
 INVITE_CODE="${INVITE_CODE:-}"
 MIDI_DB_PATH="${MIDI_DB_PATH:-storage/app/midi_auth_test.sqlite3}"
 COOKIE_SECURE="${COOKIE_SECURE:-true}"
+AUTO_BACKUP="${AUTO_BACKUP:-true}"
+BACKUP_ON_START="${BACKUP_ON_START:-true}"
+BACKUP_INTERVAL_HOURS="${BACKUP_INTERVAL_HOURS:-24}"
+BACKUP_DIR="${BACKUP_DIR:-backups}"
+KEEP_DAYS="${KEEP_DAYS:-14}"
+BACKUP_ASSETS="${BACKUP_ASSETS:-true}"
+CLEAN_WORKTMP="${CLEAN_WORKTMP:-true}"
+CLEAN_WORKTMP_DAYS="${CLEAN_WORKTMP_DAYS:-7}"
 UVICORN_BIN="${UVICORN_BIN:-/Users/mac/miniforge3/envs/midi/bin/uvicorn}"
 
 if command -v tailscale >/dev/null 2>&1; then
@@ -47,6 +55,9 @@ if [[ "$MIDI_DB_PATH" == "storage/app/midi.sqlite3" && "${ALLOW_MAIN_DB:-false}"
 fi
 
 cleanup() {
+  if [[ -n "${BACKUP_PID:-}" ]]; then
+    kill "$BACKUP_PID" 2>/dev/null || true
+  fi
   if [[ -n "${BACKEND_PID:-}" ]]; then
     kill "$BACKEND_PID" 2>/dev/null || true
   fi
@@ -68,6 +79,35 @@ if ! kill -0 "$BACKEND_PID" 2>/dev/null; then
   exit 1
 fi
 
+if [[ "$AUTO_BACKUP" == "true" ]]; then
+  mkdir -p "$BACKUP_DIR"
+  BACKUP_LOG="${BACKUP_DIR}/backup.log"
+  INTERVAL_SECS=$(( BACKUP_INTERVAL_HOURS * 3600 ))
+  (
+    if [[ "$BACKUP_ON_START" == "true" ]]; then
+      MIDI_DB_PATH="$MIDI_DB_PATH" \
+      BACKUP_DIR="$BACKUP_DIR" \
+      KEEP_DAYS="$KEEP_DAYS" \
+      BACKUP_ASSETS="$BACKUP_ASSETS" \
+      CLEAN_WORKTMP="$CLEAN_WORKTMP" \
+      CLEAN_WORKTMP_DAYS="$CLEAN_WORKTMP_DAYS" \
+      ./scripts/backup_sqlite.sh >> "$BACKUP_LOG" 2>&1 || true
+    fi
+    while true; do
+      sleep "$INTERVAL_SECS"
+      MIDI_DB_PATH="$MIDI_DB_PATH" \
+      BACKUP_DIR="$BACKUP_DIR" \
+      KEEP_DAYS="$KEEP_DAYS" \
+      BACKUP_ASSETS="$BACKUP_ASSETS" \
+      CLEAN_WORKTMP="$CLEAN_WORKTMP" \
+      CLEAN_WORKTMP_DAYS="$CLEAN_WORKTMP_DAYS" \
+      ./scripts/backup_sqlite.sh >> "$BACKUP_LOG" 2>&1 || true
+    done
+  ) &
+  BACKUP_PID=$!
+  echo "已启动每日自动备份（每 ${BACKUP_INTERVAL_HOURS}h 执行，SQLite 保留 ${KEEP_DAYS} 天，assets 增量镜像，worktmp 清理 >${CLEAN_WORKTMP_DAYS} 天；日志: ${BACKUP_LOG}）"
+fi
+
 echo "启动 Tailscale Funnel -> 端口 ${PORT} ..."
-echo "按 Ctrl+C 可同时停止 Funnel 与后端服务。"
+echo "按 Ctrl+C 可同时停止 Funnel、后端服务与自动备份循环。"
 exec "$TAILSCALE_BIN" funnel "$PORT"
