@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -15,6 +16,7 @@ from backend.api.auth_routes import router as auth_router
 from backend.api.routes import router
 from backend.config.auth_config import AuthConfig
 from backend.config.env import load_project_env
+from backend.security import SecurityHardeningMiddleware
 from backend.storage.db import SCHEMA_VERSION, Store, connect
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -46,6 +48,8 @@ def create_app(
             app.state.store.close()
 
     app = FastAPI(title="AI Piano Workbench", version="0.5.0", lifespan=lifespan)
+    app.add_middleware(GZipMiddleware, minimum_size=1024)
+    app.add_middleware(SecurityHardeningMiddleware)
     app.state.store = active_store
     app.state.db_path = str(resolved_db)
     app.state.auth_config = resolved_auth

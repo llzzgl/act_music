@@ -66,3 +66,4 @@ PACKAGE_INFO.json
 .DS_Store
 .ruff_cache/
 bin/
+backups/
