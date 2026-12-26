@@ -198,12 +198,16 @@ def apply_verification_decisions(
     issues: list[VerificationIssue] | tuple[VerificationIssue, ...],
     *,
     selected_values: dict[str, Any] | None = None,
+    shift_strategy: str = "contiguous",
 ) -> tuple[SongScore, list[dict[str, Any]]]:
     """Apply accepted/auto-fixable verification decisions without mutating original score.
 
     - Pitch/octave corrections modify ONLY ``pitch`` and never touch ``start_beat`` or ``duration``.
     - Duration corrections operate per voice ``(part_id, staff_id, voice_id)`` inside each bar,
-      preserving simultaneous chord onsets, rest gaps, cross-bar sustained notes, and other voices.
+      propagating shared-duration corrections to all chord tones in the same onset group.
+    - ``shift_strategy`` controls how subsequent events move on duration edits:
+      ``"contiguous"`` shifts contiguous/overlapping events inside the bar;
+      ``"preserve_start"`` only updates durations without shifting ``start_beat``.
     """
     selected_values = selected_values or {}
     note_issues_by_bar_idx: dict[tuple[int, int], list[VerificationIssue]] = {}
@@ -215,6 +219,14 @@ def apply_verification_decisions(
         meta = issue.metadata or {}
         if meta.get("event_kind") == "rest" and meta.get("rest_index") is not None:
             rest_issues_by_idx.setdefault(int(meta["rest_index"]), []).append(issue)
+        elif (
+            issue.category is IssueCategory.DURATION
+            and meta.get("shared_duration")
+            and isinstance(meta.get("group_note_indices"), list)
+            and meta["group_note_indices"]
+        ):
+            for grp_idx in meta["group_note_indices"]:
+                note_issues_by_bar_idx.setdefault((issue.bar_number, int(grp_idx)), []).append(issue)
         elif issue.note_index is not None:
             note_issues_by_bar_idx.setdefault((issue.bar_number, issue.note_index), []).append(issue)
 
@@ -330,7 +342,7 @@ def apply_verification_decisions(
     if not diff_records:
         return score, []
 
-    if duration_changes:
+    if duration_changes and shift_strategy != "preserve_start":
         for (bar_no, vk), changes in duration_changes.items():
             measure = score.measures[bar_no - 1]
             b0, b1 = measure.start_beat, measure.end_beat

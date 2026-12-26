@@ -145,10 +145,11 @@ def _run_recognition(
             )
             mxl_asset_id = mxl_asset["id"]
 
+        stored_score = None
+        repaired = False
+        verification_report = None
         if result.song_score is not None:
             stored_score, repaired = _extend_incomplete_final_bar(result.song_score)
-        else:
-            stored_score, repaired = None, False
 
         if stored_score is not None:
             from backend.omr.multi_engine_verifier import MultiEngineVerifier
@@ -211,9 +212,14 @@ def _run_recognition(
                 },
             )
 
+        final_grade, final_review, merged_quality = _finalize_recognition_assessment(
+            assessment,
+            verification_report,
+        )
+
         if result.song_score is None or result.status is RecognitionStatus.FAILED:
             run_status = "failed"
-        elif assessment.grade == "A":
+        elif final_grade == "A":
             run_status = "completed"
         else:
             run_status = "needs_review"
@@ -223,10 +229,10 @@ def _run_recognition(
             status=run_status,
             engine=result.engine,
             engine_version=result.engine_version,
-            grade=assessment.grade,
-            manual_review_required=assessment.manual_review_required,
+            grade=final_grade,
+            manual_review_required=final_review,
             statistics_json=_dump(result.statistics),
-            quality_json=_dump(assessment.quality_report),
+            quality_json=_dump(merged_quality),
             warnings_json=_dump(list(result.warnings)),
             errors_json=_dump(list(result.errors)),
             issues_json=_dump(issues),
@@ -364,6 +370,74 @@ def _score_issues(score) -> list[dict]:
 def _recognised_staves(score) -> int:
     staves = {note.staff_id for note in score.all_notes}
     return len(staves) if staves else 0
+
+
+_GRADE_ORDER = {"A": 0, "B": 1, "C": 2, "D": 3, "F": 4}
+
+
+def _worse_grade(grade_a: str, grade_b: str) -> str:
+    ra = _GRADE_ORDER.get(str(grade_a).upper(), 3)
+    rb = _GRADE_ORDER.get(str(grade_b).upper(), 3)
+    return grade_a if ra >= rb else grade_b
+
+
+def _finalize_recognition_assessment(
+    assessment,
+    verification_report,
+) -> tuple[str, bool, dict]:
+    """Combine structural assessment with ScoreVerifier findings into final grade/review."""
+    structure_grade = str(assessment.grade or "C").upper()
+    quality = dict(assessment.quality_report or {})
+    quality["structure_grade"] = structure_grade
+
+    if verification_report is None:
+        quality["verification_grade"] = structure_grade
+        quality["final_grade"] = structure_grade
+        return structure_grade, bool(assessment.manual_review_required), quality
+
+    issues = list(getattr(verification_report, "issues", ()) or ())
+    summary = getattr(verification_report, "summary", None)
+    total_notes = int(getattr(summary, "total_notes", 0) or 0)
+
+    error_count = sum(
+        1 for it in issues if str(getattr(it.severity, "value", it.severity)).lower() == "error"
+    )
+    warning_count = sum(
+        1 for it in issues if str(getattr(it.severity, "value", it.severity)).lower() == "warning"
+    )
+
+    if error_count >= 3 or (total_notes > 0 and (error_count + warning_count) / total_notes > 0.35):
+        verification_grade = "C"
+    elif error_count >= 1 or warning_count >= 1:
+        verification_grade = "B"
+    else:
+        verification_grade = "A"
+
+    final_grade = _worse_grade(structure_grade, verification_grade)
+    manual_review_required = bool(
+        assessment.manual_review_required
+        or final_grade != "A"
+        or error_count > 0
+        or warning_count > 0
+    )
+
+    quality["verification_grade"] = verification_grade
+    quality["final_grade"] = final_grade
+    quality["verification_error_count"] = error_count
+    quality["verification_warning_count"] = warning_count
+    if summary is not None:
+        quality["verification_summary"] = {
+            "total_notes": total_notes,
+            "normal_notes": int(getattr(summary, "normal_notes", 0) or 0),
+            "duration_issues": int(getattr(summary, "duration_issues", 0) or 0),
+            "pitch_issues": int(getattr(summary, "pitch_issues", 0) or 0),
+            "octave_issues": int(getattr(summary, "octave_issues", 0) or 0),
+            "structure_issues": int(getattr(summary, "structure_issues", 0) or 0),
+            "auto_fixable_count": int(getattr(summary, "auto_fixable_count", 0) or 0),
+            "high_confidence_count": int(getattr(summary, "high_confidence_count", 0) or 0),
+        }
+
+    return final_grade, manual_review_required, quality
 
 
 def _dump(value: object) -> str:

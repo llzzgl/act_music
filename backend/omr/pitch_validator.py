@@ -27,15 +27,27 @@ class PitchValidator:
         base_octave: int | None = None,
     ) -> list[VerificationIssue]:
         source_type = str(score.metadata.get("source_type") or "jianpu").lower()
+        meta_status = str(score.metadata.get("base_octave_status") or "").lower()
+        meta_source = str(score.metadata.get("base_octave_source") or "").lower()
         if base_octave is not None:
             resolved_base_octave = int(base_octave)
             base_octave_source = "explicit_arg"
+            base_octave_status = "confirmed"
+            base_octave_confidence = 1.0
         elif "base_octave" in score.metadata and score.metadata["base_octave"] is not None:
             resolved_base_octave = int(score.metadata["base_octave"])
-            base_octave_source = "score_metadata"
+            base_octave_source = meta_source or "score_metadata"
+            if meta_status == "confirmed" or meta_source == "user_confirmed":
+                base_octave_status = "confirmed"
+                base_octave_confidence = 1.0
+            else:
+                base_octave_status = "inferred"
+                base_octave_confidence = float(score.metadata.get("base_octave_confidence") or 0.7)
         else:
             resolved_base_octave = 4
             base_octave_source = "default_jianpu_4" if source_type == "jianpu" else "default_staff_4"
+            base_octave_status = "unknown"
+            base_octave_confidence = 0.4
 
         tonic_pc, mode = parse_key_name(score.key)
         scale_pcs = set(scale_pitch_classes(tonic_pc, mode))
@@ -78,6 +90,8 @@ class PitchValidator:
                     tonic_pc=tonic_pc,
                     base_octave=resolved_base_octave,
                     base_octave_source=base_octave_source,
+                    base_octave_status=base_octave_status,
+                    base_octave_confidence=base_octave_confidence,
                     source_type=source_type,
                 )
                 if octave_issue is not None:
@@ -119,11 +133,15 @@ class PitchValidator:
         tonic_pc: int,
         base_octave: int,
         base_octave_source: str,
+        base_octave_status: str,
+        base_octave_confidence: float,
         source_type: str,
     ) -> VerificationIssue | None:
         p = int(note.pitch)
         tonic_midi = (base_octave + 1) * 12 + tonic_pc
         dot_state = self._resolve_octave_dot_state(ev)
+        octave_confirmed = base_octave_status == "confirmed"
+        unconfirmed_suffix = "" if octave_confirmed else "（基础八度未人工确认，不自动修正）"
 
         # Visual octave-dot evidence in Jianpu (3-state: detected / confirmed_none / unknown)
         if source_type == "jianpu" and ev is not None and ev.confidence >= 0.60:
@@ -161,10 +179,10 @@ class PitchValidator:
                             original_value=p,
                             suggested_value=target_p,
                             candidates=cands,
-                            reason=f"原图上下八度点({expected_oct_shift:+d})与当前八度不一致",
+                            reason=f"原图上下八度点({expected_oct_shift:+d})与当前八度不一致{unconfirmed_suffix}",
                             evidence_sources=(EvidenceSource.VISUAL_CV.value,),
                             confidence=round(ev.confidence, 3),
-                            auto_applicable=ev.confidence >= 0.80,
+                            auto_applicable=octave_confirmed and ev.confidence >= 0.80,
                             bbox=ev.primary_bbox if ev else None,
                             metadata={
                                 "octave_dots_above": ev.octave_dots_above,
@@ -172,6 +190,8 @@ class PitchValidator:
                                 "octave_dot_status": dot_state,
                                 "base_octave": base_octave,
                                 "base_octave_source": base_octave_source,
+                                "base_octave_status": base_octave_status,
+                                "base_octave_confidence": base_octave_confidence,
                             },
                         )
             elif dot_state == "confirmed_none":
@@ -207,10 +227,10 @@ class PitchValidator:
                             original_value=p,
                             suggested_value=target_p,
                             candidates=cands,
-                            reason="原图确认上下均无八度点，但当前音高偏离基准八度",
+                            reason=f"原图确认上下均无八度点，但当前音高偏离基准八度{unconfirmed_suffix}",
                             evidence_sources=(EvidenceSource.VISUAL_CV.value,),
                             confidence=round(ev.confidence, 3),
-                            auto_applicable=ev.confidence >= 0.85,
+                            auto_applicable=octave_confirmed and ev.confidence >= 0.85,
                             bbox=ev.primary_bbox if ev else None,
                             metadata={
                                 "octave_dots_above": 0,
@@ -218,6 +238,8 @@ class PitchValidator:
                                 "octave_dot_status": "confirmed_none",
                                 "base_octave": base_octave,
                                 "base_octave_source": base_octave_source,
+                                "base_octave_status": base_octave_status,
+                                "base_octave_confidence": base_octave_confidence,
                             },
                         )
 

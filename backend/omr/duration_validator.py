@@ -45,6 +45,24 @@ def _interval_slice(start_beat: float, end_beat: float, b0: float, b1: float) ->
     return max(0.0, min(end_beat, b1) - max(start_beat, b0))
 
 
+def _interval_union_length(intervals: list[tuple[float, float]]) -> float:
+    """Compute |bigcup_i [s_i, e_i)| without double-counting overlapping intervals."""
+    valid = sorted((s, e) for s, e in intervals if e - s > _EPS)
+    if not valid:
+        return 0.0
+    total = 0.0
+    cur_s, cur_e = valid[0]
+    for s, e in valid[1:]:
+        if s <= cur_e + _EPS:
+            if e > cur_e:
+                cur_e = e
+        else:
+            total += cur_e - cur_s
+            cur_s, cur_e = s, e
+    total += cur_e - cur_s
+    return total
+
+
 class DurationValidator:
     """Validate note/rest durations, tuplets, ties, and bar constraints using Beam Search."""
 
@@ -188,8 +206,28 @@ class DurationValidator:
     ) -> None:
         voice_tag = f"{voice_key[0]}.{voice_key[1]}.{voice_key[2]}"
 
-        # Group simultaneous onsets (e.g. chord tones in the same voice) so they are
-        # not double-counted when computing occupied beats in the bar.
+        # Separate interval-union metrics: sounded notes vs. full rhythm coverage (notes + rests)
+        note_intervals = [
+            (max(ev["start_beat"], b0), min(ev["end_beat"], b1))
+            for ev in voice_events
+            if ev["kind"] == "note"
+        ]
+        all_intervals = [
+            (max(ev["start_beat"], b0), min(ev["end_beat"], b1))
+            for ev in voice_events
+        ]
+        sounded_duration = _interval_union_length(note_intervals)
+        covered_duration = _interval_union_length(all_intervals)
+        bar_duration = float(target_beats)
+        is_sum_mismatch = abs(covered_duration - bar_duration) > 0.05
+        rhythm_completeness = "complete" if not is_sum_mismatch else (
+            "overfull" if covered_duration > bar_duration + 0.05 else "incomplete"
+        )
+        occupied_beats = covered_duration
+
+        # Group simultaneous onsets (e.g. chord tones in the same voice).
+        # Only group events together when they genuinely share the same duration;
+        # mixed-duration simultaneous onsets are kept separate and flagged without auto-merging.
         onset_groups: list[list[dict[str, Any]]] = []
         for ev in voice_events:
             eff_start = max(ev["start_beat"], b0)
@@ -198,7 +236,6 @@ class DurationValidator:
             else:
                 onset_groups.append([ev])
 
-        # Compute occupied beats in [b0, b1) via interval slicing over onset groups
         carried_beats = 0.0
         editable_events: list[dict[str, Any]] = []
         for grp in onset_groups:
@@ -207,19 +244,38 @@ class DurationValidator:
             if has_carried_or_cross:
                 carried_beats += grp_slice
                 continue
-            # Representative event for this onset in the bar; if multiple chord tones share
-            # the exact same start_beat and duration, validate the primary onset once.
-            primary = grp[0]
-            editable_events.append(primary)
 
-        occupied_beats = carried_beats + sum(ev["slice_duration"] for ev in editable_events)
-        is_sum_mismatch = abs(occupied_beats - target_beats) > 0.05
+            unique_durs = {round(float(item["duration"]), 4) for item in grp}
+            if len(unique_durs) > 1:
+                sub_by_dur: dict[float, list[dict[str, Any]]] = {}
+                for item in grp:
+                    sub_by_dur.setdefault(round(float(item["duration"]), 4), []).append(item)
+                for sub_items in sub_by_dur.values():
+                    primary = dict(sub_items[0])
+                    primary["group_note_indices"] = [
+                        it["note_index"]
+                        for it in sub_items
+                        if it["kind"] == "note" and it["note_index"] is not None
+                    ]
+                    primary["shared_duration"] = len(primary["group_note_indices"]) > 1
+                    primary["mixed_onset_durations"] = True
+                    editable_events.append(primary)
+            else:
+                primary = dict(grp[0])
+                primary["group_note_indices"] = [
+                    it["note_index"]
+                    for it in grp
+                    if it["kind"] == "note" and it["note_index"] is not None
+                ]
+                primary["shared_duration"] = len(primary["group_note_indices"]) > 1
+                primary["mixed_onset_durations"] = False
+                editable_events.append(primary)
 
         if not editable_events:
             return
 
         # Target beats remaining for the in-bar editable events
-        remaining_target = max(0.0, target_beats - carried_beats)
+        remaining_target = max(0.0, bar_duration - carried_beats)
         raw_durs = [float(ev["duration"]) for ev in editable_events]
         protected_tuplets = detect_protected_tuplet_indices(raw_durs)
 
@@ -312,12 +368,16 @@ class DurationValidator:
                     f"视觉特征估计时值({ev.estimated_duration:g})与当前值({dur:g})不一致"
                 )
 
+            mixed_onset = bool(ev_item.get("mixed_onset_durations"))
             close_score_ambiguity = score_gap < 0.15
             auto_ok = (
                 conf >= 0.80
                 and abs(sum(best_seq) - remaining_target) <= 0.05
                 and not close_score_ambiguity
+                and not mixed_onset
             )
+            if mixed_onset:
+                reason_parts.append("同一拍位存在不同时值音符（疑似复合节奏/声部重叠），不自动合并")
             event_id = (
                 f"note:b{bar_no}:v{voice_tag}:i{n_idx}"
                 if kind == "note"
@@ -350,6 +410,13 @@ class DurationValidator:
                         "event_kind": kind,
                         "rest_index": r_idx,
                         "voice_key": list(voice_key),
+                        "group_note_indices": list(ev_item.get("group_note_indices") or []),
+                        "shared_duration": bool(ev_item.get("shared_duration")),
+                        "mixed_onset_durations": mixed_onset,
+                        "occupied_duration": round(sounded_duration, 4),
+                        "covered_duration": round(covered_duration, 4),
+                        "bar_duration": round(bar_duration, 4),
+                        "rhythm_completeness": rhythm_completeness,
                         "beam_score": round(seq_score, 4),
                         "beam_score_gap": round(score_gap, 4),
                         "protected_tuplet": ev_idx in protected_tuplets,

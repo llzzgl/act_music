@@ -19,10 +19,20 @@ from typing import Any
 
 from backend.models.score_verification import VisualBBox, VisualSymbolEvidence
 from backend.models.song_score import SongScore
+from backend.omr.jianpu_ocr import JianpuOcrLocator
 
 
 class VisualValidator:
     """Extract and organize coordinate-preserving visual evidence for Jianpu and Staff scores."""
+
+    def __init__(
+        self,
+        *,
+        ocr_locator: JianpuOcrLocator | None = None,
+        enable_ocr: bool = True,
+    ) -> None:
+        self.enable_ocr = enable_ocr
+        self.ocr_locator = ocr_locator if ocr_locator is not None else JianpuOcrLocator()
 
     def extract(
         self,
@@ -133,7 +143,34 @@ class VisualValidator:
             if ph < 8 or pw < 8:
                 continue
 
-            # Layer 3: Digit-centered connected-component candidate detection
+            # Layer 3A: Prefer RapidOCR semantic digit localization when enabled
+            ocr_boxes = []
+            if self.enable_ocr:
+                gray_patch = img[y0:y1, x0:x1]
+                ocr_boxes = self.ocr_locator.recognize_digits_in_bar(
+                    gray_patch,
+                    x_offset=float(x0),
+                    y_offset=float(y0),
+                )
+
+            if len(ocr_boxes) == n_notes:
+                for note_idx, o_box in enumerate(ocr_boxes):
+                    ev = self._analyze_digit_centered_region(
+                        bw=bw,
+                        digit_box=o_box.bbox,
+                        bar_x0=x0,
+                        bar_x1=x1,
+                        y0=y0,
+                        y1=y1,
+                        bar_number=measure.measure_number,
+                        note_index=note_idx,
+                        source_method="ocr_symbol_box",
+                        ocr_confidence=o_box.confidence,
+                    )
+                    out[(measure.measure_number, note_idx)] = ev
+                continue
+
+            # Layer 3B: Fallback to OpenCV connected-component candidates (lower confidence)
             digit_boxes = self._detect_jianpu_digit_boxes(patch, x_offset=x0, y_offset=y0)
             if len(digit_boxes) == n_notes:
                 for note_idx, d_box in enumerate(digit_boxes):
@@ -217,6 +254,7 @@ class VisualValidator:
         bar_number: int,
         note_index: int,
         source_method: str,
+        ocr_confidence: float | None = None,
     ) -> VisualSymbolEvidence:
         """Build digit-centered symbol regions for octave dots, underlines, and rhythm dots/dashes."""
         import cv2  # type: ignore
@@ -301,9 +339,12 @@ class VisualValidator:
         if has_dot:
             est_dur *= 1.5
 
-        # Honest calibrated confidence for unverified connected-component candidates
+        # Calibrated confidence: derive OCR box confidence from RapidOCR score
         if source_method == "ocr_symbol_box":
-            conf = 0.85
+            if ocr_confidence is not None:
+                conf = round(min(0.92, max(0.50, ocr_confidence * 0.90)), 3)
+            else:
+                conf = 0.80
         elif source_method == "connected_component_candidate":
             conf = 0.62
         else:
